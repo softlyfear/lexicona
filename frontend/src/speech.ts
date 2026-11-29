@@ -194,6 +194,24 @@ export function selectVoice(
     null
   )
 }
+
+function selectBrowserAccentVoice(
+  voices: SpeechSynthesisVoice[],
+  locale: string,
+  offline?: boolean,
+) {
+  const requested = localeKey(locale)
+  const exact = voices.filter(
+    (voice) => localeKey(voice.lang) === requested && (!offline || voice.localService),
+  )
+  return (
+    exact.find((voice) => voice.localService && voice.default) ??
+    exact.find((voice) => voice.localService) ??
+    exact[0] ??
+    null
+  )
+}
+
 function refreshVoices() {
   try {
     const voices = synthesis()?.getVoices() ?? []
@@ -424,10 +442,16 @@ export function updateSpeechPreferences(patch: Partial<SpeechPreferences>) {
 export function speak(
   text: string,
   lang: 'en' | 'ru',
-  options?: { force?: boolean; locale?: EnglishAccentLocale; offline?: boolean; browser?: boolean },
+  options?: {
+    force?: boolean
+    locale?: EnglishAccentLocale
+    offline?: boolean
+    source?: 'browser-accent'
+  },
 ) {
   if (!options?.force && !speechEnabled(lang)) return
-  const choice = options?.offline || options?.browser ? 'browser' : languageEngine(lang)
+  const browserAccent = options?.source === 'browser-accent'
+  const choice = options?.offline || browserAccent ? 'browser' : languageEngine(lang)
   const locale = lang === 'ru' ? 'ru-RU' : (options?.locale ?? snapshot.preferences.enLocale)
   if (audio && readyFingerprint && choice !== 'browser') {
     const voice = selectServerVoice(snapshot.serverVoices, lang, snapshot.preferences, locale)
@@ -472,21 +496,25 @@ export function speak(
     !englishAccentLocale(locale) &&
     !hasServerLocale(snapshot.serverVoices, lang, snapshot.preferences, locale)
   const findVoice = () =>
-    selectVoice(
-      snapshot.voices.filter(
-        (voice) =>
-          (!options?.offline || voice.localService) &&
-          (!exactLocale || localeKey(voice.lang) === localeKey(locale)),
-      ),
-      lang,
-      snapshot.preferences,
-      locale,
-    )
+    browserAccent
+      ? selectBrowserAccentVoice(snapshot.voices, locale, options?.offline)
+      : selectVoice(
+          snapshot.voices.filter(
+            (voice) =>
+              (!options?.offline || voice.localService) &&
+              (!exactLocale || localeKey(voice.lang) === localeKey(locale)),
+          ),
+          lang,
+          snapshot.preferences,
+          locale,
+        )
   const reportMissing = () =>
     problem(
       options?.offline
         ? `Браузер не предоставил локальный голос ${lang.toUpperCase()} для озвучки без сети.`
-        : `Подходящий ${lang.toUpperCase()} голос не найден. Попробуйте ещё раз.`,
+        : browserAccent
+          ? 'Браузер не предоставил голос для выбранного акцента.'
+          : `Подходящий ${lang.toUpperCase()} голос не найден. Попробуйте ещё раз.`,
     )
   const start = (voice: SpeechSynthesisVoice) => {
     if (token !== generation) return
