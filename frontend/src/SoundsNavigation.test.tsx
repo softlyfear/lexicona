@@ -79,7 +79,7 @@ it('открывает /sounds из основной навигации и ос�
   expect(speechControls.speak).toHaveBeenCalledWith('see', 'en', {
     force: true,
     locale: 'en-GB',
-    browser: true,
+    source: 'browser-accent',
   })
   await user.click(screen.getByRole('link', { name: 'Словарь' }))
   expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
