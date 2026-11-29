@@ -89,9 +89,11 @@ Backend/схема прежние; voice localService и ограничения
 слово: буквы этого звука заменены тем же символом и выделены. Вся карточка — кнопка.
 Локальный переключатель начинается
 с `preferences.enLocale`, не меняет настройки и останавливает прежнюю речь.
-Нажатие читает короткое слово только голосом браузера или устройства выбранного
-акцента, даже если в настройках выбран сервер: сохранённый URI, иначе локальный
-голос, в том числе Android `en_GB`. Записей фонем нет.
+Sound cards read a short word using only browser speech for the accent selected
+on the page, including Android `en_GB`. They ignore saved voice IDs and prefer
+the device's default local voice, another local voice, then another browser
+voice for that accent. If no such voice is available, the page shows a message.
+Other playback uses the saved speech preferences. There are no phoneme recordings.
 service worker включает `/sounds`.
 
 Подсказки RU/IPA используют отдельный read-only SQLite индекс pinned FreeDict+WikDict

@@ -1,9 +1,9 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { PHONEME_GROUPS, type PhonemeGroup } from '../phonemes'
-import { isSpeechBusy, setSpeechOwner, updateSpeechPreferences } from '../speech'
+import { isSpeechBusy, setSpeechOwner, speak, updateSpeechPreferences, useSpeech } from '../speech'
 import { SoundsPage } from './SoundsPage'
 
 class FakeUtterance {
@@ -29,9 +29,9 @@ const voices = [
   { lang: 'en-US', voiceURI: 'us', name: 'American', localService: true, default: true },
 ]
 
-function installSpeech() {
+function installSpeech(availableVoices = voices) {
   const browser = {
-    getVoices: () => voices,
+    getVoices: () => availableVoices,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     cancel: vi.fn(),
@@ -53,13 +53,19 @@ function expectGroupCounts(vowels: number, diphthongs: number, consonants: numbe
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   FakeUtterance.instances = []
   localStorage.clear()
   installSpeech()
-  vi.spyOn(api, 'listSpeechVoices')
-  vi.spyOn(api, 'synthesizeSpeech')
-  act(() => {
+  vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({
+    available: true,
+    voices: [
+      { id: 'server-gb', language: 'en-GB', name: 'Server British', gender: 'male' },
+      { id: 'server-us', language: 'en-US', name: 'Server American', gender: 'female' },
+    ],
+  })
+  vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
+  await act(async () => {
     setSpeechOwner('a')
     updateSpeechPreferences({ enLocale: 'en-GB', engineEn: 'server' })
   })
@@ -144,29 +150,23 @@ it('переключается на американский набор 12 + 5 +
 
 it('берёт локальный британский голос устройства без явного URI, даже если в настройках американский', async () => {
   const user = userEvent.setup()
-  vi.stubGlobal('speechSynthesis', {
-    getVoices: () => [
-      { lang: 'en-US', voiceURI: 'us', name: 'American', localService: true, default: true },
-      {
-        lang: 'en_GB',
-        voiceURI: 'cloud-gb',
-        name: 'Cloud British',
-        localService: false,
-        default: false,
-      },
-      {
-        lang: 'en_GB',
-        voiceURI: 'android-uk',
-        name: 'English United Kingdom',
-        localService: true,
-        default: false,
-      },
-    ],
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    cancel: vi.fn(),
-    speak: vi.fn(),
-  })
+  installSpeech([
+    voices[1],
+    {
+      lang: 'en_GB',
+      voiceURI: 'cloud-gb',
+      name: 'Cloud British',
+      localService: false,
+      default: true,
+    },
+    {
+      lang: 'en_GB',
+      voiceURI: 'android-uk',
+      name: 'English United Kingdom',
+      localService: true,
+      default: false,
+    },
+  ])
   act(() => updateSpeechPreferences({ enLocale: 'en-US', enUSVoiceURI: null, enGBVoiceURI: null }))
   render(<SoundsPage />)
   await user.click(screen.getByRole('radio', { name: 'Британский' }))
@@ -178,49 +178,83 @@ it('берёт локальный британский голос устройс
   })
 })
 
-it('читает слово сохранённым в настройках голосом акцента, а не первым голосом устройства', async () => {
+it('использует голос устройства для обоих акцентов, сохраняя выбранные голоса для обычной озвучки', async () => {
   const user = userEvent.setup()
-  const browser = {
-    getVoices: () => [
-      {
-        lang: 'en-GB',
-        voiceURI: 'gb-other',
-        name: 'Other British',
-        localService: true,
-        default: true,
-      },
-      { lang: 'en-GB', voiceURI: 'gb', name: 'British', localService: true, default: false },
-      {
-        lang: 'en-US',
-        voiceURI: 'us-other',
-        name: 'Other American',
-        localService: true,
-        default: false,
-      },
-      { lang: 'en-US', voiceURI: 'us', name: 'American', localService: true, default: false },
-    ],
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    cancel: vi.fn(),
-    speak: vi.fn(),
-  }
-  vi.stubGlobal('speechSynthesis', browser)
+  installSpeech([
+    voices[0],
+    { ...voices[0], voiceURI: 'gb-default', default: true },
+    { ...voices[1], default: false },
+    { ...voices[1], voiceURI: 'us-default', default: true },
+  ])
   act(() =>
     updateSpeechPreferences({
       enLocale: 'en-US',
       enUSVoiceURI: 'us',
       enGBVoiceURI: 'gb',
+      serverEnUS: 'server-us',
+      serverEnGB: 'server-gb',
+      autoPrompt: false,
+      speakEn: false,
+      rate: 0.75,
     }),
   )
+  expect(renderHook(useSpeech).result.current.serverState).toBe('ready')
   render(<SoundsPage />)
 
   await user.click(screen.getByRole('button', { name: 'Прослушать /i/, американский акцент' }))
-  expect(FakeUtterance.instances[0]).toMatchObject({ text: 'see', voice: { voiceURI: 'us' } })
+  expect(FakeUtterance.instances[0]).toMatchObject({
+    text: 'see',
+    voice: { voiceURI: 'us-default' },
+    rate: 0.75,
+  })
 
   await user.click(screen.getByRole('radio', { name: 'Британский' }))
   await user.click(screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' }))
-  expect(FakeUtterance.instances[1]).toMatchObject({ text: 'see', voice: { voiceURI: 'gb' } })
+  expect(FakeUtterance.instances[1]).toMatchObject({
+    text: 'see',
+    voice: { voiceURI: 'gb-default' },
+    rate: 0.75,
+  })
+
+  act(() => updateSpeechPreferences({ engineEn: 'browser' }))
+  await user.click(screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' }))
+  expect(FakeUtterance.instances.at(-1)).toMatchObject({ voice: { voiceURI: 'gb-default' } })
+  act(() => speak('hello', 'en', { force: true }))
+  expect(FakeUtterance.instances.at(-1)).toMatchObject({ text: 'hello', voice: { voiceURI: 'us' } })
+  act(() => speak('hello', 'en', { force: true, locale: 'en-GB' }))
+  expect(FakeUtterance.instances.at(-1)).toMatchObject({ text: 'hello', voice: { voiceURI: 'gb' } })
   expect(api.synthesizeSpeech).not.toHaveBeenCalled()
+})
+
+it('берёт браузерный голос нужного акцента, если нет локального', async () => {
+  const user = userEvent.setup()
+  installSpeech([voices[1], { ...voices[0], lang: 'EN-gb', localService: false }])
+  render(<SoundsPage />)
+
+  await user.click(screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' }))
+  expect(FakeUtterance.instances[0]).toMatchObject({
+    voice: { voiceURI: 'gb', localService: false },
+  })
+  expect(api.synthesizeSpeech).not.toHaveBeenCalled()
+})
+
+it('сообщает об отсутствии британского голоса и не подменяет его другим акцентом или сервером', async () => {
+  const user = userEvent.setup()
+  const browser = installSpeech([voices[1], { ...voices[0], lang: 'en', voiceURI: 'generic' }])
+  const { result } = renderHook(useSpeech)
+  render(<SoundsPage />)
+
+  const playback = screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' })
+  await user.click(playback)
+  expect(browser.speak).not.toHaveBeenCalled()
+  expect(api.synthesizeSpeech).not.toHaveBeenCalled()
+  expect(result.current.notice).toBe('Браузер не предоставил голос для выбранного акцента.')
+  expect(playback).not.toHaveAttribute('data-playing')
+
+  await user.click(screen.getByRole('radio', { name: 'Американский' }))
+  await user.click(screen.getByRole('button', { name: 'Прослушать /i/, американский акцент' }))
+  expect(browser.speak).toHaveBeenCalledOnce()
+  expect(result.current.notice).toBe('')
 })
 
 it('запускает речь символом и всей карточкой и поддерживает клавиатуру', async () => {

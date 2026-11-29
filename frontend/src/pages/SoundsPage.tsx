@@ -38,7 +38,7 @@ export function SoundsPage() {
 
   const play = (phoneme: Phoneme) => {
     setPlayingId(phoneme.id)
-    speak(phoneme.speech, 'en', { force: true, locale, browser: true })
+    speak(phoneme.speech, 'en', { force: true, locale, source: 'browser-accent' })
   }
 
   const accentName = locale === 'en-GB' ? 'британский' : 'американский'
