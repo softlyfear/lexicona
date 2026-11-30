@@ -52,7 +52,7 @@ def _json(data: str | bytes) -> Any:
 
     try:
         return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
-    except UnicodeDecodeError, json.JSONDecodeError, ValueError:
+    except ValueError, RecursionError:
         raise TranslationError from None
 
 
@@ -83,19 +83,25 @@ def _post(
     return _json(data)
 
 
-def _text(value: Any) -> str:
+def _unicode_text(value: Any) -> str:
     if not isinstance(value, str):
         raise TranslationError
-    text = " ".join(value.split())
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise TranslationError from None
+    return " ".join(value.split())
+
+
+def _text(value: Any) -> str:
+    text = _unicode_text(value)
     if not 1 <= len(text) <= 1000:
         raise TranslationError
     return text
 
 
 def _transcription(value: Any) -> str | None:
-    if not isinstance(value, str):
-        raise TranslationError
-    transcription = " ".join(value.split())
+    transcription = _unicode_text(value)
     if len(transcription) > 300:
         raise TranslationError
     return transcription or None
@@ -242,9 +248,7 @@ def generate_translations(settings: Settings, text: str) -> list[str] | None:
     translations = []
     seen = set()
     for value in values:
-        if not isinstance(value, str):
-            raise TranslationError
-        cleaned = " ".join(value.split())
+        cleaned = _unicode_text(value)
         if len(cleaned) > 200:
             raise TranslationError
         identity = normalize(cleaned)

@@ -113,9 +113,7 @@ export function WordsPage({ userId }: { userId: string }) {
     query === search.trim()
 
   const save = useMutation({
-    // The id is captured with the request. A paused offline mutation must not
-    // read `editing` later: cancel closes the editor and would turn the save
-    // into a create.
+    // Capture the id before dispatch because closing the editor clears `editing`.
     mutationFn: ({
       input,
       wordId,

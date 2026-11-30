@@ -9,7 +9,7 @@ import {
   setOfflineOptIn,
   setOfflineOwner,
 } from './offlineStorage'
-import { queryClient } from './session'
+import { queryClient, rememberSession } from './session'
 
 vi.mock('./offlineStorage', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./offlineStorage')>()),
@@ -117,3 +117,43 @@ it.each(['disabled', 'signed out'])(
     expect(screen.queryByText('чернила')).not.toBeInTheDocument()
   },
 )
+
+const alice: Session = {
+  user: { id: ownerId, login: 'Alice', difficulty: 'medium', is_admin: false },
+  csrf_token: 'alice-csrf',
+}
+
+it('keeps offline practice open when a pending verification replies after disconnect', async () => {
+  let resolve!: (session: Session) => void
+  const me = vi.spyOn(api, 'me').mockReturnValue(new Promise((done) => (resolve = done)))
+  act(() => rememberSession(alice))
+  mountApp()
+  expect(me).toHaveBeenCalledOnce()
+  online = false
+  act(() => window.dispatchEvent(new Event('offline')))
+  const exercise = await screen.findByRole('heading', { name: 'Перевод на русский 1 из 1' })
+
+  await act(async () => resolve(alice))
+  expect(exercise).toBeVisible()
+})
+
+it('does not sign out a new account when a previous logout check resolves late', async () => {
+  const bob: Session = {
+    user: { ...alice.user, id: 'bob', login: 'Bob' },
+    csrf_token: 'bob-csrf',
+  }
+  vi.spyOn(api, 'me').mockReturnValue(new Promise(() => {}))
+  const logout = vi.spyOn(api, 'logoutWithCsrf').mockResolvedValue(undefined)
+  act(() => rememberSession(alice))
+  mountApp()
+  let resolve!: (record: undefined) => void
+  vi.mocked(readOffline).mockReturnValueOnce(new Promise((done) => (resolve = done)))
+  fireEvent.click(screen.getByRole('button', { name: 'Выйти' }))
+  act(() => {
+    setOfflineOwner(bob.user.id)
+    rememberSession(bob)
+  })
+  await act(async () => resolve(undefined))
+  expect(screen.getByRole('link', { name: 'Bob' })).toBeVisible()
+  expect(logout).not.toHaveBeenCalled()
+})

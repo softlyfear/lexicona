@@ -198,11 +198,19 @@ async def test_corrupt_index_rejected(
         assert response.json() == {"detail": "dictionary_unavailable"}
 
 
+@pytest.mark.parametrize("directory", [False, True])
 async def test_broken_index_does_not_call_the_machine_provider(
-    app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI,
+    alice: Client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    directory: bool,
 ) -> None:
     path = tmp_path / "broken.sqlite3"
-    path.write_bytes(b"not a database")
+    if directory:
+        path.mkdir()
+    else:
+        path.write_bytes(b"not a database")
     app.state.settings.dictionary_path = path
     calls: list[str] = []
 

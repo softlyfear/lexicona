@@ -35,11 +35,13 @@ vi.mock('../api', async (original) => {
 function renderPage(autoCheck = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['training', 'latest'], null)
-  return render(
+  const tree = (paused = false) => (
     <QueryClientProvider client={client}>
-      <TrainingPage autoCheck={autoCheck} />
-    </QueryClientProvider>,
+      <TrainingPage autoCheck={autoCheck} paused={paused} />
+    </QueryClientProvider>
   )
+  const view = render(tree())
+  return { ...view, pause: () => view.rerender(tree(true)) }
 }
 
 describe('письменная тренировка', () => {
@@ -291,6 +293,48 @@ describe('письменная тренировка', () => {
       await new Promise((done) => setTimeout(done, 2300))
     })
     expect(api.answerText).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not auto-retry a manually submitted answer after a network failure', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.answerText).mockRejectedValue(new TypeError('offline'))
+    renderPage(true)
+    await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    const input = await screen.findByRole('textbox', { name: 'Введите перевод' })
+    await user.type(input, 'кот{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи')
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 2300))
+    })
+    expect(api.answerText).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not submit a completed hint after the exercise is left', async () => {
+    const user = userEvent.setup()
+    let resolve!: (hint: { text: string; complete: boolean }) => void
+    vi.mocked(api.letterHint).mockReturnValue(new Promise((done) => (resolve = done)))
+    const view = renderPage()
+    await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    await user.click(await screen.findByRole('button', { name: 'Подсказка' }))
+    expect(screen.getByRole('button', { name: 'Завершить' })).toBeDisabled()
+    view.unmount()
+    await act(async () => resolve({ text: 'кот', complete: true }))
+    expect(api.answerText).not.toHaveBeenCalled()
+  })
+
+  it('does not submit a completed hint while offline practice covers the exercise', async () => {
+    const user = userEvent.setup()
+    let resolve!: (hint: { text: string; complete: boolean }) => void
+    vi.mocked(api.letterHint).mockReturnValue(new Promise((done) => (resolve = done)))
+    const view = renderPage()
+    await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    await user.click(await screen.findByRole('button', { name: 'Подсказка' }))
+    view.pause()
+    await act(async () => resolve({ text: 'кот', complete: true }))
+    expect(api.answerText).not.toHaveBeenCalled()
   })
 
   it('не отправляет ответ, пока открыт редактор слова', async () => {

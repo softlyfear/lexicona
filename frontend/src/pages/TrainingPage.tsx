@@ -65,17 +65,19 @@ export function TrainingPage({
   accountTraining,
   autoAdvance = false,
   autoCheck = false,
+  paused = false,
 }: {
   userId?: string
   accountTraining?: unknown
   autoAdvance?: boolean
   autoCheck?: boolean
+  paused?: boolean
 } = {}) {
   const { preferences } = useSpeech()
   const queryClient = useQueryClient()
   const latest = useQuery({
     queryKey: ['training', 'latest'],
-    queryFn: api.latestTraining,
+    queryFn: ({ signal }) => api.latestTraining(signal),
     retry: false,
     gcTime: 0,
     staleTime: 0,
@@ -118,6 +120,7 @@ export function TrainingPage({
       },
       finishing: finish.isPending,
       autoAdvance,
+      paused,
     }
     return (
       <>
@@ -246,7 +249,7 @@ function Setup({
   // Opening the page must not upload defaults. A local copy is sent once when the
   // account has no training section yet. The flag stays set until that send starts:
   // StrictMode clears the module timer during its extra effect pass and must schedule it again.
-  const loadedTraining = useRef(JSON.stringify(draft.training))
+  const scheduledTraining = useRef(JSON.stringify(draft.training))
   const pendingSeed = useRef(draft.source === 'local')
   const syncError = useTrainingSyncError()
   const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
@@ -305,12 +308,11 @@ function Setup({
   useEffect(() => {
     if (!userId || !persisted) return
     const serialized = JSON.stringify(persisted)
-    if (serialized === loadedTraining.current && !pendingSeed.current) return
-    // The timer lives outside this effect so leaving the page still saves. It is cleared
-    // only when the account changes. Mark the draft sent when the timer fires, not before.
+    if (serialized === scheduledTraining.current && !pendingSeed.current) return
+    // A change back to the initial draft still has to replace a pending save.
+    scheduledTraining.current = serialized
     scheduleTrainingSave(userId, persisted, pendingSeed.current ? 0 : 350, () => {
       pendingSeed.current = false
-      loadedTraining.current = serialized
     })
   }, [userId, persisted])
   const requestedSize = sizeMode === 'all' ? 'all' : size
@@ -335,17 +337,25 @@ function Setup({
       purpose,
       includeNew,
     ],
-    queryFn: () =>
-      api.previewTraining(direction, requestedSize, mode, activeFilters, purpose, includeNew),
+    queryFn: ({ signal }) =>
+      api.previewTraining(
+        direction,
+        requestedSize,
+        mode,
+        activeFilters,
+        purpose,
+        includeNew,
+        signal,
+      ),
     enabled: validSetup,
     retry: false,
     gcTime: 0,
     staleTime: 0,
   })
   const currentPreview =
-    validSetup && !preview.isFetching && !preview.isError ? preview.data : undefined
+    validSetup && preview.fetchStatus === 'idle' && !preview.isError ? preview.data : undefined
   const starting = useRef(false)
-  const startScope = useRef(0)
+  const startScope = useRef({ speech: 0, revision: 0 })
   const startErrorRef = useRef<HTMLParagraphElement>(null)
   const start = useMutation({
     mutationFn: ({ requestedSize, seed }: { requestedSize: TrainingSize; seed: string }) => {
@@ -360,7 +370,8 @@ function Setup({
       )
     },
     onSuccess: (session, variables) => {
-      if (startScope.current === speechGeneration()) {
+      if (startScope.current.revision !== getSessionRevision()) return
+      if (startScope.current.speech === speechGeneration()) {
         onStart(session, variables.requestedSize)
         return
       }
@@ -380,7 +391,7 @@ function Setup({
     event.preventDefault()
     if (!validSetup || !currentPreview || currentPreview.count === 0 || starting.current) return
     cancelSpeech()
-    startScope.current = speechGeneration()
+    startScope.current = { speech: speechGeneration(), revision: getSessionRevision() }
     starting.current = true
     start.mutate({ requestedSize, seed: currentPreview.selection_seed })
   }
@@ -740,6 +751,7 @@ export function Run({
   finishing = false,
   autoAdvance = false,
   autoCheck = false,
+  paused = false,
 }: {
   session: TrainingSession
   requestedSize: TrainingSize
@@ -747,6 +759,7 @@ export function Run({
   finishing?: boolean
   autoAdvance?: boolean
   autoCheck?: boolean
+  paused?: boolean
 }) {
   const queryClient = useQueryClient()
   const { preferences } = useSpeech()
@@ -782,7 +795,7 @@ export function Run({
   const { cancel: cancelAuto, pending: autoPending } = useAutoAdvance(
     itemKey && autoCandidate === itemKey ? itemKey : null,
     autoAdvance,
-    finishing || editingId !== null,
+    paused || finishing || editingId !== null,
     next,
   )
   const action = useMutation({
@@ -864,7 +877,7 @@ export function Run({
 
   useEffect(() => {
     if (!autoCheck || (session.mode !== 'input' && session.mode !== 'cloze')) return
-    if (disabled || finishing || result || revealed || editingId) return
+    if (disabled || paused || finishing || result || revealed || editingId) return
     if (!text.trim() || /^\s*\.?\s*$/u.test(text) || composing) return
     if (!typedSinceHint.current) return
     const timer = window.setTimeout(() => {
@@ -873,10 +886,22 @@ export function Run({
       performRef.current({ kind: 'text', text })
     }, AUTO_CHECK_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [autoCheck, composing, disabled, editingId, finishing, result, revealed, session.mode, text])
+  }, [
+    autoCheck,
+    composing,
+    disabled,
+    editingId,
+    finishing,
+    paused,
+    result,
+    revealed,
+    session.mode,
+    text,
+  ])
 
   function perform(value: Action) {
-    if (finishing || locked.current || (result && !canRetry)) return
+    if (paused || finishing || locked.current || (result && !canRetry)) return
+    typedSinceHint.current = false
     setHintError('')
     cancelSpeech()
     if (value.kind === 'choice' && session.mode === 'choice') {
@@ -896,6 +921,7 @@ export function Run({
       (!result && !revealed) ||
       busy ||
       (canRetry && locked.current) ||
+      paused ||
       finishing ||
       editingId
     )
@@ -945,26 +971,30 @@ export function Run({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!/^\s*\.?\s*$/u.test(text)) perform({ kind: 'text', text })
+    if (!composing && !/^\s*\.?\s*$/u.test(text)) perform({ kind: 'text', text })
   }
 
   async function hint() {
-    if (finishing || locked.current || disabled) return
+    if (paused || finishing || locked.current || disabled) return
     // The next reveal is not user input: auto-check waits for a new keystroke.
     typedSinceHint.current = false
     setHintError('')
     setHintPending(true)
     locked.current = true
+    const revision = getSessionRevision()
+    const current = () => active.current && revision === getSessionRevision()
     try {
       const revealed = await api.letterHint(item.id, text)
+      if (!current()) return
       setText(revealed.text)
       if (revealed.complete) {
         setHintPending(false)
         locked.current = false
-        perform({ kind: 'text', text: revealed.text })
+        performRef.current({ kind: 'text', text: revealed.text })
         return
       }
     } catch (error) {
+      if (!current()) return
       setHintError(errorMessage(error))
     }
     setHintPending(false)
@@ -972,13 +1002,13 @@ export function Run({
   }
 
   useEffect(() => {
-    if (done || session.mode !== 'choice') return
+    if (paused || done || session.mode !== 'choice') return
     function onKey(event: KeyboardEvent) {
       if (finishing || editingId) return
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest('button') &&
-        (event.key === 'Enter' || event.key === ' ')
+        (event.target.closest('input, textarea, select, [contenteditable]') ||
+          (event.target.closest('button, a[href]') && (event.key === 'Enter' || event.key === ' ')))
       )
         return
       const n = Number(event.key)
@@ -1038,7 +1068,7 @@ export function Run({
             cancelSpeech()
             onFinish()
           }}
-          disabled={busy}
+          disabled={busy || hintPending}
         >
           Завершить
         </button>

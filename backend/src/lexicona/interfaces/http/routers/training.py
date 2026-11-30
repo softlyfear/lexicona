@@ -897,11 +897,31 @@ async def _populate_offline_tracks(
     return study_words
 
 
-async def _session_snapshot(
-    session: TrainingSession, auth: CurrentAuth, db: Db, *, validate_matching: bool = True
-) -> dict[str, Any]:
+async def _session_words(session: TrainingSession, auth: CurrentAuth, db: Db) -> dict[str, Word]:
+    return {
+        word.id: word
+        for word in await db.scalars(
+            select(Word).where(
+                Word.owner_id == auth.user.id,
+                Word.id.in_([item.word_id for item in session.items if item.word_id]),
+            )
+        )
+    }
+
+
+def _item_unavailable(session: TrainingSession, item: TrainingItem, word: Word | None) -> bool:
+    return (
+        word is None
+        or word.is_excluded
+        or (word.is_learned and not session.include_learned)
+        or word.training_version != item.word_training_version
+        or (session.is_offline and word.content_version != item.word_content_version)
+    )
+
+
+async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db) -> dict[str, Any]:
     items = session.items
-    if session.mode == "matching" and validate_matching:
+    if session.mode == "matching":
         offset = 0
         while offset < len(items):
             options = items[offset].options
@@ -920,15 +940,7 @@ async def _session_snapshot(
             ):
                 raise HTTPException(409, "invalid_matching_snapshot")
             offset += size
-    words = {
-        word.id: word
-        for word in await db.scalars(
-            select(Word).where(
-                Word.owner_id == auth.user.id,
-                Word.id.in_([item.word_id for item in items if item.word_id]),
-            )
-        )
-    }
+    words = await _session_words(session, auth, db)
     output = []
     for item in items:
         word = words.get(item.word_id) if item.word_id else None
@@ -942,11 +954,7 @@ async def _session_snapshot(
         elif item.outcome is not None:
             state = "done"
             result = _answer_out(item, word.progress).model_dump()
-        elif (
-            (word.is_learned and not session.include_learned)
-            or word.training_version != item.word_training_version
-            or (session.is_offline and word.content_version != item.word_content_version)
-        ):
+        elif _item_unavailable(session, item, word):
             state = "done"
             result = UnavailableOut(progress=word.progress).model_dump()
         elif item.answered_at is not None:
@@ -1066,7 +1074,7 @@ async def session_summary(session_id: str, auth: CurrentAuth, db: Db) -> Session
     )
     if session is None:
         raise HTTPException(404, "session_not_found")
-    snapshot = await _session_snapshot(session, auth, db, validate_matching=False)
+    words = await _session_words(session, auth, db)
     events = {
         event.item_id: event.correct
         for event in await db.scalars(
@@ -1077,8 +1085,12 @@ async def session_summary(session_id: str, auth: CurrentAuth, db: Db) -> Session
     }
     completion = CompletionCounts()
     first = FirstAttemptCounts()
-    for item, shown in zip(session.items, snapshot["items"], strict=True):
-        category = shown["result"]["outcome"] if shown["state"] == "done" else "pending"
+    for item in session.items:
+        word = words.get(item.word_id) if item.word_id else None
+        # A corrupt matching snapshot cannot be resumed, but its outcomes still count.
+        category = item.outcome or (
+            "unavailable" if _item_unavailable(session, item, word) else "pending"
+        )
         setattr(completion, category, getattr(completion, category) + 1)
         if session.mode == "cards":
             first.not_applicable += 1
@@ -1113,6 +1125,8 @@ async def session_summary(session_id: str, auth: CurrentAuth, db: Db) -> Session
 def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
     delta = item.delta if item.delta is not None else 0
     if item.outcome == "unavailable":
+        if word_progress is None:
+            return UnavailableOut(reason="word_deleted", progress=None)
         return UnavailableOut(progress=word_progress)
     if item.outcome == "skipped":
         return SkippedOut(progress=word_progress)
@@ -1196,6 +1210,24 @@ def _eligible(
     return select(Word.id).where(*filters).exists()
 
 
+async def _updated_item_state(
+    item: TrainingItem, auth: CurrentAuth, db: Db
+) -> tuple[int | None, str | None]:
+    # Read the outcome while the write transaction still holds the SQLite lock.
+    # The word may already be deleted if deletion won before the item update.
+    await db.refresh(item)
+    word_progress = await db.scalar(
+        select(Word.progress).where(Word.id == item.word_id, Word.owner_id == auth.user.id)
+    )
+    session_status = await db.scalar(
+        select(TrainingSession.status).where(
+            TrainingSession.id == item.session_id, TrainingSession.owner_id == auth.user.id
+        )
+    )
+    await db.commit()
+    return word_progress, session_status
+
+
 @router.post("/items/{item_id}/reveal")
 async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | TerminalOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
@@ -1244,19 +1276,12 @@ async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | Te
                 outcome=case((eligible, "assisted"), else_="unavailable"), delta=0, answered_at=now
             )
         )
-    await db.commit()
-    await db.refresh(item)
-    await db.refresh(word)
-
-    session_status = await db.scalar(
-        select(TrainingSession.status).where(TrainingSession.id == item.session_id)
-    )
-    await db.refresh(item, ["session"])
+    word_progress, session_status = await _updated_item_state(item, auth, db)
     if session_status != "active" and item.outcome is None:
         raise HTTPException(409, "session_finished")
 
     if item.outcome is not None:
-        return _answer_out(item, word.progress)
+        return _answer_out(item, word_progress)
     assert item.expected_answers is not None
     return RevealOut(expected_answers=item.expected_answers)
 
@@ -1294,18 +1319,13 @@ async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
                 answered_at=utcnow(),
             )
         )
-        await db.commit()
-        await db.refresh(item)
-        await db.refresh(word)
-        session_status = await db.scalar(
-            select(TrainingSession.status).where(TrainingSession.id == item.session_id)
-        )
-        await db.refresh(item, ["session"])
+        word_progress, session_status = await _updated_item_state(item, auth, db)
     else:
+        word_progress = word.progress
         session_status = item.session.status
     if session_status != "active" and item.outcome is None:
         raise HTTPException(409, "session_finished")
-    return _answer_out(item, word.progress)
+    return _answer_out(item, word_progress)
 
 
 @router.post("/items/{item_id}/hint")
@@ -1549,17 +1569,10 @@ async def answer_item(
                         delta=change,
                     )
                 )
-    await db.commit()
-    await db.refresh(item)
-    await db.refresh(word)
-
-    session_status = await db.scalar(
-        select(TrainingSession.status).where(TrainingSession.id == item.session_id)
-    )
-    await db.refresh(item, ["session"])
+    word_progress, session_status = await _updated_item_state(item, auth, db)
     if session_status != "active" and claimed.rowcount != 1 and item.outcome is None:  # type: ignore[attr-defined]
         raise HTTPException(409, "session_finished")
 
     if item.outcome is None and item.answered_at is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "card_not_revealed")
-    return _answer_out(item, word.progress)
+    return _answer_out(item, word_progress)

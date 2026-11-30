@@ -50,7 +50,9 @@ for line in sys.stdin.buffer:
     buffer = io.BytesIO()
     with wave.open(buffer, 'wb') as wav:
         wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-        wav.writeframes((request['voice'] + ':' + str(request['rate']) + ':' + text).encode() * 2)
+        if text != 'zero frames':
+            payload = request['voice'] + ':' + str(request['rate']) + ':' + text
+            wav.writeframes(payload.encode() * 2)
     data = buffer.getvalue()
     out.write(struct.pack('!I', len(data)) + data); out.flush()
 """
@@ -197,7 +199,7 @@ def test_worker_reuse_long_input_cache_crash_and_restart(fake_worker: Path) -> N
     assert initial.poll() is not None and kokoro._worker is None
     assert kokoro.synthesize(fake_worker, python, VOICE, "new", 1)
     assert kokoro._worker is not initial
-    for invalid in ("empty", "oversize", "truncated"):
+    for invalid in ("empty", "oversize", "truncated", "zero frames"):
         with pytest.raises(kokoro.SpeechError):
             kokoro.synthesize(fake_worker, python, VOICE, invalid, 1)
         assert kokoro._worker is None

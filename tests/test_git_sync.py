@@ -72,6 +72,16 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(self.run_git(self.local, "for-each-ref", "refs/agent-sync/fetch/"))
         self.assertEqual(self.run_git(self.source, "rev-parse", "refs/remotes/origin/main"), target)
 
+    def test_fast_forward_restores_missing_tracking_ref(self):
+        target = self.advance()
+        self.run_git(self.local, "update-ref", "-d", "refs/remotes/origin/main")
+
+        result = sync_repo(self.local)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["head"], target)
+        self.assertEqual(self.run_git(self.local, "rev-parse", "@{upstream}"), target)
+
     def test_rewrite_requires_opt_in_and_retains_backup(self):
         old = self.run_git(self.local, "rev-parse", "HEAD")
         target = self.rewrite()

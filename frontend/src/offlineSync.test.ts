@@ -122,6 +122,23 @@ describe('offline exercise size', () => {
     }
   })
 
+  it('does not discard a newly queued response covered only by the same pending count', async () => {
+    stored.attempts = [{ itemId: 'item-1', text: 'бумага', result: 'pending' }]
+    const result = await discardOfflineForSignOut(
+      'alice',
+      () => true,
+      () => {
+        stored.attempts = [
+          { itemId: 'item-1', text: null, result: 'correct' },
+          { itemId: 'item-2', text: 'чернила', result: 'pending' },
+        ]
+        return true
+      },
+    )
+    expect(result).toBe('failed')
+    expect(stored.attempts[1]).toMatchObject({ itemId: 'item-2', result: 'pending' })
+  })
+
   it('does not mark queued answers discarded when the store delete fails', async () => {
     stored.attempts = [{ itemId: 'item-1', text: 'бумага', result: 'pending' }]
     vi.mocked(updateOffline).mockRejectedValueOnce(
