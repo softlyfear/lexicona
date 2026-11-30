@@ -14,6 +14,7 @@ import {
 const SESSION_KEY = ['session']
 const EXPLICIT_LOGIN_KEY = 'require-explicit-login'
 let sessionRevision = 0
+let accountRevision = 0
 let authTail: Promise<void> = Promise.resolve()
 
 function requireExplicitLogin() {
@@ -81,6 +82,10 @@ export function getSessionRevision() {
   return sessionRevision
 }
 
+export function getAccountRevision() {
+  return accountRevision
+}
+
 export function isCurrentSession(revision: number, userId: string) {
   const current = queryClient.getQueryData<Session | null>(SESSION_KEY)
   const owner = offlineOwner()
@@ -100,7 +105,11 @@ function onError(error: unknown) {
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({ onError }),
   mutationCache: new MutationCache({ onError }),
-  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: { retry: false, refetchOnWindowFocus: false },
+    // Only the explicit IndexedDB queue may replay user actions on reconnect.
+    mutations: { networkMode: 'always' },
+  },
 })
 
 async function loadSession(): Promise<Session | null> {
@@ -119,6 +128,8 @@ async function loadSession(): Promise<Session | null> {
     if (revision !== sessionRevision || requiresExplicitLogin())
       return queryClient.getQueryData<Session | null>(SESSION_KEY) ?? null
     if (offlineOwner() && offlineOwner() !== session.user.id) return null
+    const cached = queryClient.getQueryData<Session | null>(SESSION_KEY)
+    if (cached && cached.user.id !== session.user.id) accountRevision += 1
     setCsrfToken(session.csrf_token)
     return session
   } catch (error) {
@@ -164,7 +175,10 @@ export async function verifyOfflineSession(revision: number, ownerId: string) {
 export function rememberSession(session: Session) {
   if (requiresExplicitLogin()) return
   const current = queryClient.getQueryData<Session | null>(SESSION_KEY)
-  if (current && current.user.id !== session.user.id) cancelSpeech()
+  if (current && current.user.id !== session.user.id) {
+    accountRevision += 1
+    cancelSpeech()
+  }
   sessionRevision += 1
   setCsrfToken(session.csrf_token)
   queryClient.setQueryData(SESSION_KEY, session)
@@ -173,6 +187,7 @@ export function rememberSession(session: Session) {
 export function forgetSession() {
   cancelSpeech()
   requireExplicitLogin()
+  accountRevision += 1
   sessionRevision += 1
   setCsrfToken('')
   queryClient.cancelQueries()

@@ -34,12 +34,14 @@ export function MatchingRun({
   onFinish,
   finishing = false,
   autoAdvance = false,
+  paused = false,
 }: {
   session: TrainingSession
   requestedSize: TrainingSize
   onFinish: () => void
   finishing?: boolean
   autoAdvance?: boolean
+  paused?: boolean
 }) {
   const queryClient = useQueryClient()
   const batches: TrainingItem[][] = []
@@ -94,7 +96,7 @@ export function MatchingRun({
   const { cancel: cancelAuto, pending: autoPending } = useAutoAdvance(
     !done && batchCorrect && autoCandidate === batchKey ? batchKey : null,
     autoAdvance,
-    finishing || editingId !== null,
+    paused || finishing || editingId !== null,
     next,
   )
 

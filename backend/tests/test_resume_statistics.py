@@ -167,11 +167,14 @@ async def test_corrupt_matching_cannot_resume_but_can_finish(app: FastAPI, alice
     for en, ru in [("cat", "кот"), ("dog", "собака")]:
         await add_word(alice, en, ru)
     session = (await alice.post("/api/training/sessions", json={"mode": "matching"})).json()
+    item_id = session["items"][0]["id"]
+    reveal = await alice.post(f"/api/training/items/{item_id}/reveal")
+    assert reveal.status_code == 200 and reveal.json()["outcome"] == "assisted"
     database: Database = app.state.db
     async with database.sessions() as db:
-        item = await db.get(TrainingItem, session["items"][0]["id"])
+        item = await db.get(TrainingItem, item_id)
         assert item is not None
-        item.options = ["bad"]
+        item.options = []
         await db.commit()
     response = await alice.get(f"/api/training/sessions/{session['id']}")
     assert response.status_code == 409 and response.json()["detail"] == "invalid_matching_snapshot"
@@ -186,6 +189,7 @@ async def test_corrupt_matching_cannot_resume_but_can_finish(app: FastAPI, alice
     summary = await alice.get(f"/api/training/sessions/{session['id']}/summary")
     assert summary.status_code == 200
     assert summary.json()["total"] == 2
+    assert summary.json()["completion"]["assisted"] == 1
 
 
 async def test_legacy_answered_row_without_delta_is_readable(app: FastAPI, alice: Client) -> None:

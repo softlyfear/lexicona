@@ -242,9 +242,13 @@ def synthesize(directory: Path, python: Path, voice_id: str, text: str, rate: fl
             close_worker()
             raise SpeechError from box["error"]
         data = box.get("data")
-        if not isinstance(data, bytes):
-            raise SpeechError
-        _validate_wav(data)
+        try:
+            if not isinstance(data, bytes):
+                raise SpeechError
+            _validate_wav(data)
+        except SpeechError:
+            close_worker()
+            raise
         _store_clip(key, data)
         return data
     except SpeechError:

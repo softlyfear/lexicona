@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, type Word } from '../api'
 import * as speech from '../speech'
 import { parseTranslations } from '../words'
-import { TrainingPage } from './TrainingPage'
+import { Run, TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
 vi.mock('../api', async (original) => {
@@ -237,6 +237,26 @@ describe('TrainingPage', () => {
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await screen.findByText('cat')
     await user.keyboard('56')
+    expect(api.answer).not.toHaveBeenCalled()
+  })
+
+  it('ignores choice shortcuts while offline practice covers the online exercise', () => {
+    const client = new QueryClient()
+    const view = (paused: boolean) => (
+      <QueryClientProvider client={client}>
+        <div hidden={paused}>
+          <Run session={relevantSession} requestedSize={1} onFinish={vi.fn()} paused={paused} />
+        </div>
+        <input aria-label="Ответ в офлайн-тренировке" />
+      </QueryClientProvider>
+    )
+    const mounted = render(view(true))
+    fireEvent.keyDown(window, { key: '1' })
+    expect(api.answer).not.toHaveBeenCalled()
+    mounted.rerender(view(false))
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ответ в офлайн-тренировке' }), {
+      key: '1',
+    })
     expect(api.answer).not.toHaveBeenCalled()
   })
 

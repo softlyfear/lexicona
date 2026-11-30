@@ -65,6 +65,17 @@ def test_strict_json_rejects_duplicate_keys_and_nonfinite(content: str) -> None:
         translation._json(content)
 
 
+def test_provider_json_decoder_recursion_error_becomes_translation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_decode(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError
+
+    monkeypatch.setattr(json, "loads", fail_decode)
+    with pytest.raises(translation.TranslationError):
+        translation._json("[]")
+
+
 def test_deepl_request_and_response(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
@@ -651,6 +662,42 @@ async def test_provider_failure_is_safe_503(
         raise translation.TranslationError("secret")
 
     monkeypatch.setattr(translation, method, fail)
+    response = await alice.post(f"/api/dictionary/{endpoint}", json={"headword": "phrase"})
+    assert response.status_code == 503 and response.json() == {"detail": detail}
+    assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "detail", "content"),
+    [
+        ("lookup", "dictionary_unavailable", {"translations": ["\ud800"], "transcription_us": ""}),
+        ("translations", "translations_unavailable", {"translations": ["\ud800"]}),
+        ("transcription", "transcription_unavailable", {"transcription_us": "\ud800"}),
+        ("example", "examples_unavailable", {"example_en": "Example.", "example_ru": "\ud800"}),
+    ],
+)
+async def test_provider_text_must_be_valid_unicode(
+    app: FastAPI,
+    alice: Client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    detail: str,
+    content: dict[str, Any],
+) -> None:
+    app.state.settings = Settings(
+        _env_file=None,
+        dictionary_path=tmp_path / "missing.sqlite3",
+        translation_provider="openrouter",
+        openrouter_api_key="test-secret",
+    )
+    monkeypatch.setattr(
+        translation,
+        "_post",
+        lambda *args: {
+            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(content)}}]
+        },
+    )
     response = await alice.post(f"/api/dictionary/{endpoint}", json={"headword": "phrase"})
     assert response.status_code == 503 and response.json() == {"detail": detail}
     assert response.headers["cache-control"] == "no-store"

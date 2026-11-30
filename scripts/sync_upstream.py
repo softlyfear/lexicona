@@ -392,9 +392,9 @@ def sync_repo(root, git=None, project_roots=(), ref_prefix="refs/agent-sync/fetc
                     or git(root, "status", "--porcelain=v1")
                 ):
                     raise SyncBlocked("Post-update verification failed.")
-                if tracking.startswith("refs/remotes/") and old_tracking and head == target:
+                if tracking.startswith("refs/remotes/") and head == target:
                     phase = "tracking ref update"
-                    git(root, "update-ref", tracking, target, old_tracking)
+                    git(root, "update-ref", tracking, target, old_tracking or "")
                 return {
                     "ok": True,
                     "branch": branch,

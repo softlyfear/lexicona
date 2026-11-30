@@ -225,6 +225,28 @@ TRAINING = {
 }
 
 
+async def test_overflowing_speech_rate_is_invalid_and_damaged_section_is_omitted(
+    app: object, alice: Client
+) -> None:
+    from fastapi import FastAPI
+
+    assert isinstance(app, FastAPI)
+    bad_speech = {**SPEECH, "rate": 10**400}
+    response = await alice.put("/api/auth/settings", json={"speech": bad_speech})
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"
+
+    async with app.state.db.sessions() as db:
+        user = await db.scalar(select(User).where(User.login == "alice"))
+        assert user is not None
+        user.preferences = {"speech": bad_speech, "training_auto_check": True}
+        await db.commit()
+    response = await alice.get("/api/auth/me")
+    assert response.status_code == 200
+    preferences = response.json()["user"]["preferences"]
+    assert preferences["speech"] is None and preferences["training_auto_check"] is True
+
+
 @pytest.mark.parametrize(
     ("locale", "us", "gb"),
     [("en-US", "old voice", None), ("en-GB", None, "old voice"), ("en-AU", None, None)],

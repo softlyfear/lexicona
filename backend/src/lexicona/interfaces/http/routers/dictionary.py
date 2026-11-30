@@ -57,11 +57,16 @@ async def lookup(body: PronunciationIn, auth: CurrentAuth, settings: AppSettings
     try:
         result = await asyncio.to_thread(dictionary.lookup, settings.dictionary_path, body.headword)
     except sqlite3.OperationalError:
-        if settings.dictionary_path.is_file():
+        try:
+            settings.dictionary_path.lstat()
+        except FileNotFoundError:
+            # The optional local index is not installed; the machine provider is the hint.
+            result = None
+        except OSError:
             raise HTTPException(503, "dictionary_unavailable") from None
-        # The optional local index is not installed; the machine provider is the hint.
-        result = None
-    except sqlite3.Error, ValueError, TypeError, KeyError:
+        else:
+            raise HTTPException(503, "dictionary_unavailable") from None
+    except OSError, sqlite3.Error, ValueError, TypeError, KeyError:
         # A present but broken index must not look like a normal miss: that would
         # hide a broken deployment and silently spend paid provider calls.
         raise HTTPException(503, "dictionary_unavailable") from None

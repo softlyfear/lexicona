@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_TRAINING, listenTrainingSaved } from './accountPreferences'
 import { ApiError, type TrainingSize } from './api'
 import {
@@ -87,6 +87,7 @@ export function useOfflinePractice(
     size: TrainingSize
   }>()
   const [startupOwner] = useState(offlineOwner)
+  const signingOut = useRef(false)
   const ownerId = session.data?.user.id
   const connectionFailed = session.isError && networkUnavailable(session.error)
   const coldOffline =
@@ -198,6 +199,7 @@ export function useOfflinePractice(
           )
             await clearUnusedOffline(ownerId, allowed)
           if (!pending && !offlineOptIn(ownerId)) {
+            if (!allowed()) return
             if (navigator.onLine) setStatus('ready')
             else disconnected()
             return
@@ -211,11 +213,15 @@ export function useOfflinePractice(
           // Keep the offline page mounted while rechecking the session.
           setStatus('offline')
           const result = await refetch()
-          if (active && result.isSuccess) setStatus('ready')
+          if (active && navigator.onLine && result.isSuccess) setStatus('ready')
           return
         }
         const user = await verifyOfflineSession(revision, ownerId)
         if (!user || !allowed()) return
+        if (!navigator.onLine) {
+          disconnected()
+          return
+        }
         const size = user.preferences?.training?.size ?? DEFAULT_TRAINING.size
         setDesired({ ownerId, revision, size })
         setStatus('ready')
@@ -261,7 +267,7 @@ export function useOfflinePractice(
     if (ownerId) pulse()
     const timer = window.setInterval(pulse, 20_000)
     window.addEventListener('offline', disconnected)
-    window.addEventListener('online', pulse)
+    window.addEventListener('online', requestRefresh)
     document.addEventListener('visibilitychange', pulse)
     return () => {
       active = false
@@ -269,7 +275,7 @@ export function useOfflinePractice(
       unlistenOptIn?.()
       clearInterval(timer)
       window.removeEventListener('offline', disconnected)
-      window.removeEventListener('online', pulse)
+      window.removeEventListener('online', requestRefresh)
       document.removeEventListener('visibilitychange', pulse)
     }
   }, [storageAvailable, ownerId, coldOffline, refetch, revision, shellReady])
@@ -329,6 +335,16 @@ export function useOfflinePractice(
   }
 
   async function signOut() {
+    if (signingOut.current) return
+    signingOut.current = true
+    try {
+      await signOutOnce()
+    } finally {
+      signingOut.current = false
+    }
+  }
+
+  async function signOutOnce() {
     if (!storageAvailable) {
       await logoutSession()
       return
@@ -345,6 +361,7 @@ export function useOfflinePractice(
       (count) =>
         window.confirm(`Неотправленных действий: ${count}. При выходе они будут удалены. Выйти?`),
     )
+    if (revision !== getSessionRevision()) return
     if (result === 'stale') {
       forgetSession()
       return

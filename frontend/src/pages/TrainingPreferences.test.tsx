@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cancelTrainingSync } from '../accountPreferences'
 import { api, type TrainingPreferences } from '../api'
 import { Layout } from '../components/Layout'
+import { queryClient, rememberSession } from '../session'
 import { TrainingPage } from './TrainingPage'
 
 vi.mock('../api', async (original) => {
@@ -74,6 +75,33 @@ describe('сохранённые настройки тренировки', () =>
     expect(screen.getByRole('textbox', { name: 'Своё число слов' })).toHaveValue('20')
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(api.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('keeps the last choice when the user reverts a setup change before debounce', async () => {
+    renderPage(base)
+    const size = await screen.findByRole('textbox', { name: 'Своё число слов' })
+    fireEvent.change(size, { target: { value: '20' } })
+    fireEvent.change(size, { target: { value: '10' } })
+    expect(JSON.parse(localStorage.getItem('lexicona:training:v1:u1')!).training.size).toBe(10)
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ training: base }))
+    expect(api.updateSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves the pending training choice after same-account credentials rotate', async () => {
+    const user = { id: 'u1', login: 'a', is_admin: false, difficulty: 'medium' as const }
+    sessionStorage.clear()
+    act(() => rememberSession({ user, csrf_token: 'before' }))
+    try {
+      renderPage(base)
+      const size = await screen.findByRole('textbox', { name: 'Своё число слов' })
+      fireEvent.change(size, { target: { value: '20' } })
+      act(() => rememberSession({ user, csrf_token: 'after' }))
+      await waitFor(() =>
+        expect(api.updateSettings).toHaveBeenCalledWith({ training: { ...base, size: 20 } }),
+      )
+    } finally {
+      queryClient.clear()
+    }
   })
 
   it('один раз отправляет локальный выбор, если на аккаунте его ещё нет', async () => {
