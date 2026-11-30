@@ -1,64 +1,200 @@
-import { useMutation } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
-import { errorMessage } from '../api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ApiError, api, errorMessage, type RegistrationInput } from '../api'
 import ui from '../components/ui.module.css'
 import { loginSession, requiresExplicitLogin } from '../session'
 import css from './pages.module.css'
 
-export function LoginPage() {
-  const [login, setLogin] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const mutation = useMutation({
-    mutationFn: () => loginSession(login.trim(), password),
-    onSuccess: (result) => {
-      if (result.kind === 'error') setError(errorMessage(result.error))
-    },
-  })
+type View = 'login' | 'register' | 'back' | 'registered'
+type FormError = { message: string; field?: keyof RegistrationInput }
 
-  function submit(event: FormEvent) {
+function validateRegistration({
+  login,
+  display_name,
+  password,
+}: RegistrationInput): FormError | null {
+  if (!/^[a-zA-Z0-9_]{3,32}$/.test(login))
+    return { field: 'login', message: 'Логин: от 3 до 32 латинских букв, цифр или знаков _.' }
+  const nameLength = [...display_name.trim()].length
+  if (nameLength < 1 || nameLength > 80)
+    return { field: 'display_name', message: 'Имя: от 1 до 80 символов.' }
+  const passwordLength = [...password].length
+  if (passwordLength < 12 || passwordLength > 128)
+    return { field: 'password', message: 'Пароль: от 12 до 128 символов, включая пробелы.' }
+  return null
+}
+
+function registrationError(error: unknown): FormError {
+  if (error instanceof ApiError) {
+    if (error.status === 409 && error.message === 'login_taken')
+      return { field: 'login', message: 'Этот логин уже занят.' }
+    if (error.status === 403 && error.message === 'csrf_failed')
+      return { message: 'Не удалось подтвердить запрос. Попробуйте ещё раз.' }
+    if (error.status === 429)
+      return { message: 'Слишком много попыток регистрации. Попробуйте позже.' }
+    if (error.status === 422) return { message: 'Проверьте данные для регистрации.' }
+    if (error.message === 'registration_unconfirmed')
+      return { message: 'Не удалось подтвердить регистрацию.' }
+  }
+  return { message: errorMessage(error) }
+}
+
+const authFields = [
+  { name: 'login', label: 'Логин', autoComplete: 'username' },
+  { name: 'display_name', label: 'Отображаемое имя', autoComplete: 'nickname' },
+  { name: 'password', label: 'Пароль', autoComplete: 'new-password' },
+] as const
+
+export function LoginPage() {
+  const [view, setView] = useState<View>('login')
+  const [login, setLogin] = useState('')
+  const [error, setError] = useState<FormError | null>(null)
+  const [pending, setPending] = useState(false)
+  const locked = useRef(false)
+  const form = useRef<HTMLFormElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const registrationButton = useRef<HTMLButtonElement>(null)
+  const successMessage = useRef<HTMLParagraphElement>(null)
+  const errorMessageBox = useRef<HTMLParagraphElement>(null)
+  const registering = view === 'register'
+
+  useEffect(() => {
+    if (view === 'register') heading.current?.focus()
+    if (view === 'back') registrationButton.current?.focus()
+    if (view === 'registered') successMessage.current?.focus()
+  }, [view])
+
+  useEffect(() => {
+    if (!error || pending) return
+    const input = error.field && form.current?.elements.namedItem(error.field)
+    if (input instanceof HTMLInputElement) input.focus()
+    else errorMessageBox.current?.focus()
+  }, [error, pending])
+
+  function switchView() {
+    if (locked.current || pending) return
+    if (!registering && form.current) {
+      const fields = new FormData(form.current)
+      setLogin(String(fields.get('login') ?? ''))
+    }
+    setError(null)
+    setView(registering ? 'back' : 'register')
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (mutation.isPending) return
-    setError('')
-    mutation.mutate()
+    if (locked.current || pending) return
+    setError(null)
+    const fields = new FormData(event.currentTarget)
+    const submittedLogin = String(fields.get('login') ?? '').trim()
+    const password = String(fields.get('password') ?? '')
+    const registration = {
+      login: submittedLogin,
+      display_name: String(fields.get('display_name') ?? ''),
+      password,
+    }
+    if (registering) {
+      const validation = validateRegistration(registration)
+      if (validation) {
+        setError(validation)
+        return
+      }
+    }
+
+    locked.current = true
+    setPending(true)
+    try {
+      if (registering) {
+        await api.register(registration)
+        setLogin(submittedLogin)
+        setView('registered')
+      } else {
+        if (view === 'registered') setView('login')
+        const result = await loginSession(submittedLogin, password)
+        if (result.kind === 'error') setError({ message: errorMessage(result.error) })
+      }
+    } catch (failure) {
+      setError(registering ? registrationError(failure) : { message: errorMessage(failure) })
+    } finally {
+      locked.current = false
+      setPending(false)
+    }
   }
 
   return (
     <main className={css.center}>
-      <form className={`${ui.card} ${css.loginForm}`} onSubmit={submit}>
-        <h1 className={css.logo}>Lexicona</h1>
-        {requiresExplicitLogin() && (
-          <p className={ui.muted}>Сессия завершена. Для продолжения войдите снова.</p>
+      <form
+        key={registering ? 'register' : 'login'}
+        ref={form}
+        className={`${ui.card} ${css.loginForm}`}
+        method="post"
+        onSubmit={submit}
+        noValidate={registering}
+      >
+        {registering ? (
+          <h1 className={css.logo} tabIndex={-1} ref={heading}>
+            Регистрация
+          </h1>
+        ) : (
+          <>
+            <h1 className={css.logo}>Lexicona</h1>
+            {view !== 'registered' && requiresExplicitLogin() && (
+              <p className={ui.muted}>Сессия завершена. Для продолжения войдите снова.</p>
+            )}
+          </>
         )}
-        <label className={ui.field}>
-          <span className={ui.label}>Логин</span>
-          <input
-            className={ui.input}
-            value={login}
-            onChange={(e) => setLogin(e.target.value)}
-            autoComplete="username"
-            autoCapitalize="none"
-            required
-          />
-        </label>
-        <label className={ui.field}>
-          <span className={ui.label}>Пароль</span>
-          <input
-            className={ui.input}
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
+        <p
+          role="status"
+          tabIndex={view === 'registered' ? -1 : undefined}
+          ref={successMessage}
+          className={pending || view === 'registered' ? undefined : css.visuallyHidden}
+        >
+          {pending
+            ? registering
+              ? 'Создаём аккаунт…'
+              : 'Входим…'
+            : view === 'registered'
+              ? 'Аккаунт создан. Теперь войдите.'
+              : ''}
+        </p>
+        {authFields
+          .filter(({ name }) => registering || name !== 'display_name')
+          .map(({ name, label, autoComplete }) => (
+            <label key={name} className={ui.field}>
+              <span className={ui.label}>{label}</span>
+              <input
+                className={ui.input}
+                name={name}
+                type={name === 'password' ? 'password' : 'text'}
+                autoComplete={
+                  name === 'password' && !registering ? 'current-password' : autoComplete
+                }
+                autoCapitalize={name === 'login' ? 'none' : undefined}
+                autoCorrect={name === 'login' ? 'off' : undefined}
+                spellCheck={name === 'login' ? false : undefined}
+                defaultValue={name === 'login' ? login : undefined}
+                aria-invalid={error?.field === name || undefined}
+                aria-describedby={error?.field === name ? 'auth-error' : undefined}
+                readOnly={pending}
+                required
+              />
+            </label>
+          ))}
         {error && (
-          <p className={ui.error} role="alert">
-            {error}
+          <p className={ui.error} id="auth-error" role="alert" tabIndex={-1} ref={errorMessageBox}>
+            {error.message}
           </p>
         )}
-        <button className={ui.primary} disabled={mutation.isPending}>
-          Войти
+        <button type="submit" className={ui.primary} disabled={pending}>
+          {registering ? 'Зарегистрироваться' : 'Войти'}
+        </button>
+        <button
+          type="button"
+          className={ui.button}
+          disabled={pending}
+          ref={registering ? undefined : registrationButton}
+          onClick={switchView}
+        >
+          {registering ? 'Назад ко входу' : 'Регистрация'}
         </button>
       </form>
     </main>

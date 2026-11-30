@@ -6,6 +6,7 @@ import sys
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 
+from lexicona.application.accounts import create_account
 from lexicona.config import Settings
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import AuthSession, User
@@ -33,14 +34,14 @@ async def _run(args: argparse.Namespace, database: Database) -> str:
             users = await db.scalars(select(User).order_by(User.login))
             return "\n".join(f"{u.login}{' (admin)' if u.is_admin else ''}" for u in users)
 
-        user = await db.scalar(select(User).where(User.login == args.login))
         if args.command == "create-user":
-            if user is not None:
+            if not await create_account(
+                db, login=args.login, password_hash=args.password_hash, is_admin=args.admin
+            ):
                 sys.exit(f"User {args.login!r} already exists.")
-            db.add(User(login=args.login, password_hash=args.password_hash, is_admin=args.admin))
-            await db.commit()
             return f"Created {args.login!r}."
 
+        user = await db.scalar(select(User).where(User.login == args.login))
         if user is None:
             sys.exit(f"User {args.login!r} not found.")
         user.password_hash = args.password_hash
