@@ -95,6 +95,12 @@ export interface Session {
   csrf_token: string
 }
 
+export interface RegistrationInput {
+  login: string
+  display_name: string
+  password: string
+}
+
 export interface SourceRef {
   source_id: 'freedict-wikdict-eng-rus-2025.11.23'
   entry_id: number
@@ -392,7 +398,7 @@ async function request<T>(
   body?: unknown,
   csrfOverride?: string,
   signal?: AbortSignal,
-  binary = false,
+  responseType: 'json' | 'blob' | 'created' = 'json',
   timeoutMs = 20_000,
 ): Promise<T> {
   const requestGeneration = sessionGeneration
@@ -415,8 +421,18 @@ async function request<T>(
     } catch {}
     throw new ApiError(response.status, detail, requestGeneration)
   }
+  if (responseType === 'created') {
+    if (response.status !== 201) {
+      throw new ApiError(response.status, 'registration_unconfirmed', requestGeneration)
+    }
+    return undefined as T
+  }
   return (
-    response.status === 204 ? undefined : binary ? await response.blob() : await response.json()
+    response.status === 204
+      ? undefined
+      : responseType === 'blob'
+        ? await response.blob()
+        : await response.json()
   ) as T
 }
 
@@ -467,12 +483,19 @@ export const api = {
       { text, voice_id: voiceId, rate },
       undefined,
       signal,
-      true,
+      'blob',
       40_000,
     ),
   me: () => sessionRequest('GET', '/auth/me'),
   login: (login: string, password: string) =>
     sessionRequest('POST', '/auth/login', { login, password }),
+  register: async (body: RegistrationInput) => {
+    const challenge = await request<{ csrf_token?: unknown } | null>('GET', '/auth/csrf')
+    if (typeof challenge?.csrf_token !== 'string' || !challenge.csrf_token) {
+      throw new ApiError(403, 'csrf_failed')
+    }
+    await request<void>('POST', '/auth/register', body, challenge.csrf_token, undefined, 'created')
+  },
   logout: () => request<void>('POST', '/auth/logout'),
   logoutWithCsrf: (csrf: string) => request<void>('POST', '/auth/logout', undefined, csrf),
   changePassword: (currentPassword: string, newPassword: string) =>
@@ -499,7 +522,7 @@ export const api = {
       { headword, dialect },
       undefined,
       undefined,
-      false,
+      'json',
       70_000,
     ),
   generateExample: (headword: string, previousExamples: string[]) =>
@@ -509,7 +532,7 @@ export const api = {
       { headword, previous_examples: previousExamples },
       undefined,
       undefined,
-      false,
+      'json',
       70_000,
     ),
   generateTranscription: (headword: string, dialect?: TranscriptionDialect) =>
@@ -519,7 +542,7 @@ export const api = {
       { headword, dialect },
       undefined,
       undefined,
-      false,
+      'json',
       70_000,
     ),
   generateTranslations: async (headword: string): Promise<GeneratedTranslations> => {
@@ -529,7 +552,7 @@ export const api = {
       { headword },
       undefined,
       undefined,
-      false,
+      'json',
       70_000,
     )
     if (

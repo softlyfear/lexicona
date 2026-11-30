@@ -17,6 +17,30 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('uses the registration challenge without replacing authenticated CSRF', async () => {
+    setCsrfToken('session-csrf')
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: 'preauth' })))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.register({ login: 'username', display_name: 'Username', password: 'a password here' })
+    await api.logout()
+
+    expect(fetchMock.mock.calls[0]?.[1].headers).not.toHaveProperty('X-CSRF-Token')
+    expect(fetchMock.mock.calls[1]?.[1].headers).toHaveProperty('X-CSRF-Token', 'preauth')
+    expect(fetchMock.mock.calls[2]?.[1].headers).toHaveProperty('X-CSRF-Token', 'session-csrf')
+  })
+
+  it('does not send credentials without a registration challenge', async () => {
+    const fetchMock = mockFetch(200, { csrf_token: '' })
+    await expect(
+      api.register({ login: 'username', display_name: 'Username', password: 'a password here' }),
+    ).rejects.toMatchObject({ status: 403, message: 'csrf_failed' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('requests AI translation drafts explicitly through OpenRouter without lookup or word writes', async () => {
     setCsrfToken('secret')
     const result = { provider: 'openrouter', translations: ['книга', 'бронировать'] }

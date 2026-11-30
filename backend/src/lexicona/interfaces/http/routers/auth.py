@@ -1,12 +1,15 @@
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from typing import Self
+from typing import Annotated, Self
 
-from fastapi import APIRouter, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy import delete, insert, literal, select, update
 from sqlalchemy.exc import OperationalError
 
+from lexicona.application.accounts import create_account, lookup_login
 from lexicona.domain.progress import Difficulty
 from lexicona.infrastructure.db import utcnow
 from lexicona.infrastructure.models import AuthSession, User, new_id
@@ -18,6 +21,12 @@ from lexicona.infrastructure.security import (
     verify_password_limited,
 )
 from lexicona.interfaces.http.deps import SESSION_COOKIE, AppSettings, CurrentAuth, Db
+from lexicona.interfaces.http.preauth import (
+    check_origin,
+    clear_token,
+    issue_token,
+    require_registration_csrf,
+)
 from lexicona.interfaces.http.preferences import (
     AccountPreferences,
     SpeechPreferences,
@@ -32,11 +41,26 @@ password_throttle = LoginThrottle()
 # Tests hold this after a settings read and before the conditional write.
 preference_write_gate: Callable[[], Awaitable[None]] | None = None
 _PREFERENCE_ATTEMPTS = 8
+_REGISTRATION_LIMIT = 12
+_REGISTRATION_WINDOW = 60
 
 
 class LoginIn(BaseModel):
     login: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
+
+
+class RegistrationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9_]{3,32}$")]
+    display_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+    ]
+    password: str = Field(min_length=12, max_length=128)
+
+
+class RegistrationCsrfOut(BaseModel):
+    csrf_token: str
 
 
 class UserOut(BaseModel):
@@ -116,10 +140,10 @@ def _clear_session_cookie(response: Response, settings: AppSettings) -> None:
 
 @router.post("/login")
 async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings) -> SessionOut:
-    key = body.login
+    user = await lookup_login(db, body.login)
+    key = user.login if user is not None and user.login_case_insensitive else body.login
     if throttle.blocked(key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
-    user = await db.scalar(select(User).where(User.login == body.login))
     user_id = user.id if user else None
     verified_hash = user.password_hash if user else None
     # Do not hold a DB transaction or the event loop while Argon2 runs.
@@ -158,6 +182,43 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
     throttle.reset(key)
     _set_session_cookie(response, token, settings)
     return _session_out(user, csrf_token)
+
+
+@router.get("/csrf")
+async def registration_csrf(
+    request: Request, response: Response, settings: AppSettings
+) -> RegistrationCsrfOut:
+    check_origin(request, settings)
+    return RegistrationCsrfOut(csrf_token=issue_token(response, settings))
+
+
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    response_class=Response,
+    dependencies=[Depends(require_registration_csrf)],
+)
+async def register(
+    body: RegistrationIn, request: Request, db: Db, settings: AppSettings
+) -> Response:
+    # One FIFO for the app, independent of login and proxy source addresses.
+    # Check and append without awaiting, before Argon2 or a database write.
+    attempts: deque[float] = request.app.state.registration_attempts
+    now = time.monotonic()
+    while attempts and attempts[0] <= now - _REGISTRATION_WINDOW:
+        attempts.popleft()
+    if len(attempts) >= _REGISTRATION_LIMIT:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
+    attempts.append(now)
+
+    password_hash = await hash_password_limited(body.password)
+    if not await create_account(
+        db, login=body.login.lower(), password_hash=password_hash, display_name=body.display_name
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "login_taken")
+    response = Response(status_code=status.HTTP_201_CREATED)
+    clear_token(response, settings)
+    return response
 
 
 @router.post("/change-password")
