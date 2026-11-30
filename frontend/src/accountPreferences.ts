@@ -7,7 +7,13 @@ import {
   type TrainingPreferences,
   type AccountPreferences,
 } from './api'
-import { forgetSession, getSessionRevision, isCurrentSession, queryClient } from './session'
+import {
+  forgetSession,
+  getAccountRevision,
+  getSessionRevision,
+  isCurrentSession,
+  queryClient,
+} from './session'
 import { reportSpeechSyncError, restoreAccentVoices, type SpeechPreferences } from './speech'
 
 const TAG_ID = /^[A-Za-z0-9_-]{1,32}$/
@@ -318,11 +324,14 @@ export function scheduleTrainingSave(
   delayMs: number,
   onFire?: () => void,
 ) {
+  const account = getAccountRevision()
+  trainingEpoch += 1
   writeTrainingLocal(userId, training)
   patchPreference(userId, 'training', training)
   if (trainingTimer) window.clearTimeout(trainingTimer)
   trainingTimer = window.setTimeout(() => {
     trainingTimer = null
+    if (account !== getAccountRevision()) return
     onFire?.()
     putTrainingPreferences(userId, training)
   }, delayMs)
@@ -330,22 +339,26 @@ export function scheduleTrainingSave(
 
 export function putTrainingPreferences(userId: string, training: TrainingPreferences) {
   const token = trainingGeneration
+  const account = getAccountRevision()
   const epoch = ++trainingEpoch
+  const current = () => token === trainingGeneration && account === getAccountRevision()
   writeTrainingLocal(userId, training)
   patchPreference(userId, 'training', training)
   setTrainingSyncError(false)
   trainingChain = trainingChain.then(async () => {
-    if (token !== trainingGeneration) return
+    if (!current() || epoch !== trainingEpoch) return
+    const revision = getSessionRevision()
     try {
       const user = await api.updateSettings({ training })
-      if (token !== trainingGeneration || epoch !== trainingEpoch || user.id !== userId) return
+      if (!current() || epoch !== trainingEpoch || user.id !== userId) return
       patchPreference(userId, 'training', user.preferences?.training ?? training)
       const savedSize = user.preferences?.training?.size ?? DEFAULT_TRAINING.size
       trainingSavedListeners.forEach((listener) => listener(userId, savedSize))
       setTrainingSyncError(false)
     } catch (error) {
-      if (token !== trainingGeneration || epoch !== trainingEpoch) return
-      if (error instanceof ApiError && error.status === 401) forgetSession()
+      if (!current() || epoch !== trainingEpoch) return
+      if (error instanceof ApiError && error.status === 401 && revision === getSessionRevision())
+        forgetSession()
       else setTrainingSyncError(true)
     }
   })

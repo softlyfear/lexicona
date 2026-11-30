@@ -56,6 +56,7 @@ it('передаёт параметры предпросмотра и seed по�
       { tag_ids: ['a'], progress_min: 12, progress_max: null },
       'free',
       true,
+      expect.any(AbortSignal),
     ),
   )
   await waitFor(() => expect(screen.getByText('Слов:')).toHaveTextContent('10'))
@@ -72,18 +73,22 @@ it('передаёт параметры предпросмотра и seed по�
 })
 
 it('скрывает старый результат при изменении и отклоняет поздний ответ', async () => {
+  let oldSignal: AbortSignal | undefined
   let finishOld!: (value: TrainingPreview) => void
   let finishNew!: (value: TrainingPreview) => void
   vi.mocked(api.previewTraining).mockImplementation(
-    (direction) =>
+    (direction, _size, _mode, _filters, _purpose, _includeNew, signal) =>
       new Promise((resolve) => {
-        if (direction === 'en_ru') finishOld = resolve
-        else finishNew = resolve
+        if (direction === 'en_ru') {
+          oldSignal = signal
+          finishOld = resolve
+        } else finishNew = resolve
       }),
   )
   const user = userEvent.setup()
   renderPage()
   await user.click(screen.getByLabelText('Поиск слова: RU → EN'))
+  expect(oldSignal?.aborted).toBe(true)
   expect(screen.getByRole('button', { name: 'Начать' })).toBeDisabled()
   await act(async () => finishNew(result(3)))
   await waitFor(() => expect(screen.getByText('Слов:')).toHaveTextContent('3'))

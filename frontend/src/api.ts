@@ -584,16 +584,23 @@ export const api = {
     filters: TrainingFilters | undefined,
     purpose: TrainingPurpose,
     includeNew: boolean,
+    signal?: AbortSignal,
   ) =>
-    request<TrainingPreview>('POST', '/training/sessions/preview', {
-      mode,
-      direction,
-      size,
-      purpose,
-      include_new: includeNew,
-      ...filters,
-    }),
-  latestTraining: () => request<ResumedSession | null>('GET', '/training/sessions/latest'),
+    request<TrainingPreview>(
+      'POST',
+      '/training/sessions/preview',
+      { mode, direction, size, purpose, include_new: includeNew, ...filters },
+      undefined,
+      signal,
+    ),
+  latestTraining: (signal?: AbortSignal) =>
+    request<ResumedSession | null>(
+      'GET',
+      '/training/sessions/latest',
+      undefined,
+      undefined,
+      signal,
+    ),
   offlinePack: (key: string, signal?: AbortSignal) =>
     request<OfflinePack | null>('POST', '/training/offline-pack', { key }, undefined, signal),
   offlineExercisePack: (key: string, version: OfflinePackVersion, signal?: AbortSignal) =>

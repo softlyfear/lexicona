@@ -323,7 +323,6 @@ class TrainingStateIn(BaseModel):
 async def set_training_state(
     word_id: str, body: TrainingStateIn, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    word = await owned_word(db, auth.user.id, word_id)
     await db.execute(
         update(Word)
         .where(
@@ -333,9 +332,9 @@ async def set_training_state(
         )
         .values(is_excluded=body.is_excluded, training_version=Word.training_version + 1)
     )
+    result = await word_out(db, auth.user.id, await owned_word(db, auth.user.id, word_id))
     await db.commit()
-    await db.refresh(word)
-    return await word_out(db, auth.user.id, word)
+    return result
 
 
 class LearnedStateIn(BaseModel):
@@ -349,7 +348,6 @@ async def set_learned_state(
 ) -> WordOut:
     # Reversible and independent of progress and meaning.
     # Learned words leave new sessions. An open item stops scoring while the mark is set.
-    word = await owned_word(db, auth.user.id, word_id)
     await db.execute(
         update(Word)
         .where(
@@ -359,9 +357,9 @@ async def set_learned_state(
         )
         .values(is_learned=body.is_learned)
     )
+    result = await word_out(db, auth.user.id, await owned_word(db, auth.user.id, word_id))
     await db.commit()
-    await db.refresh(word)
-    return await word_out(db, auth.user.id, word)
+    return result
 
 
 @router.put("/{word_id}")

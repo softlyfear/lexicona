@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Session } from './api'
@@ -272,6 +272,22 @@ describe('последовательность auth и cookie', () => {
     await mutation.execute(undefined).catch(() => undefined)
     expect(queryClient.getQueryData(['session'])).toBeNull()
     expect(sessionStorage.getItem('require-explicit-login')).toBe('1')
+  })
+
+  it('fails interactive mutations immediately instead of queueing them for reconnect', async () => {
+    const send = vi.fn().mockRejectedValue(new TypeError('offline'))
+    const mutation = queryClient.getMutationCache().build(queryClient, { mutationFn: send })
+    onlineManager.setOnline(false)
+    const result = mutation.execute(undefined).catch((error: unknown) => error)
+    try {
+      expect(mutation.state.isPaused).toBe(false)
+      expect(await result).toBeInstanceOf(TypeError)
+      expect(send).toHaveBeenCalledOnce()
+    } finally {
+      onlineManager.setOnline(true)
+      await queryClient.resumePausedMutations()
+    }
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it('поздний ответ /me после выхода не обходит guard после повторного открытия', async () => {

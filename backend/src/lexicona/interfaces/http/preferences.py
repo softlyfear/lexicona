@@ -27,10 +27,9 @@ TagId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$", stric
 def _speech_rate(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ValueError("invalid speech rate")
-    rate = float(value)
-    if rate not in _RATES:
+    if value not in _RATES:
         raise ValueError("invalid speech rate")
-    return rate
+    return float(value)
 
 
 def _voice_uri(value: object) -> str | None:

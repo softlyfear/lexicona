@@ -8,10 +8,52 @@ from alembic import command
 from fastapi import FastAPI
 
 from lexicona.infrastructure.db import Database
-from lexicona.infrastructure.models import TrainingItem
+from lexicona.infrastructure.models import TrainingItem, Word
+from lexicona.interfaces.http.deps import CurrentAuth, Db
+from lexicona.interfaces.http.routers import training
 from tests.conftest import Client, add_legacy_card_item, add_word
 from tests.test_app import alembic_config
 from tests.test_words import set_progress
+
+
+@pytest.mark.parametrize("action", ["answer", "reveal", "skip"])
+async def test_deleted_word_during_item_action_returns_unavailable(
+    alice: Client, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    word = await add_word(alice, "cat", "кот")
+    session_response = await alice.post("/api/training/sessions", json={"mode": "input"})
+    assert session_response.status_code == 201
+    session = session_response.json()
+    item_id = session["items"][0]["id"]
+    loaded = asyncio.Event()
+    deleted = asyncio.Event()
+    original = training._owned_item_and_word
+
+    async def pause_after_load(
+        item_id: str, auth: CurrentAuth, db: Db
+    ) -> tuple[TrainingItem, Word | None]:
+        result = await original(item_id, auth, db)
+        loaded.set()
+        await asyncio.wait_for(deleted.wait(), timeout=5)
+        return result
+
+    monkeypatch.setattr(training, "_owned_item_and_word", pause_after_load)
+    url = f"/api/training/items/{item_id}/{action}"
+    body = {"text": "кот"} if action == "answer" else None
+    task = asyncio.create_task(alice.post(url, json=body))
+    try:
+        await asyncio.wait_for(loaded.wait(), timeout=5)
+        assert (await alice.delete(f"/api/words/{word['id']}")).status_code == 204
+    finally:
+        deleted.set()
+        response = await task
+
+    expected = {"outcome": "unavailable", "reason": "word_deleted", "delta": 0, "progress": None}
+    assert response.status_code == 200 and response.json() == expected
+    assert response.headers["cache-control"] == "no-store"
+    assert (await alice.post(url, json=body)).json() == expected
+    summary = (await alice.get(f"/api/training/sessions/{session['id']}/summary")).json()
+    assert summary["first_attempt"]["not_attempted"] == 1
 
 
 async def create_item(app: FastAPI, client: Client, mode: str, direction: str) -> dict[str, Any]:
