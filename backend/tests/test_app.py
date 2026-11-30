@@ -25,6 +25,46 @@ def test_migrations_match_models(tmp_path: Path) -> None:
     command.downgrade(config, "base")
 
 
+def test_registration_migration_preserves_legacy_accounts_and_sessions(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "registration.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    command.upgrade(config, "965bd6296312")
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES (?, ?, 'hash', ?, 'medium', '2026-01-01')",
+            [("first", "Alice", 1), ("second", "ALICE", 0)],
+        )
+        db.execute(
+            "INSERT INTO auth_sessions "
+            "(id, user_id, token_hash, csrf_token, created_at, expires_at) "
+            "VALUES ('s', 'first', 'token', 'csrf', '2026-01-01', '2026-02-01')"
+        )
+        accounts = db.execute("SELECT * FROM users ORDER BY id").fetchall()
+        sessions = db.execute("SELECT * FROM auth_sessions").fetchall()
+
+    command.upgrade(config, "head")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM users ORDER BY id").fetchall() == [
+            (*row, None, 0) for row in accounts
+        ]
+        assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at, "
+            "display_name, login_case_insensitive) "
+            "VALUES ('third', 'bob', 'hash', 0, 'medium', '2026-01-02', 'Боб', 1)"
+        )
+    with pytest.raises(RuntimeError, match="registered users"):
+        command.downgrade(config, "965bd6296312")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT display_name FROM users WHERE id = 'third'").fetchone() == (
+            "Боб",
+        )
+
+
 async def test_health(anon: AsyncClient) -> None:
     response = await anon.get("/api/health")
     assert response.json() == {"status": "ok"}
