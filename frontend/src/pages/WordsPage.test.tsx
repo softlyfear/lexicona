@@ -104,6 +104,37 @@ describe('сортировка словаря', () => {
     vi.mocked(api.listWords).mockResolvedValue([word('1', 'cat'), word('2', 'dog')])
   })
 
+  it('подставляет сохранённую фразу в обе внешние ссылки произношения', async () => {
+    const phrase = "don't / café & #?"
+    vi.mocked(api.listWords).mockResolvedValue([word('1', phrase)])
+    renderPage('/?q=caf')
+
+    await userEvent.click(await screen.findByLabelText(`Действия со словом «${phrase}»`))
+    const cambridge = screen.getByRole<HTMLAnchorElement>('link', { name: /Cambridge Dictionary/ })
+    const youglish = screen.getByRole<HTMLAnchorElement>('link', { name: /YouGlish/ })
+    const cambridgeUrl = new URL(cambridge.href)
+    const youglishUrl = new URL(youglish.href)
+    expect(cambridgeUrl.origin + cambridgeUrl.pathname).toBe(
+      'https://dictionary.cambridge.org/search/english/',
+    )
+    expect([...cambridgeUrl.searchParams]).toEqual([['q', phrase]])
+    expect(youglishUrl.origin).toBe('https://youglish.com')
+    const [, action, search, language, extra] = youglishUrl.pathname.split('/')
+    expect([action, decodeURIComponent(search), language, extra]).toEqual([
+      'pronounce',
+      phrase,
+      'english',
+      undefined,
+    ])
+    for (const link of [cambridge, youglish]) {
+      expect(link.target).toBe('_blank')
+      expect(link.relList.contains('noopener')).toBe(true)
+      expect(link.relList.contains('noreferrer')).toBe(true)
+    }
+    expect(youglishUrl.search + youglishUrl.hash).toBe('')
+    expect(params().get('q')).toBe('caf')
+  })
+
   it('показывает сохранённую метку US в списке и сохраняет её при правке заметки', async () => {
     const saved: Word = {
       ...word('1', 'book'),
