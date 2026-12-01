@@ -3,6 +3,7 @@ import { errorMessage } from './api'
 import { Layout } from './components/Layout'
 import ui from './components/ui.module.css'
 import { AccountPage } from './pages/AccountPage'
+import { AdminUsersPage } from './pages/AdminUsersPage'
 import { LoginPage } from './pages/LoginPage'
 import { OfflinePage } from './pages/OfflinePage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -72,6 +73,19 @@ export function App() {
               <Route path="statistics" element={<StatisticsPage />} />
               <Route path="sounds" element={<SoundsPage />} />
               <Route path="account" element={<AccountPage user={user} />} />
+              {user.is_admin && (
+                <Route
+                  path="admin/users"
+                  element={
+                    <AdminUsersPage
+                      key={getSessionRevision()}
+                      userId={user.id}
+                      revision={getSessionRevision()}
+                      suspended={Boolean(offlinePage) || offline.connectionLost}
+                    />
+                  }
+                />
+              )}
               <Route
                 path="settings"
                 element={<SettingsPage user={user} offline={offline.settings} />}

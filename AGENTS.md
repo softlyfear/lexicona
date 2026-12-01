@@ -9,8 +9,8 @@ serves the API and built SPA to phones, tablets, and computers.
   `src/lexicona/progress.py` defines progress deltas; `normalize.py` compares
   answers. `routers/` contains auth, words, and training; `deps.py` provides
   sessions, CSRF, and database access. `cli.py` offers
-  `lexicona-admin create-user | set-password | list-users`; public signup
-  creates regular users only.
+  `lexicona-admin create-user | set-password | list-users | set-admin`; account
+  creation never grants the admin role.
 - `frontend/`: React 19, strict TypeScript, Vite, TanStack Query, react-router,
   CSS Modules. Colors use semantic `var(--…)` tokens from `src/theme.css`;
   `src/api.ts` is the sole `fetch` entry point.
@@ -82,8 +82,9 @@ either way.
   unless the user requests it; retain accessible labels and necessary error or
   constraint feedback.
 
-- Every user-data query filters by `owner_id`; inaccessible objects return 404.
-  Each new endpoint needs a second-user isolation test.
+- Every owner-scoped query filters by `owner_id`; inaccessible objects return
+  404. Each new endpoint needs a second-user isolation test. The admin API
+  manages account metadata only; it never exposes personal words or results.
 - Mutations require `X-CSRF-Token`, checked by `current_auth`; `/api/*` responses
   use `Cache-Control: no-store`. Do not store words/tokens in localStorage.
 - Schema changes use Alembic. `tests/test_app.py` checks model/migration parity.

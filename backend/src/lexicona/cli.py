@@ -3,7 +3,7 @@ import asyncio
 import getpass
 import sys
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError
 
 from lexicona.application.accounts import create_account
@@ -35,11 +35,23 @@ async def _run(args: argparse.Namespace, database: Database) -> str:
             return "\n".join(f"{u.login}{' (admin)' if u.is_admin else ''}" for u in users)
 
         if args.command == "create-user":
-            if not await create_account(
-                db, login=args.login, password_hash=args.password_hash, is_admin=args.admin
-            ):
+            if not await create_account(db, login=args.login, password_hash=args.password_hash):
                 sys.exit(f"User {args.login!r} already exists.")
             return f"Created {args.login!r}."
+
+        if args.command == "set-admin":
+            await db.execute(text("BEGIN IMMEDIATE"))
+            target = (
+                await db.execute(select(User.id, User.is_blocked).where(User.login == args.login))
+            ).one_or_none()
+            if target is None:
+                sys.exit(f"User {args.login!r} not found.")
+            if target.is_blocked:
+                sys.exit(f"User {args.login!r} is blocked.")
+            await db.execute(update(User).where(User.is_admin).values(is_admin=False))
+            await db.execute(update(User).where(User.id == target.id).values(is_admin=True))
+            await db.commit()
+            return f"Set {args.login!r} as the only administrator."
 
         user = await db.scalar(select(User).where(User.login == args.login))
         if user is None:
@@ -54,16 +66,15 @@ async def _run(args: argparse.Namespace, database: Database) -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="lexicona-admin")
     commands = parser.add_subparsers(dest="command", required=True)
-    create = commands.add_parser("create-user")
-    create.add_argument("login")
-    create.add_argument("--admin", action="store_true")
+    commands.add_parser("create-user").add_argument("login")
     commands.add_parser("set-password").add_argument("login")
+    commands.add_parser("set-admin").add_argument("login")
     commands.add_parser("list-users")
     args = parser.parse_args(argv)
 
+    if args.command != "list-users" and not 1 <= len(args.login) <= MAX_LOGIN_LENGTH:
+        sys.exit(f"Login must be 1 to {MAX_LOGIN_LENGTH} characters.")
     if args.command in {"create-user", "set-password"}:
-        if not 1 <= len(args.login) <= MAX_LOGIN_LENGTH:
-            sys.exit(f"Login must be 1 to {MAX_LOGIN_LENGTH} characters.")
         args.password_hash = hash_password(_read_password())
 
     async def run() -> str:

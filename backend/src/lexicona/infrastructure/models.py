@@ -37,6 +37,7 @@ class User(Base):
     login_case_insensitive: Mapped[bool] = mapped_column(default=False, server_default=false())
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(default=False)
+    is_blocked: Mapped[bool] = mapped_column(default=False, server_default=false())
     difficulty: Mapped[Difficulty] = mapped_column(String(16), default=Difficulty.MEDIUM)
     # Training setup and speech. Null means the account still uses defaults.
     preferences: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

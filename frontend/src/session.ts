@@ -15,6 +15,7 @@ const SESSION_KEY = ['session']
 const EXPLICIT_LOGIN_KEY = 'require-explicit-login'
 let sessionRevision = 0
 let accountRevision = 0
+let adminRoleRevision = 0
 let authTail: Promise<void> = Promise.resolve()
 
 function requireExplicitLogin() {
@@ -97,6 +98,25 @@ export function isCurrentSession(revision: number, userId: string) {
   )
 }
 
+export function isCurrentAdminSession(revision: number, userId: string) {
+  return (
+    isCurrentSession(revision, userId) &&
+    queryClient.getQueryData<Session | null>(SESSION_KEY)?.user.is_admin === true
+  )
+}
+
+export function refreshAdminSession(revision: number, userId: string, denied: boolean) {
+  if (!isCurrentAdminSession(revision, userId)) return
+  if (denied) {
+    // An offline verification started before this denial must not restore the role.
+    adminRoleRevision += 1
+    queryClient.setQueryData<Session>(SESSION_KEY, (session) =>
+      session ? { ...session, user: { ...session.user, is_admin: false } } : undefined,
+    )
+  }
+  if (navigator.onLine) void queryClient.invalidateQueries({ queryKey: SESSION_KEY })
+}
+
 function onError(error: unknown) {
   if (error instanceof ApiError && error.status === 401 && isCurrentApiError(error))
     revokeLocalSession()
@@ -153,17 +173,25 @@ export function useSession() {
 }
 
 export async function verifyOfflineSession(revision: number, ownerId: string) {
+  const roleRevision = adminRoleRevision
   try {
     const session = await api.me()
     if (!isCurrentSession(revision, ownerId)) return null
+    if (roleRevision !== adminRoleRevision)
+      return queryClient.getQueryData<Session>(SESSION_KEY)?.user ?? null
     if (session.user.id !== ownerId) {
       forgetSession()
       return null
     }
     setCsrfToken(session.csrf_token)
+    queryClient.setQueryData<Session | null>(SESSION_KEY, (current) =>
+      current && current.user.is_admin !== session.user.is_admin
+        ? { ...current, user: { ...current.user, is_admin: session.user.is_admin } }
+        : undefined,
+    )
     return session.user
   } catch (error) {
-    if (!isCurrentSession(revision, ownerId)) return null
+    if (!isCurrentSession(revision, ownerId) || roleRevision !== adminRoleRevision) return null
     if (error instanceof ApiError && [401, 403].includes(error.status)) {
       revokeLocalSession()
       return null

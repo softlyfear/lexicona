@@ -47,7 +47,7 @@ async def current_auth(request: Request, db: Db) -> Auth:
                 AuthSession.expires_at > utcnow(),
             )
         )
-        if session is not None:
+        if session is not None and not session.user.is_blocked:
             if request.method not in _SAFE_METHODS:
                 csrf = request.headers.get(CSRF_HEADER, "")
                 if not csrf.isascii() or not secrets.compare_digest(csrf, session.csrf_token):
