@@ -129,6 +129,10 @@
   white-space: nowrap;
 }
 
+.user .adminLink {
+  flex: none;
+}
+
 .user .logout {
   position: relative;
   flex: none;

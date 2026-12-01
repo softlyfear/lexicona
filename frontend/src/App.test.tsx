@@ -9,6 +9,7 @@ import {
   setOfflineOptIn,
   setOfflineOwner,
 } from './offlineStorage'
+import * as offlineSync from './offlineSync'
 import { queryClient, rememberSession } from './session'
 
 vi.mock('./offlineStorage', async (importOriginal) => ({
@@ -59,6 +60,7 @@ afterEach(() => {
   sessionStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
 })
 
 it('opens the prepared pack on a cold offline start without calling the server', async () => {
@@ -122,6 +124,32 @@ const alice: Session = {
   user: { id: ownerId, login: 'Alice', difficulty: 'medium', is_admin: false },
   csrf_token: 'alice-csrf',
 }
+
+it('keeps the admin list suspended during the offline screen and its reconnect verification', async () => {
+  const admin = { ...alice, user: { ...alice.user, is_admin: true } }
+  online = false
+  window.history.replaceState(null, '', '/admin/users')
+  let verify!: (session: Session) => void
+  const me = vi.spyOn(api, 'me').mockReturnValue(new Promise((resolve) => (verify = resolve)))
+  const list = vi.spyOn(api, 'listAdminUsers').mockResolvedValue([])
+  vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({ voices: [], available: false })
+  vi.spyOn(offlineSync, 'syncOffline').mockResolvedValue(undefined)
+  rememberSession(admin)
+  mountApp()
+  expect(await screen.findByRole('heading', { name: 'Lexicona · Офлайн' })).toBeVisible()
+  expect(list).not.toHaveBeenCalled()
+
+  online = true
+  act(() => window.dispatchEvent(new Event('online')))
+  await waitFor(() => expect(me).toHaveBeenCalledOnce())
+  expect(screen.getByRole('heading', { name: 'Lexicona · Офлайн' })).toBeVisible()
+  expect(list).not.toHaveBeenCalled()
+
+  await act(async () => verify(admin))
+  expect(await screen.findByRole('heading', { name: 'Пользователи' })).toBeVisible()
+  expect(await screen.findByText('Нет пользователей.')).toBeVisible()
+  expect(list).toHaveBeenCalledOnce()
+})
 
 it('keeps offline practice open when a pending verification replies after disconnect', async () => {
   let resolve!: (session: Session) => void

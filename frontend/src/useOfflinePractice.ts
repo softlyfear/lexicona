@@ -399,6 +399,7 @@ export function useOfflinePractice(
 
   return {
     offline,
+    connectionLost: storageAvailable && status === 'offline',
     readyPack,
     loadingPack: record === undefined,
     message: syncMessage,

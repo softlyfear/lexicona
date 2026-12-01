@@ -193,6 +193,40 @@ describe('api', () => {
     })
   })
 
+  it('uses the account administration contract and authenticates the explicit state change', async () => {
+    setCsrfToken('session-csrf')
+    const user = {
+      id: 'test/id',
+      login: 'member',
+      display_name: null,
+      is_admin: false,
+      is_blocked: false,
+    }
+    const blocked = { ...user, is_blocked: true }
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify([user])))
+      .mockResolvedValueOnce(new Response(JSON.stringify(blocked)))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    await expect(api.listAdminUsers(controller.signal)).resolves.toEqual([user])
+    await expect(api.setAdminUserBlocked(user.id, true)).resolves.toEqual(blocked)
+    expect(fetchMock.mock.calls[0]).toEqual([
+      '/api/admin/users',
+      expect.objectContaining({ method: 'GET', credentials: 'same-origin', headers: {} }),
+    ])
+    expect(fetchMock.mock.calls[1]).toEqual([
+      '/api/admin/users/test%2Fid',
+      expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'same-origin',
+        body: JSON.stringify({ is_blocked: true }),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' },
+      }),
+    ])
+  })
+
   it('sends search and sort parameters to the dictionary endpoint', async () => {
     const fetchMock = mockFetch(200, [])
     await api.listWords('ёж cat', 'progress_desc', 'excluded', ['a', 'b'])

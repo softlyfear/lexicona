@@ -45,7 +45,7 @@ def test_registration_migration_preserves_legacy_accounts_and_sessions(tmp_path:
         accounts = db.execute("SELECT * FROM users ORDER BY id").fetchall()
         sessions = db.execute("SELECT * FROM auth_sessions").fetchall()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, "2c63977b0e12")
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT * FROM users ORDER BY id").fetchall() == [
             (*row, None, 0) for row in accounts
@@ -63,6 +63,43 @@ def test_registration_migration_preserves_legacy_accounts_and_sessions(tmp_path:
         assert db.execute("SELECT display_name FROM users WHERE id = 'third'").fetchone() == (
             "Боб",
         )
+
+
+def test_account_blocking_migration_preserves_existing_accounts_and_sessions(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    path = tmp_path / "blocking.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    command.upgrade(config, "2c63977b0e12")
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES ('u', 'alice', 'hash', 1, 'medium', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO auth_sessions "
+            "(id, user_id, token_hash, csrf_token, created_at, expires_at) "
+            "VALUES ('s', 'u', 'token', 'csrf', '2026-01-01', '2026-02-01')"
+        )
+        accounts = db.execute("SELECT * FROM users").fetchall()
+        sessions = db.execute("SELECT * FROM auth_sessions").fetchall()
+    command.upgrade(config, "f2e6a5304b17")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM users").fetchall() == [(*accounts[0], 0)]
+        assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        db.execute("UPDATE users SET is_blocked = 1")
+    with pytest.raises(RuntimeError, match="blocked accounts"):
+        command.downgrade(config, "2c63977b0e12")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT is_blocked FROM users").fetchall() == [(1,)]
+        db.execute("UPDATE users SET is_blocked = 0")
+    command.downgrade(config, "2c63977b0e12")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM users").fetchall() == accounts
+        assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
 
 
 async def test_health(anon: AsyncClient) -> None:
@@ -102,11 +139,18 @@ def test_admin_cli(
     monkeypatch.setenv("LEXICONA_DATABASE_URL", url)
     monkeypatch.setattr("getpass.getpass", lambda _prompt: "long enough password")
 
-    admin(["create-user", "alice", "--admin"])
+    with pytest.raises(SystemExit) as legacy_flag:
+        admin(["create-user", "alice", "--admin"])
+    assert legacy_flag.value.code == 2
+    admin(["create-user", "alice"])
+    admin(["list-users"])
+    admin(["set-admin", "alice"])
     admin(["set-password", "alice"])
     admin(["list-users"])
     assert capsys.readouterr().out.splitlines() == [
         "Created 'alice'.",
+        "alice",
+        "Set 'alice' as the only administrator.",
         "Password updated for 'alice'.",
         "alice (admin)",
     ]

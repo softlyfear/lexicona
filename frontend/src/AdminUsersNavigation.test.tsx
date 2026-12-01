@@ -1,0 +1,326 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ApiError, api, setCsrfToken, type AdminUser, type Session } from './api'
+import { App } from './App'
+import { getSessionRevision, queryClient, rememberSession, verifyOfflineSession } from './session'
+
+vi.mock('./pages/WordsPage', () => ({
+  WordsPage: () => <h1>Словарь</h1>,
+}))
+
+const admin: Session = {
+  user: { id: 'manager', login: 'manager', difficulty: 'medium', is_admin: true },
+  csrf_token: 'admin-csrf',
+}
+const adminRow: AdminUser = {
+  id: admin.user.id,
+  login: admin.user.login,
+  display_name: null,
+  is_admin: true,
+  is_blocked: false,
+}
+const member: AdminUser = {
+  id: 'member',
+  login: 'member',
+  display_name: 'Участник',
+  is_admin: false,
+  is_blocked: false,
+}
+
+let online = true
+
+function mountApp() {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>,
+  )
+}
+
+function setOnline(value: boolean) {
+  act(() => {
+    online = value
+    window.dispatchEvent(new Event(value ? 'online' : 'offline'))
+  })
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/admin/users')
+  online = true
+  vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  queryClient.clear()
+  localStorage.clear()
+  sessionStorage.clear()
+  setCsrfToken('')
+  vi.restoreAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+it.each(['member', 'guest'])(
+  'does not expose the link or load a direct route for a %s',
+  async (role) => {
+    const list = vi.spyOn(api, 'listAdminUsers')
+    if (role === 'member') rememberSession({ ...admin, user: { ...admin.user, is_admin: false } })
+    else vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'not_authenticated'))
+    mountApp()
+
+    if (role === 'member') {
+      expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+      expect(window.location.pathname).toBe('/')
+    } else {
+      expect(await screen.findByRole('button', { name: 'Войти' })).toBeVisible()
+    }
+    expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+    expect(list).not.toHaveBeenCalled()
+  },
+)
+
+it('opens from navigation, preserves admin rows and changes access only after a confirmed response', async () => {
+  window.history.replaceState(null, '', '/')
+  rememberSession(admin)
+  let resolveList!: (users: AdminUser[]) => void
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockReturnValue(new Promise((resolve) => (resolveList = resolve)))
+  let resolveChange!: (user: AdminUser) => void
+  const patch = vi
+    .spyOn(api, 'setAdminUserBlocked')
+    .mockReturnValueOnce(new Promise((resolve) => (resolveChange = resolve)))
+  patch.mockResolvedValueOnce(member)
+  const user = userEvent.setup()
+  mountApp()
+
+  const link = screen.getByRole('link', { name: 'Пользователи' })
+  link.focus()
+  await user.keyboard('{Enter}')
+  expect(link).toHaveAttribute('aria-current', 'page')
+  expect(window.location.pathname).toBe('/admin/users')
+  expect(await screen.findByRole('status')).toHaveTextContent('Загружаем пользователей')
+  await act(async () => resolveList([adminRow, member]))
+  expect(list).toHaveBeenCalledOnce()
+
+  const [adminCard, memberCard] = await screen.findAllByRole('listitem')
+  expect(within(adminCard).getByText(/Администратор/)).toBeVisible()
+  expect(within(adminCard).queryByRole('button')).not.toBeInTheDocument()
+  expect(within(memberCard).getByText('Участник')).toBeVisible()
+  const block = within(memberCard).getByRole('button', { name: 'Заблокировать: member' })
+  vi.mocked(window.confirm).mockReturnValueOnce(false)
+  block.focus()
+  await user.keyboard('{Enter}')
+  expect(patch).not.toHaveBeenCalled()
+
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, true))
+  await waitFor(() => expect(block).toHaveAttribute('aria-disabled', 'true'))
+  expect(block).toHaveFocus()
+  expect(within(memberCard).getByText('Вход разрешён')).toBeVisible()
+  fireEvent.click(block)
+  expect(patch).toHaveBeenCalledOnce()
+
+  await act(async () => resolveChange({ ...member, is_blocked: true }))
+  const unblock = await screen.findByRole('button', { name: 'Разблокировать: member' })
+  expect(unblock).toHaveFocus()
+  expect(within(memberCard).getByText('Вход заблокирован')).toBeVisible()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText(/вход снова доступен/)).toBeVisible()
+  expect(patch).toHaveBeenLastCalledWith(member.id, false)
+})
+
+it('allows retrying a failed list and requires fresh state after a rejected stale action', async () => {
+  rememberSession(admin)
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce([member])
+    .mockResolvedValueOnce([{ ...member, is_admin: true }])
+  const patch = vi
+    .spyOn(api, 'setAdminUserBlocked')
+    .mockRejectedValue(new ApiError(409, 'admin_user_immutable'))
+  mountApp()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить список.')
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  const block = await screen.findByRole('button', { name: 'Заблокировать: member' })
+  fireEvent.click(block)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Аккаунт администратора нельзя')
+  fireEvent.click(block)
+  expect(patch).toHaveBeenCalledOnce()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить список' }))
+  expect(await screen.findByText(/Администратор/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Заблокировать: member' })).not.toBeInTheDocument()
+  expect(list).toHaveBeenCalledTimes(3)
+})
+
+it('hides data on disconnect and refetches only online, without replaying a pending change', async () => {
+  online = false
+  rememberSession(admin)
+  const list = vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  let resolveChange!: (user: AdminUser) => void
+  const patch = vi
+    .spyOn(api, 'setAdminUserBlocked')
+    .mockReturnValue(new Promise((resolve) => (resolveChange = resolve)))
+  mountApp()
+  expect(screen.getByRole('status')).toHaveTextContent('недоступно без подключения')
+  expect(list).not.toHaveBeenCalled()
+  setOnline(true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+
+  setOnline(false)
+  expect(screen.getByRole('status')).toHaveTextContent('недоступно без подключения')
+  expect(screen.queryByText('Участник')).not.toBeInTheDocument()
+  await act(async () => resolveChange({ ...member, is_blocked: true }))
+  expect(list).toHaveBeenCalledOnce()
+  setOnline(true)
+  expect(await screen.findByRole('button', { name: 'Заблокировать: member' })).toBeVisible()
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(patch).toHaveBeenCalledOnce()
+})
+
+it('aborts reads and isolates an old list when the account changes', async () => {
+  rememberSession(admin)
+  let finishOldRead!: (users: AdminUser[]) => void
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockReturnValueOnce(new Promise((resolve) => (finishOldRead = resolve)))
+    .mockResolvedValueOnce([])
+  mountApp()
+  expect(await screen.findByRole('status')).toHaveTextContent('Загружаем пользователей')
+  const oldSignal = list.mock.calls[0]?.[0]
+  act(() => rememberSession({ ...admin, user: { ...admin.user, id: 'new', login: 'new-manager' } }))
+  expect(await screen.findByText('Нет пользователей.')).toBeVisible()
+  expect(oldSignal?.aborted).toBe(true)
+  await act(async () => finishOldRead([member]))
+  expect(screen.queryByText('Участник')).not.toBeInTheDocument()
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('drops the list and link on a PATCH role denial without waiting for session refresh', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  vi.spyOn(api, 'setAdminUserBlocked').mockRejectedValue(new ApiError(403, 'admin_required'))
+  let resolveSession!: (session: Session) => void
+  vi.spyOn(api, 'me').mockReturnValue(new Promise((resolve) => (resolveSession = resolve)))
+  mountApp()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+  expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+  expect(screen.queryByText('Участник')).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+  await act(async () => resolveSession({ ...admin, user: { ...admin.user, is_admin: false } }))
+})
+
+it('does not restore the admin role from an older offline session check', async () => {
+  rememberSession(admin)
+  let resolveOlder!: (session: Session) => void
+  const memberSession = { ...admin, user: { ...admin.user, is_admin: false } }
+  const me = vi
+    .spyOn(api, 'me')
+    .mockReturnValueOnce(new Promise((resolve) => (resolveOlder = resolve)))
+    .mockResolvedValueOnce(memberSession)
+  vi.spyOn(api, 'listAdminUsers').mockRejectedValue(new ApiError(403, 'admin_required'))
+  const oldCheck = verifyOfflineSession(getSessionRevision(), admin.user.id)
+  mountApp()
+  expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+  expect(me).toHaveBeenCalledTimes(2)
+
+  await act(async () => {
+    resolveOlder(admin)
+    await expect(oldCheck).resolves.toEqual(memberSession.user)
+  })
+  expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+})
+
+it('detects demotion on the active page within the polling interval without offline practice', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  rememberSession(admin)
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockResolvedValueOnce([member])
+    .mockRejectedValue(new ApiError(403, 'admin_required'))
+  const me = vi
+    .spyOn(api, 'me')
+    .mockResolvedValue({ ...admin, user: { ...admin.user, is_admin: false } })
+  mountApp()
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(screen.getByText('Участник')).toBeVisible()
+  expect(list).toHaveBeenCalledOnce()
+
+  await act(async () => vi.advanceTimersByTimeAsync(30_000))
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(me).toHaveBeenCalledOnce()
+  expect(screen.queryByText('Участник')).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+})
+
+it('revalidates immediately when the admin page becomes visible and drops a revoked role', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  rememberSession(admin)
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockResolvedValueOnce([member])
+    .mockRejectedValue(new ApiError(403, 'admin_required'))
+  const me = vi
+    .spyOn(api, 'me')
+    .mockResolvedValue({ ...admin, user: { ...admin.user, is_admin: false } })
+  mountApp()
+  expect(await screen.findByText('Участник')).toBeVisible()
+
+  act(() => {
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  })
+  expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(me).toHaveBeenCalledOnce()
+})
+
+it.each([
+  new TypeError('Failed to fetch'),
+  new DOMException('Timed out', 'TimeoutError'),
+  new ApiError(502, 'bad_gateway'),
+])(
+  'reconciles a committed update when PATCH reports %s, without retrying the write',
+  async (error) => {
+    rememberSession(admin)
+    let serverUser = member
+    let resolveRefresh!: (users: AdminUser[]) => void
+    const list = vi
+      .spyOn(api, 'listAdminUsers')
+      .mockResolvedValueOnce([member])
+      .mockReturnValueOnce(new Promise((resolve) => (resolveRefresh = resolve)))
+    const patch = vi
+      .spyOn(api, 'setAdminUserBlocked')
+      .mockImplementation(async (_id, isBlocked) => {
+        serverUser = { ...serverUser, is_blocked: isBlocked }
+        throw error
+      })
+    mountApp()
+    fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить изменение')
+    expect(screen.queryByText('Вход разрешён')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Заблокировать: member' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить список' }))
+    expect(screen.queryByText('Вход разрешён')).not.toBeInTheDocument()
+    await act(async () => resolveRefresh([serverUser]))
+
+    expect(await screen.findByRole('button', { name: 'Разблокировать: member' })).toBeVisible()
+    expect(screen.getByText('Вход заблокирован')).toBeVisible()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, true)
+  },
+)

@@ -79,6 +79,17 @@ export function Layout({
             ))}
           </nav>
           <div className={css.user}>
+            {user.is_admin && (
+              <NavLink
+                to="/admin/users"
+                className={({ isActive }) => `${isActive ? css.active : css.link} ${css.adminLink}`}
+                onClick={(event) => {
+                  if (!confirmDraftLeave()) event.preventDefault()
+                }}
+              >
+                Пользователи
+              </NavLink>
+            )}
             <NavLink
               to="/account"
               className={({ isActive }) => (isActive ? css.active : css.link)}
