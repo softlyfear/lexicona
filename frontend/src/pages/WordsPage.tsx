@@ -434,6 +434,26 @@ export function WordsPage({ userId }: { userId: string }) {
                 ⋯
               </summary>
               <div className={css.rowActions}>
+                <a
+                  className={`${ui.ghost} ${css.actionButton}`}
+                  href={`https://dictionary.cambridge.org/search/english/?${new URLSearchParams({ q: word.headword })}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Cambridge Dictionary: ${word.headword} (новая вкладка)`}
+                >
+                  Cambridge
+                </a>
+                {!/^\.{1,2}$/.test(word.headword) && (
+                  <a
+                    className={`${ui.ghost} ${css.actionButton}`}
+                    href={`https://youglish.com/pronounce/${encodeURIComponent(word.headword)}/english`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`YouGlish: ${word.headword} (новая вкладка)`}
+                  >
+                    YouGlish
+                  </a>
+                )}
                 <button
                   type="button"
                   className={
