@@ -90,6 +90,14 @@ export interface User {
   preferences?: AccountPreferences | null
 }
 
+export interface AdminUser {
+  id: string
+  login: string
+  display_name: string | null
+  is_admin: boolean
+  is_blocked: boolean
+}
+
 export interface Session {
   user: User
   csrf_token: string
@@ -504,6 +512,13 @@ export const api = {
       new_password: newPassword,
     }),
   updateSettings: (body: SettingsUpdate) => request<User>('PUT', '/auth/settings', body),
+
+  listAdminUsers: (signal: AbortSignal) =>
+    request<AdminUser[]>('GET', '/admin/users', undefined, undefined, signal),
+  setAdminUserBlocked: (id: string, isBlocked: boolean) =>
+    request<AdminUser>('PATCH', `/admin/users/${encodeURIComponent(id)}`, {
+      is_blocked: isBlocked,
+    }),
 
   listWords: (
     q: string,

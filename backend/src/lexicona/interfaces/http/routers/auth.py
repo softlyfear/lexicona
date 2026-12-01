@@ -144,8 +144,9 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
     key = user.login if user is not None and user.login_case_insensitive else body.login
     if throttle.blocked(key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
-    user_id = user.id if user else None
-    verified_hash = user.password_hash if user else None
+    active_user = user if user is not None and not user.is_blocked else None
+    user_id = active_user.id if active_user else None
+    verified_hash = active_user.password_hash if active_user else None
     # Do not hold a DB transaction or the event loop while Argon2 runs.
     await db.rollback()
     valid = await verify_password_limited(verified_hash, body.password)
@@ -168,7 +169,7 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
                 literal(csrf_token),
                 literal(now),
                 literal(now + timedelta(days=settings.session_days)),
-            ).where(User.id == user_id, User.password_hash == verified_hash),
+            ).where(User.id == user_id, User.password_hash == verified_hash, ~User.is_blocked),
         )
     )
     if inserted.rowcount != 1:  # type: ignore[attr-defined]
@@ -176,7 +177,7 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
         throttle.fail(key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     await db.commit()
-    user = await db.scalar(select(User).where(User.id == user_id))
+    user = await db.scalar(select(User).where(User.id == user_id, ~User.is_blocked))
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     throttle.reset(key)

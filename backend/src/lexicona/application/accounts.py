@@ -31,7 +31,6 @@ async def create_account(
     login: str,
     password_hash: str,
     display_name: str | None = None,
-    is_admin: bool = False,
 ) -> bool:
     case_insensitive = display_name is not None
     await db.execute(text("BEGIN IMMEDIATE"))
@@ -44,7 +43,6 @@ async def create_account(
             password_hash=password_hash,
             display_name=display_name,
             login_case_insensitive=case_insensitive,
-            is_admin=is_admin,
         )
     )
     await db.commit()

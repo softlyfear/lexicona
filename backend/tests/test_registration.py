@@ -53,6 +53,7 @@ async def test_public_registration_creates_no_session_and_isolates_words(
         assert user.display_name == "Новый пользователь"
         assert user.password_hash.startswith("$argon2id$")
         assert not user.is_admin
+        assert not user.is_blocked
         assert await db.scalar(select(AuthSession.id).where(AuthSession.user_id == user.id)) is None
 
     not_exact_password = await anon.post(
@@ -268,7 +269,7 @@ async def test_http_and_cli_concurrent_creation_cannot_claim_casefold_compatible
 ) -> None:
     database: Database = app.state.db
     barrier = asyncio.Barrier(2)
-    args = Namespace(command="create-user", login="FrIEnd", password_hash="test", admin=True)
+    args = Namespace(command="create-user", login="FrIEnd", password_hash="test")
     token = await _csrf(anon)
 
     async def cli() -> bool:
@@ -299,7 +300,7 @@ async def test_cli_will_not_shadow_registered_login(app: FastAPI, anon: Client) 
     assert (await _register(anon, login="kyle")).status_code == 201
     with pytest.raises(SystemExit, match="already exists"):
         await _run(
-            Namespace(command="create-user", login="KYLE", password_hash="test", admin=True),
+            Namespace(command="create-user", login="KYLE", password_hash="test"),
             app.state.db,
         )
     assert (await anon.login("KYLE"))["user"]["is_admin"] is False

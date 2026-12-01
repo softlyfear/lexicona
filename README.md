@@ -200,7 +200,7 @@ done
 cd backend
 uv sync
 uv run alembic upgrade head
-uv run lexicona-admin create-user me --admin
+uv run lexicona-admin create-user example_user
 uv run uvicorn lexicona.main:create_app --factory --reload
 ```
 
@@ -213,6 +213,31 @@ npm run dev
 ```
 
 Сайт разработки: http://localhost:5173. База лежит в `backend/data/lexicona.db`.
+
+### Администрирование аккаунтов
+
+После миграции назначьте администратором нужный **существующий** аккаунт.
+Передайте его точный логин вместо `example_user`:
+
+```sh
+cd backend
+uv run lexicona-admin set-admin example_user
+```
+
+Для Docker:
+
+```sh
+docker compose run --rm lexicona-admin set-admin example_user
+```
+
+Назначение снимает роль со всех остальных аккаунтов, не меняет пароли и не
+создаёт пользователя. Если меню не появилось сразу, обновите страницу.
+В разделе `/admin/users` администратор может блокировать и разблокировать
+обычные аккаунты. Блокировка завершает их серверные сессии, но сохраняет
+данные. После разблокировки нужно войти заново. Личные слова и результаты
+других пользователей в админке недоступны. Блокировка не отзывает уже
+загруженный набор упражнений на устройстве без сети: сервер проверит доступ
+при следующем подключении.
 Словарь-подсказка собирается один раз командой `make dictionary`.
 
 Ключи DeepL и OpenRouter необязательны. Без них работают локальный словарь и ручной
@@ -254,10 +279,10 @@ ls -ld backend/data
 
 ```sh
 docker compose --profile lexicona up -d --build
-docker compose run --rm lexicona-admin create-user me --admin
+docker compose run --rm lexicona-admin create-user example_user
 ```
 
-Сайт в профиле `lexicona`: обычные `up`, `stop` и `down` его не запускают и не останавливают. Остановка: `docker compose --profile lexicona stop`. Команда `lexicona-admin` спрашивает пароль и лежит в своём профиле `lexicona-admin`, поэтому запуск сайта её не трогает.
+Сайт в профиле `lexicona`: обычные `up`, `stop` и `down` его не запускают и не останавливают. Остановка: `docker compose --profile lexicona stop`. Команда `lexicona-admin` лежит в отдельном профиле, поэтому запуск сайта её не трогает. `create-user` и `set-password` запрашивают пароль интерактивно.
 
 ## Лицензия
 

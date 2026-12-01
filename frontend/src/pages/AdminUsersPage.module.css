@@ -1,0 +1,34 @@
+.users {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.user > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.user h2,
+.user p {
+  margin: 0;
+}
+
+.user h2 {
+  font-size: 1.05rem;
+}
+
+.user button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
