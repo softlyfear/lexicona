@@ -104,14 +104,6 @@
 
 .toolbar .addWord {
   max-width: 100%;
-  min-height: 2.75rem;
-  padding: 0.3rem 0.7rem;
-  font-size: 0.875rem;
-}
-
-.toolbar .addWord span {
-  font-size: 1.15em;
-  line-height: 1;
 }
 
 .sessionBar {
@@ -215,13 +207,14 @@
   gap: 0.25rem 0.75rem;
   width: calc(100% - 1.25rem);
   vertical-align: top;
-  font-size: 0.875rem;
 }
 .wordCount {
   flex: none;
   margin-inline-start: auto;
   padding: 0.05rem 0.45rem;
-  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -467,8 +460,7 @@
   right: 0.35rem;
   display: grid;
   place-items: center;
-  width: 2.75rem;
-  min-height: 2.75rem;
+  width: 2.5rem;
   padding: 0;
   background: transparent;
   color: var(--text-muted);
@@ -495,11 +487,10 @@
 .rowActions .actionButton {
   gap: 0.3rem;
   min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.25rem 0.5rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 0.5rem;
   border: 1px solid var(--border);
-  font-size: 0.875rem;
-  line-height: 1.25;
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
 .rowActions .deleteAction {
@@ -1115,15 +1106,6 @@ legend.settingLabel {
   .wordRow {
     gap: 0.15rem;
     padding: 0.45rem 0.6rem;
-  }
-
-  .wordMain {
-    padding-right: 2.75rem;
-  }
-
-  .rowActions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .wordHead {
