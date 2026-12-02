@@ -1,15 +1,18 @@
+import sqlite3
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, StrictBool
-from sqlalchemy import text, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.application import words
+from lexicona.application.bulk_words import WordBulkIn, apply_word_bulk
 from lexicona.application.words import WordIn, WordOut, WordSort, WordState
-from lexicona.infrastructure.models import Word
-from lexicona.interfaces.http.deps import CurrentAuth, Db
+from lexicona.interfaces.http.deps import AppSettings, CurrentAuth, Db, current_auth
+from lexicona.interfaces.http.preauth import check_origin
 from lexicona.interfaces.http.word_errors import word_errors
 
 router = APIRouter(prefix="/words", tags=["words"])
@@ -52,6 +55,41 @@ async def create_word(body: WordIn, auth: CurrentAuth, db: Db) -> WordOut:
         return await words.word_out(db, auth.user.id, word)
 
 
+@router.post("/bulk", status_code=status.HTTP_204_NO_CONTENT)
+async def bulk_words(
+    body: WordBulkIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+    idempotency_key: Annotated[
+        str,
+        Header(
+            alias="Idempotency-Key",
+            pattern=r"^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$",
+        ),
+    ],
+) -> None:
+    if len(request.headers.getlist("Idempotency-Key")) != 1:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_idempotency_key")
+    request_key = UUID(idempotency_key).hex
+    try:
+        async with db.begin():
+            # Authenticate and resolve the receipt inside the same writer lock.
+            await db.execute(text("BEGIN IMMEDIATE"))
+            check_origin(request, settings)
+            auth = await current_auth(request, db)
+            with word_errors():
+                await apply_word_bulk(db, auth.user.id, request_key, body)
+    except SQLAlchemyError as error:
+        if isinstance(error, OperationalError):
+            code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF
+            if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database_busy") from None
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "word_bulk_database_error"
+        ) from None
+
+
 @router.get("/{word_id}")
 async def get_word(word_id: str, auth: CurrentAuth, db: Db) -> WordOut:
     with word_errors():
@@ -69,15 +107,7 @@ class TrainingStateIn(BaseModel):
 async def set_training_state(
     word_id: str, body: TrainingStateIn, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    await db.execute(
-        update(Word)
-        .where(
-            Word.id == word_id,
-            Word.owner_id == auth.user.id,
-            Word.is_excluded.is_not(body.is_excluded),
-        )
-        .values(is_excluded=body.is_excluded, training_version=Word.training_version + 1)
-    )
+    await words.set_excluded(db, auth.user.id, [word_id], body.is_excluded)
     with word_errors():
         result = await words.word_out(
             db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
@@ -95,17 +125,7 @@ class LearnedStateIn(BaseModel):
 async def set_learned_state(
     word_id: str, body: LearnedStateIn, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    # Reversible and independent of progress and meaning.
-    # Learned words leave new sessions. An open item stops scoring while the mark is set.
-    await db.execute(
-        update(Word)
-        .where(
-            Word.id == word_id,
-            Word.owner_id == auth.user.id,
-            Word.is_learned.is_not(body.is_learned),
-        )
-        .values(is_learned=body.is_learned)
-    )
+    await words.set_learned(db, auth.user.id, [word_id], body.is_learned)
     with word_errors():
         result = await words.word_out(
             db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)

@@ -723,6 +723,7 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
     command.upgrade(config, "head")
     command.check(config)
     with sqlite3.connect(path) as db:
+        version_before = db.execute("SELECT version_num FROM alembic_version").fetchone()
         assert db.execute("SELECT * FROM words").fetchone() == (*word, 1)
         assert db.execute("SELECT * FROM word_translations").fetchall() == [
             ("t", "w", 0, "кот", "кот")
@@ -742,4 +743,4 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT * FROM words").fetchone() == (*word, 1)
         assert db.execute("SELECT action FROM admin_word_audit").fetchall() == [("delete",)]
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("9ec7284a1bf0",)
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == version_before

@@ -221,6 +221,19 @@
 .wordCountValue {
   color: var(--accent);
 }
+.bulkControls,
+.bulkActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.bulkControls .wordCount {
+  margin-inline-start: 0;
+}
+.bulkControls button {
+  padding-inline: 0.6rem;
+}
 .filterDisclosure[open] > .filters,
 .filterDisclosure[open] > .tagField {
   margin-top: 0.6rem;
@@ -367,7 +380,7 @@
   background: transparent;
 }
 
-.wordList :is(a, button, summary) {
+.wordList :is(a, button, summary, input) {
   scroll-margin-top: calc(50dvh + 0.5rem);
 }
 
@@ -453,6 +466,26 @@
 
 .wordActions[open] {
   margin-top: 0.25rem;
+}
+.wordSelect {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.35rem;
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  cursor: pointer;
+}
+.wordSelect:has(:disabled) {
+  cursor: default;
+}
+.wordSelect input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
 }
 .actionSummary {
   position: absolute;

@@ -1,4 +1,5 @@
 import unicodedata
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
@@ -37,7 +38,13 @@ WordState = Literal["active", "excluded", "learned", "all"]
 class WordError(Exception):
     def __init__(
         self,
-        detail: Literal["word_not_found", "tag_not_found", "word_exists", "confirm_word_reset"],
+        detail: Literal[
+            "word_not_found",
+            "tag_not_found",
+            "word_exists",
+            "confirm_word_reset",
+            "idempotency_key_conflict",
+        ],
     ) -> None:
         super().__init__(detail)
         self.detail = detail
@@ -343,3 +350,24 @@ async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_re
 
 async def delete_word(db: AsyncSession, word: Word) -> None:
     await db.delete(word)
+
+
+async def set_excluded(
+    db: AsyncSession, owner_id: str, ids: Sequence[str], is_excluded: bool
+) -> None:
+    await db.execute(
+        update(Word)
+        .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_excluded.is_not(is_excluded))
+        .values(is_excluded=is_excluded, training_version=Word.training_version + 1)
+    )
+
+
+async def set_learned(
+    db: AsyncSession, owner_id: str, ids: Sequence[str], is_learned: bool
+) -> None:
+    # Independent of progress and meaning. An open item stops scoring while marked.
+    await db.execute(
+        update(Word)
+        .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_learned.is_not(is_learned))
+        .values(is_learned=is_learned)
+    )

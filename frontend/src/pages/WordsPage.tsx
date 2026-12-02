@@ -1,9 +1,11 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import {
   api,
   errorMessage,
+  getApiSessionGeneration,
+  type BulkWordAction,
   type Word,
   type WordInput,
   type WordSort,
@@ -18,6 +20,13 @@ import { readWordFilters, writeWordFilters } from '../wordFilters'
 import css from './pages.module.css'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; word: Word } | null
+
+const BULK_LIMIT = 500
+const BULK_ACTIONS: { action: BulkWordAction; text: string; label?: string }[] = [
+  { action: 'learned', text: 'В выученные' },
+  { action: 'exclude', text: 'Исключить', label: 'Исключить из обучения' },
+  { action: 'delete', text: 'Удалить' },
+]
 
 const SORT_OPTIONS: { value: WordSort; label: string }[] = [
   { value: 'created_desc', label: 'Сначала новые' },
@@ -100,11 +109,37 @@ export function WordsPage({ userId }: { userId: string }) {
     )
   }, [setSearchParams, settled, sort, tagIds, training, urlReflectsFilters, userId])
 
-  const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
+  const sessionGeneration = getApiSessionGeneration()
+  const visitKey = JSON.stringify([
+    userId,
+    sessionGeneration,
+    location.key,
+    search,
+    sort,
+    training,
+    tagIds,
+  ])
+  const [visit, setVisit] = useState({ key: visitKey })
+  const [selected, setSelected] = useState<Set<string> | null>(null)
+  if (visit.key !== visitKey) {
+    setVisit({ key: visitKey })
+    setSelected(null)
+  }
+  const selecting = selected !== null
+  const selectedCount = selected?.size ?? 0
+  const selectionToggle = useRef<HTMLButtonElement>(null)
+  const submittingBulk = useRef(false)
+
+  const ownerWordsKey = ['words', userId] as const
+  const wordsKey = [...ownerWordsKey, sessionGeneration, query, sort, training, tagIds] as const
+  const tags = useQuery({ queryKey: ['tags', userId, sessionGeneration], queryFn: api.listTags })
   const words = useQuery({
-    queryKey: ['words', query, sort, training, tagIds],
+    queryKey: wordsKey,
     queryFn: () => api.listWords(query, sort, training, tagIds),
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === userId && previous.queryKey[2] === sessionGeneration
+        ? data
+        : undefined,
   })
   const countReady =
     words.isSuccess &&
@@ -112,7 +147,15 @@ export function WordsPage({ userId }: { userId: string }) {
     !words.isPlaceholderData &&
     query === search.trim()
 
+  const visibleIds = useMemo(() => new Set(words.data?.map(({ id }) => id)), [words.data])
+  if (countReady && selected && [...selected].some((id) => !visibleIds.has(id))) {
+    setSelected(new Set([...selected].filter((id) => visibleIds.has(id))))
+  }
+
+  const singleMutations = { mutationKey: ['single-word', userId] }
+  const singlePending = useIsMutating(singleMutations) > 0
   const save = useMutation({
+    ...singleMutations,
     // Capture the id before dispatch because closing the editor clears `editing`.
     mutationFn: ({
       input,
@@ -132,23 +175,128 @@ export function WordsPage({ userId }: { userId: string }) {
   })
 
   const remove = useMutation({
+    ...singleMutations,
     mutationFn: api.deleteWord,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['words'] }),
   })
 
   const trainingState = useMutation({
+    ...singleMutations,
     mutationFn: ({ id, isExcluded }: { id: string; isExcluded: boolean }) =>
       api.setWordTraining(id, isExcluded),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['words'] }),
   })
 
   const learnedState = useMutation({
+    ...singleMutations,
     mutationFn: ({ id, isLearned }: { id: string; isLearned: boolean }) =>
       api.setWordLearned(id, isLearned),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['words'] }),
   })
 
+  const bulkMutations = { mutationKey: ['bulk-words', userId] }
+  const bulkPending = useIsMutating(bulkMutations) > 0
+  const bulk = useMutation({
+    ...bulkMutations,
+    networkMode: 'always',
+    retry: false,
+    mutationFn: ({
+      ids,
+      action,
+      generation,
+    }: {
+      ids: string[]
+      action: BulkWordAction
+      generation: number
+      visit: { key: string }
+    }) => {
+      if (generation !== getApiSessionGeneration()) throw new Error('bulk_session_changed')
+      return api.bulkWords(ids, action)
+    },
+    onSettled: async () => {
+      const activeGeneration = getApiSessionGeneration()
+      const filters = { queryKey: [...ownerWordsKey, activeGeneration] }
+      // Discard any read started before the write finished, including a first load.
+      await queryClient.cancelQueries(filters)
+      await queryClient.invalidateQueries({
+        ...filters,
+        refetchType: activeGeneration === getApiSessionGeneration() ? 'active' : 'none',
+      })
+    },
+  })
+  const canEnterSelection = countReady && words.data.length > 0 && !bulkPending && !singlePending
+  const rowActionsDisabled = !countReady || bulkPending || selecting
+  const bulkActionsDisabled = !countReady || bulkPending || singlePending || selectedCount === 0
+
+  function bulkInFlight() {
+    return submittingBulk.current || queryClient.isMutating(bulkMutations) > 0
+  }
+
+  function currentRows() {
+    const state = queryClient.getQueryState(wordsKey)
+    return (
+      countReady &&
+      sessionGeneration === getApiSessionGeneration() &&
+      state?.status === 'success' &&
+      state.fetchStatus === 'idle' &&
+      !state.isInvalidated &&
+      state.data === words.data
+    )
+  }
+
+  function toggleSelection() {
+    if (
+      !selecting &&
+      (!canEnterSelection ||
+        bulkInFlight() ||
+        queryClient.isMutating(singleMutations) ||
+        !currentRows())
+    )
+      return
+    bulk.reset()
+    setSelected(selecting ? null : new Set())
+  }
+
+  function selectWord(id: string, checked: boolean) {
+    if (!currentRows() || !visibleIds.has(id) || bulkInFlight() || singlePending) return
+    setSelected((previous) => {
+      if (!previous || (checked && previous.size >= BULK_LIMIT)) return previous
+      const next = new Set(previous)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  function submitBulk(action: BulkWordAction) {
+    if (
+      !selected ||
+      bulkActionsDisabled ||
+      bulkInFlight() ||
+      queryClient.isMutating(singleMutations) ||
+      !currentRows()
+    )
+      return
+    const ids = [...selected]
+    if (!ids.every((id) => visibleIds.has(id))) return
+    submittingBulk.current = true
+    try {
+      if (action === 'delete' && !window.confirm(`Удалить навсегда? Слов: ${ids.length}.`)) return
+      if (!currentRows()) return
+      bulk.mutate({ ids, action, generation: sessionGeneration, visit })
+      setSelected(new Set())
+      selectionToggle.current?.focus()
+    } finally {
+      submittingBulk.current = false
+    }
+  }
+
+  function canUseSingleWord() {
+    return !selecting && !bulkInFlight() && currentRows()
+  }
+
   function startEditing(next: Editing) {
+    if (bulkInFlight() || selecting || (next?.kind === 'edit' && !currentRows())) return
     cancelSpeech()
     editGeneration.current += 1
     setDraftDirtyState(false)
@@ -186,7 +334,11 @@ export function WordsPage({ userId }: { userId: string }) {
   }
 
   function confirmDelete(word: Word) {
-    if (window.confirm(`Удалить «${word.headword}»? Прогресс по слову тоже удалится.`))
+    if (
+      canUseSingleWord() &&
+      window.confirm(`Удалить «${word.headword}»? Прогресс по слову тоже удалится.`) &&
+      canUseSingleWord()
+    )
       remove.mutate(word.id)
   }
 
@@ -246,11 +398,75 @@ export function WordsPage({ userId }: { userId: string }) {
           />
           <button
             className={`${ui.primary} ${css.addWord}`}
+            disabled={selecting || bulkPending}
             onClick={() => startEditing({ kind: 'new' })}
           >
             Добавить слово
           </button>
         </div>
+
+        <div className={css.bulkControls}>
+          <button
+            ref={selectionToggle}
+            type="button"
+            className={ui.button}
+            aria-pressed={selecting}
+            disabled={!selecting && !canEnterSelection}
+            onClick={toggleSelection}
+          >
+            Выбор слов
+          </button>
+          {selecting && (
+            <>
+              <span className={css.wordCount} role="status">
+                Выбрано: <strong className={css.wordCountValue}>{selectedCount}</strong>
+                {selectedCount === BULK_LIMIT && ' (предел)'}
+              </span>
+              <button
+                type="button"
+                className={ui.button}
+                disabled={selectedCount === 0 || bulkPending}
+                onClick={() => {
+                  setSelected(new Set())
+                  selectionToggle.current?.focus()
+                }}
+              >
+                Очистить выбор
+              </button>
+              <div
+                className={css.bulkActions}
+                role="group"
+                aria-label="Действия с выбранными словами"
+              >
+                {BULK_ACTIONS.map(({ action, text, label }) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className={action === 'delete' ? ui.danger : ui.button}
+                    aria-label={label}
+                    disabled={bulkActionsDisabled}
+                    onClick={() => submitBulk(action)}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        {bulkPending && (
+          <p className={ui.muted} role="status">
+            Выполняем действие…
+          </p>
+        )}
+        {bulk.variables?.visit === visit && bulk.isError && (
+          <p className={ui.error} role="alert">
+            Не удалось подтвердить действие. Проверьте список перед повтором.
+          </p>
+        )}
+        {bulk.variables?.visit === visit && bulk.isSuccess && (
+          <p role="status">Обработано слов: {bulk.variables.ids.length}.</p>
+        )}
 
         <details className={css.filterDisclosure}>
           <summary className={css.disclosureSummary}>
@@ -355,6 +571,19 @@ export function WordsPage({ userId }: { userId: string }) {
             {errorMessage(words.error)}
           </p>
         )}
+        {selecting && words.isError && (
+          <button
+            type="button"
+            className={ui.button}
+            disabled={bulkPending || words.fetchStatus !== 'idle'}
+            onClick={() => {
+              if (!bulkInFlight() && sessionGeneration === getApiSessionGeneration())
+                void words.refetch()
+            }}
+          >
+            Обновить список
+          </button>
+        )}
         {(words.isFetching || query !== search.trim()) && (
           <p className={ui.muted} role="status">
             {words.data ? 'Обновляем список…' : 'Загружаем слова…'}
@@ -378,6 +607,22 @@ export function WordsPage({ userId }: { userId: string }) {
       <ul className={css.wordList}>
         {words.data?.map((word) => (
           <li key={word.id} className={css.wordRow}>
+            {selecting && (
+              <label className={css.wordSelect}>
+                <input
+                  type="checkbox"
+                  aria-label={`Выбрать «${word.headword}»`}
+                  checked={selected.has(word.id)}
+                  disabled={
+                    !countReady ||
+                    bulkPending ||
+                    singlePending ||
+                    (selectedCount >= BULK_LIMIT && !selected.has(word.id))
+                  }
+                  onChange={(event) => selectWord(word.id, event.target.checked)}
+                />
+              </label>
+            )}
             <div className={css.wordMain}>
               <div className={css.wordHead}>
                 <strong lang="en">{word.headword}</strong>
@@ -425,7 +670,7 @@ export function WordsPage({ userId }: { userId: string }) {
               {word.is_excluded && <p className={ui.muted}>Исключено из обучения</p>}
               {word.is_learned && <p className={ui.muted}>Выучено</p>}
             </div>
-            <details className={css.wordActions}>
+            <details className={css.wordActions} hidden={selecting}>
               <summary
                 className={css.actionSummary}
                 aria-label={`Действия со словом «${word.headword}»`}
@@ -441,7 +686,10 @@ export function WordsPage({ userId }: { userId: string }) {
                       ? `${ui.ghost} ${css.actionButton} ${css.learnedOn}`
                       : `${ui.ghost} ${css.actionButton}`
                   }
-                  disabled={learnedState.isPending && learnedState.variables?.id === word.id}
+                  disabled={
+                    rowActionsDisabled ||
+                    (learnedState.isPending && learnedState.variables?.id === word.id)
+                  }
                   aria-pressed={word.is_learned}
                   aria-label={
                     word.is_learned
@@ -449,7 +697,10 @@ export function WordsPage({ userId }: { userId: string }) {
                       : `Отметить «${word.headword}» как выученное`
                   }
                   title={word.is_learned ? 'Снять отметку «выучено»' : 'Отметить как выученное'}
-                  onClick={() => learnedState.mutate({ id: word.id, isLearned: !word.is_learned })}
+                  onClick={() => {
+                    if (canUseSingleWord())
+                      learnedState.mutate({ id: word.id, isLearned: !word.is_learned })
+                  }}
                 >
                   <span aria-hidden="true">
                     {learnedState.isPending && learnedState.variables?.id === word.id ? '…' : '✓'}
@@ -459,10 +710,11 @@ export function WordsPage({ userId }: { userId: string }) {
                 <button
                   type="button"
                   className={`${ui.ghost} ${css.actionButton}`}
-                  disabled={trainingState.isPending}
-                  onClick={() =>
-                    trainingState.mutate({ id: word.id, isExcluded: !word.is_excluded })
-                  }
+                  disabled={rowActionsDisabled || trainingState.isPending}
+                  onClick={() => {
+                    if (canUseSingleWord())
+                      trainingState.mutate({ id: word.id, isExcluded: !word.is_excluded })
+                  }}
                   aria-label={`${word.is_excluded ? 'Вернуть в обучение' : 'Исключить из обучения'} «${word.headword}»`}
                   title={word.is_excluded ? 'Вернуть в обучение' : 'Исключить из обучения'}
                 >
@@ -477,6 +729,7 @@ export function WordsPage({ userId }: { userId: string }) {
                 </button>
                 <button
                   className={`${ui.ghost} ${css.actionButton}`}
+                  disabled={rowActionsDisabled}
                   onClick={() => startEditing({ kind: 'edit', word })}
                   aria-label={`Изменить «${word.headword}»`}
                   title="Изменить"
@@ -486,7 +739,7 @@ export function WordsPage({ userId }: { userId: string }) {
                 </button>
                 <button
                   className={`${ui.ghost} ${css.actionButton} ${css.deleteAction}`}
-                  disabled={remove.isPending}
+                  disabled={rowActionsDisabled || remove.isPending}
                   onClick={() => confirmDelete(word)}
                   aria-label={`Удалить «${word.headword}»`}
                   title="Удалить"

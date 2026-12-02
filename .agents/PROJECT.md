@@ -10,7 +10,8 @@
 - Словарь сортируется сервером по allowlist: дата добавления, normalized_headword или
   progress в обе стороны; равенства — id ASC. Поиск q и sort хранятся в URL,
   фильтр training выбирает active/excluded/all; теги фильтруются по OR через повторяемые
-  tag_id в API/URL; query key ['words', q, sort, training, tagIds] с sorted/unique ID
+  tag_id в API/URL; query key ['words', userId, sessionGeneration, q, sort, training,
+  tagIds] с sorted/unique ID
   разделяет выдачи, invalidation ['words'] обновляет все порядки и области.
 - Один процесс отдаёт API и собранный frontend. Docker + Caddy — целевая поставка.
 - PWA: manifest, standalone, any/maskable PNG и apple-touch icon; install.ts сохраняет
@@ -159,7 +160,8 @@ WordIn.tags содержит имена, WordOut.tags — id/name; PUT без ta
 [] снимает все, GET /tags даёт личный справочник. Составные owner-FK word_tags
 и additive migration a71b3c9d8201 защищают данные; downgrade при непустых тегах отказывает
 без потерь. Правка тегов косметическая для обеих версий и прогресса. GET /tags имеет
-query key ['tags']; сохранение слова инвалидирует words и tags. New-редактор сохраняет
+query key ['tags', userId, sessionGeneration] в словаре; сохранение слова
+инвалидирует words и tags. New-редактор сохраняет
 изолированный вид, включая поля тегов; нормализация Unicode согласована с backend.
 
 Открытая регистрация без приглашений и email согласована 2026-11-30 и заменяет
@@ -376,6 +378,14 @@ bounded to half the viewport with internal scrolling for expanded long filters.
 Toolbar controls wrap for enlarged text; focus margins keep word actions visible.
 Route/editor changes reset main scrolling; URL filter changes preserve it.
 Speech buttons use inline SVG.
+The personal dictionary's explicit selection mode sends one
+`POST /api/words/bulk` for 1–500 displayed words. The server verifies CSRF,
+origin, live session and all owner-scoped IDs under a single SQLite write
+transaction. Delete uses the existing cascades; exclude and learned use
+the same state transitions as the individual controls. An owner-scoped
+`Idempotency-Key` receipt commits with the operation and permits identical
+replay for 24 hours. Mixed-owner or missing IDs apply no changes. The UI
+does not automatically retry or queue bulk writes offline.
 Создание и редактирование слова открывают отдельный редактор внутри страницы, скрывая
 выдачу/фильтры; отмена или успешное сохранение возвращают прежние q/sort/training/tag_id из URL.
 
