@@ -1,4 +1,24 @@
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabs a {
+  text-decoration: none;
+}
+
 .tabs a[aria-current='page'] {
-  color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
   border-color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 479px) {
+  .tabs a {
+    flex: 1 1 0;
+  }
 }

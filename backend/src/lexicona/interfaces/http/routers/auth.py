@@ -20,6 +20,7 @@ from lexicona.infrastructure.security import (
     token_hash,
     verify_password_limited,
 )
+from lexicona.interfaces.http.account_inputs import ChangePasswordIn
 from lexicona.interfaces.http.deps import SESSION_COOKIE, AppSettings, CurrentAuth, Db
 from lexicona.interfaces.http.preauth import (
     check_origin,
@@ -91,12 +92,6 @@ class SettingsIn(BaseModel):
         if "difficulty" in self.model_fields_set and self.difficulty is None:
             raise ValueError("invalid difficulty")
         return self
-
-
-class ChangePasswordIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    current_password: str = Field(strict=True, min_length=1, max_length=256)
-    new_password: str = Field(strict=True, min_length=12, max_length=128)
 
 
 def _user_out(user: User) -> UserOut:

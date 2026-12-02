@@ -125,6 +125,12 @@ describe('массовые действия словаря', () => {
     const user = userEvent.setup()
     renderPage()
     await waitFor(() => expect(mode()).toBeEnabled())
+    const toolbarActions = within(screen.getByRole('group', { name: 'Действия со словарём' }))
+    expect(toolbarActions.getByRole('button', { name: 'Выбор слов' })).toBe(mode())
+    expect(toolbarActions.getByRole('button', { name: 'Добавить слово' })).toBeEnabled()
+    expect(
+      screen.queryByRole('group', { name: 'Действия с выбранными словами' }),
+    ).not.toBeInTheDocument()
     mode().focus()
     await user.keyboard('{Enter}')
     expect(mode()).toHaveFocus()

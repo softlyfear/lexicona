@@ -15,6 +15,7 @@ from starlette.types import Scope
 from lexicona.config import Settings
 from lexicona.infrastructure import kokoro
 from lexicona.infrastructure.db import Database
+from lexicona.infrastructure.security import LoginThrottle
 from lexicona.interfaces.http.deps import Db
 from lexicona.interfaces.http.routers import (
     admin,
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = database
     app.state.registration_attempts = deque()
+    app.state.admin_password_attempts = LoginThrottle(attempts=5)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
