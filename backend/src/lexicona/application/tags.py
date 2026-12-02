@@ -22,6 +22,13 @@ def tag_key(value: str) -> str:
     return value.casefold()
 
 
+async def list_tags(db: AsyncSession, owner_id: str) -> list[TagOut]:
+    tags = await db.scalars(
+        select(Tag).where(Tag.owner_id == owner_id).order_by(Tag.normalized_name, Tag.id)
+    )
+    return [TagOut(id=tag.id, name=tag.name) for tag in tags]
+
+
 async def replace_tags(db: AsyncSession, owner_id: str, word_id: str, names: list[str]) -> None:
     for name in names:
         await db.execute(

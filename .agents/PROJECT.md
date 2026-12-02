@@ -177,6 +177,172 @@ query key ['tags']; сохранение слова инвалидирует wor
 Роль меняется только из CLI: `lexicona-admin set-admin LOGIN` атомарно оставляет
 одного администратора из существующих незаблокированных аккаунтов.
 
+## Business data console — architecture and roadmap
+
+The updated user approval covers administrative access to supported business
+rows, not an unrestricted SQLite browser. The existing account-management
+routes remain as described above; each addition below needs its own accepted
+contract and implementation. Private owner routes remain owner-scoped even
+for an admin. An admin is the actor, never the target's impersonated session.
+
+- Use a **server-owned, deploy-reviewed allowlist** as the console's resource
+  configuration. Key entries by a fixed public resource name, not a physical
+  table name. Each entry defines its backing table(s) or view, how it joins to
+  the target owner, the explicit read DTO/column projection, permitted search
+  filters/sort keys and page limits, and a map of permitted action IDs to
+  strict input DTOs and named application handlers. Each action declares its
+  editable fields, precondition, confirmation policy and audit action. Lists
+  and details may intentionally have different projections. An optional later
+  capability catalog may expose only safe UI metadata (public names, labels
+  and actions), never schema inspection or model serialization. Configuration
+  is code-reviewed, not editable in the console; routes and handlers enforce
+  it even when called without the UI. Unlisted resources, fields (including
+  filters/sorts), joins and actions are denied. Adding a DB column does not
+  expose it. Use typed queries with bound values, not reflection, string-built
+  SQL, or generic ORM attribute assignment.
+- Editing is an explicit action on a selected account and row, with the
+  snapshot's precondition and a visible target. Validate allowlisted inputs
+  and apply them through the same business services used by the app. Preview
+  or explain irreversible effects before confirmation; recheck current
+  permission, version and invariants at commit time. No inline autosave,
+  batch actions or background retries. Start with the admin authorization,
+  transaction, conflict and content-free audit patterns below; later editors
+  specify their own tokens and audit events, not a generic write interceptor.
+- Beyond the allowlist: no raw SQL, credential/hash/secret access, authentication
+  sessions, filesystem browsing, arbitrary table navigation, row ownership
+  reassignment, or override of answer verification and historical invariants.
+  Public training projections must not disclose unrevealed answer keys. The
+  console cannot make updates to every physical row or column just because
+  the administrator can see its corresponding business record.
+- Phases (roadmap, not an active-ticket list):
+  1. **ADMIN-002 — Words and word/tag links:** complete the owner-selected
+     CRUD slice below. Existing account metadata serves the selector; no
+     additional account actions, standalone tag editor or generic grid engine.
+  2. **Accounts/settings + standalone tags:** extend the existing account
+     metadata/blocking surface with reviewed fields such as display name and
+     known difficulty/preferences sections through typed settings validation
+     and revision checks. No password, auth-session, role or raw preferences
+     JSON editing. Add owner-scoped tag actions only after specifying
+     normalized uniqueness and the effects on linked words/settings.
+  3. **Word progress:** project progress and SRS state. Design deliberate
+     operations such as a confirmed reset through the canonical SRS rules
+     with current state/version checks; no raw counter/stage/due-date overrides
+     or fabricated attempts. Establish effects on open training before shipping.
+  4. **Training sessions/results:** owner-scoped bounded session and result
+     projections; allow only reviewed lifecycle actions such as finishing an
+     eligible active session via the existing finish rules. Verified outcomes
+     and first-attempt events remain immutable; any later correction feature
+     needs a separate explicit domain contract for statistics and progress,
+     not edits to correct options, verdicts, deltas or snapshots.
+- **CRUDAdmin decision: do not adopt.** The supplied finding of separate
+  auth/docs is not evidence that it can reuse Lexicona's live SQLite auth
+  boundaries, CSRF, projections, domain writes and atomic audit. Even if
+  generated CRUD can be restricted, those paths still need project-owned
+  handlers and the existing SPA needs target-aware forms. There is no material
+  fit for this slice or a demonstrated saving for the later sections under
+  the minimal-dependency preference. Reconsider only if version-specific
+  evidence shows secure reuse of these contracts with materially less code.
+
+### Admin dictionary — API and invariants
+
+- The dedicated admin Words tab and API below work for one explicitly selected
+  existing account (including blocked accounts and the admin's own account).
+  Actor and target owner are separate. No bulk, account/settings changes,
+  progress/status controls, training session/results or standalone tag edits
+  in this slice.
+- Reuse a small owner-parameterized dictionary service in `application/` for
+  list/detail and create/replace/delete; share the existing `WordIn` rules,
+  projection and tag helpers without importing router handlers into the
+  service. The service runs inside the caller's transaction; it may flush but
+  never begins, commits or rolls it back. Keep the existing personal routes,
+  responses and duplicate rules (check on create or changed normalized
+  headword; unchanged legacy duplicates remain editable).
+- Admin reads: begin a real SQLite `BEGIN DEFERRED` before `current_auth`
+  and the live role check; check target existence and fully materialize the
+  owned data, including translations and tags, in that same snapshot. Admin
+  writes: check origin using `check_origin`, take `BEGIN IMMEDIATE` on a fresh
+  request session before any DB-backed authentication, then run `current_auth`
+  (including CSRF), check live `is_admin`, target existence and the edit
+  precondition, mutate, flush, build the response and append the audit event.
+  Commit once before responding. No `CurrentAuth` dependency that preloads
+  ORM state for these routes, no relock or second snapshot, no post-commit
+  reads for the response and no external I/O inside either boundary. Any
+  mutation, audit or commit failure rolls back the unit; lock contention maps
+  to `503 database_busy`. A read authorized in an older snapshot can finish
+  after revocation; a write admitted before revocation can commit first.
+- API base: `/api/admin/users/{user_id}`. `POST /words/search` is a read-only
+  search over all word states, using the canonical normalized EN/RU
+  headword/translation search. JSON `{q?, offset?, limit?}` defaults to
+  `""`, `0`, `50`; max q length 200, offset a nonnegative SQLite-safe integer,
+  limit 1–100. Order by `created_at DESC, id ASC`; return
+  `{items, next_offset}` (`null` at end). Offsets are snapshot-local; concurrent
+  inserts/deletes can shift pages. POST keeps private search text out of
+  access-log URLs; use the read boundary plus origin and CSRF checks. `GET /tags`
+  returns the selected owner's `TagOut[]`, not the caller's personal tags.
+  `GET /words/{word_id}` and `POST /words` return the admin word projection
+  (`WordOut` plus `edit_token`) with 200 and 201 respectively; search items
+  use the same projection. `POST /words` takes `WordIn`;
+  `PUT /words/{word_id}` takes `{word: WordIn, confirm_reset?: boolean}` and
+  returns the same projection with 200; `DELETE /words/{word_id}` returns 204
+  and has no body. Admin inputs reject unknown fields, including `owner_id`
+  and direct progress/version/state overrides. Resolve targets and words by
+  selected owner (404 for missing target/word or mismatched word); distinguish
+  `401 not_authenticated`, `403 admin_required` and `403 csrf_failed`.
+  Responses stay `no-store`; no request body or dictionary text in audit logs.
+- Use a separate additive `words.edit_revision` integer, initialized to 1
+  for existing and new words. `updated_at` is a parent-row `onupdate`, which
+  can miss translation-only and tag-only edits and can change on training
+  writes; `content_version` deliberately ignores cosmetic edits. Every
+  successful canonical PUT (owner or admin, including an identical submit)
+  increments the edit revision in the same writer transaction. Training
+  answers and separate learned/excluded toggles do not increment it. Admin
+  PUT/DELETE require one exact strong `If-Match` copied from the server's
+  `edit_token` (`"<word_id>:<edit_revision>"`, including quotes). Missing:
+  `428 word_precondition_required`; wildcard, weak, multiple or malformed:
+  `422 invalid_word_precondition`; mismatch on an owned word:
+  `412 word_changed`. Check under the writer lock before effects. SPA uses
+  the token of the snapshot the draft/confirmation was based on, never one
+  refreshed in the background. This protects admin operations from prior
+  edits, not later writes from the unchanged, unversioned personal API.
+- Preserve `WordIn` omitted/empty tag and source-ref semantics, transcription
+  dialect, owner-scoped provenance/relations and existing deletion behavior.
+  Only a normalized headword or translation-set change requires explicit
+  `confirm_reset: true` (`409 confirm_word_reset` otherwise), resets visible
+  progress/SRS and advances `content_version` and the SRS generation as in
+  the personal editor. Reordering, case, and other cosmetic edits leave training
+  versions and progress unchanged. Preserve learned/excluded flags. Existing
+  training semantics remain: stale offline content is unavailable, an already
+  open online snapshot can still be answered without progress/SRS credit, and
+  deletion leaves historical snapshots/results while preventing grading of open
+  items. A confirmed reset or deletion may remove progress earned since the
+  edit snapshot; progress is deliberately not the edit precondition.
+- One additive audit table `admin_word_audit`: ID, naive UTC timestamp, actor
+  account ID, target account ID, word ID, and constrained action
+  `create|update|delete`. IDs are historical values, not foreign keys that
+  cascade or block deletion. Exactly one append-only application event per
+  committed admin mutation (including accepted no-op PUT); none for reads or
+  failures. No before/after values, text, search terms, credentials, or
+  audit-facing API/UI. Use Alembic; downgrade must refuse to discard nonempty
+  audit data. The log survives restart and word deletion, but is not a
+  read-access log, an undo facility or tamper-proof against database operators.
+- SPA: `/admin/words` beside `/admin/users`, guarded by the same live admin
+  lifecycle. No default target; show the selected account in the editor and
+  delete/reset confirmations. Reuse `WordForm` in manual-only mode: no normal
+  `/words` duplicate preflight, `/tags`, dictionary/AI lookup or generation,
+  or speech (which can use a remote voice). Use target tags and the server's
+  `word_exists` result. Keep text, drafts and search in memory only, not URL,
+  persistent storage, offline packs, or queued writes. Scope queries and late
+  mutation callbacks by actor/session revision, target and view generation;
+  cancel reads, drop previous data/drafts, and hide content on switch,
+  logout, observed role loss or offline/suspended state. Revalidate online
+  access on focus and periodically while visible; no claim of instant
+  revocation in the browser or recall of data already delivered. On `412`,
+  offer fresh details and require explicit reapply/reconfirmation, never silently
+  replay a draft with a new token. After timeout/unknown outcome refetch instead
+  of auto-retrying mutations: a request already sent may have committed.
+
+### Current account and dictionary behavior
+
 Профиль и смена пароля находятся на /settings, login в шапке ведёт туда. Смена через
 POST /auth/change-password требует current_password и CSRF; новый пароль — 12..128
 Unicode code points без trim/нормализации. Argon2 работает в thread pool, короткий CAS

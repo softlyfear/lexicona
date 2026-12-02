@@ -1,8 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { bindSpeechSync, cancelTrainingSync, speechFromAccount } from '../accountPreferences'
 import { confirmDraftLeave } from '../drafts'
-import { cancelSpeech, setSpeechAccountPublisher, setSpeechOwner, useSpeech } from '../speech'
+import {
+  cancelSpeech,
+  ensureServerVoices,
+  setSpeechAccountPublisher,
+  setSpeechOwner,
+  useSpeech,
+} from '../speech'
 import { type User } from '../api'
 import { logoutSession } from '../session'
 import css from './Layout.module.css'
@@ -25,6 +31,7 @@ export function Layout({
 }) {
   const location = useLocation()
   const { pathname } = location
+  const manualAdmin = Boolean(useMatch('/admin/words'))
   const mainRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
@@ -32,7 +39,6 @@ export function Layout({
   // Another section opens the dictionary at `/`. While it is already open, these links
   // keep the current filters instead of dropping them.
   const dictionaryTo = pathname === '/' ? `/${location.search}` : '/'
-  const { notice } = useSpeech()
   // The router remounts this tree per account. Keep the first speech document so a
   // later save cannot reload the controls from a response that is already stale.
   const [accountSpeech] = useState(() => speechFromAccount(user.preferences?.speech))
@@ -41,7 +47,7 @@ export function Layout({
     setSpeechAccountPublisher((ownerId, preferences) => {
       if (ownerId === user.id) sync.publish(preferences)
     })
-    setSpeechOwner(user.id, { speech: accountSpeech })
+    setSpeechOwner(user.id, { speech: accountSpeech, deferServerVoices: true })
     const hide = () => {
       if (document.hidden) cancelSpeech()
     }
@@ -54,6 +60,9 @@ export function Layout({
       setSpeechOwner(null)
     }
   }, [user.id, accountSpeech])
+  useEffect(() => {
+    if (!manualAdmin) ensureServerVoices()
+  }, [manualAdmin, user.id])
   useEffect(() => () => cancelSpeech(), [pathname])
   return (
     <div className={css.shell}>
@@ -111,17 +120,22 @@ export function Layout({
             </button>
           </div>
         </div>
-        {notice && pathname !== '/settings' && (
-          <div className={css.speechStatus}>
-            <p role="status">{notice}</p>
-          </div>
-        )}
+        {!manualAdmin && pathname !== '/settings' && <SpeechNotice />}
       </header>
       <main ref={mainRef} className={css.main}>
         <Outlet />
       </main>
     </div>
   )
+}
+
+function SpeechNotice() {
+  const { notice } = useSpeech()
+  return notice ? (
+    <div className={css.speechStatus}>
+      <p role="status">{notice}</p>
+    </div>
+  ) : null
 }
 
 function SectionIcon({ name }: { name: (typeof LINKS)[number]['icon'] | 'logout' }) {

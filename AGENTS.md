@@ -83,8 +83,9 @@ either way.
   constraint feedback.
 
 - Every owner-scoped query filters by `owner_id`; inaccessible objects return
-  404. Each new endpoint needs a second-user isolation test. The admin API
-  manages account metadata only; it never exposes personal words or results.
+  404. Each new endpoint needs a second-user isolation test. Only the dedicated
+  admin dictionary API allows an administrator to explicitly select another
+  owner. Ordinary dictionary routes remain scoped to the signed-in user.
 - Mutations require `X-CSRF-Token`, checked by `current_auth`; `/api/*` responses
   use `Cache-Control: no-store`. Do not store words/tokens in localStorage.
 - Schema changes use Alembic. `tests/test_app.py` checks model/migration parity.

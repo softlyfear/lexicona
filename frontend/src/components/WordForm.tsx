@@ -148,6 +148,7 @@ function pronunciationOptions(headword: string, matches: DictionaryLookup['match
 
 interface Props {
   word?: Word
+  manualOnly?: boolean
   pending: boolean
   error: string | null
   onSubmit: (input: WordInput) => void
@@ -158,8 +159,28 @@ interface Props {
   tagsError: string | null
 }
 
-export function WordForm({
+export function WordForm(props: Props) {
+  return props.manualOnly ? (
+    <WordFields {...props} defaultDialect="US" />
+  ) : (
+    <PersonalForm {...props} />
+  )
+}
+
+function PersonalForm(props: Props) {
+  const { preferences } = useSpeech()
+  return (
+    <WordFields
+      {...props}
+      defaultDialect={preferences.enLocale.toLowerCase() === 'en-gb' ? 'UK' : 'US'}
+    />
+  )
+}
+
+function WordFields({
   word,
+  manualOnly,
+  defaultDialect,
   pending,
   error,
   onSubmit,
@@ -168,9 +189,7 @@ export function WordForm({
   availableTags,
   tagsLoading,
   tagsError,
-}: Props) {
-  const { preferences } = useSpeech()
-  const defaultDialect = preferences.enLocale.toLowerCase() === 'en-gb' ? 'UK' : 'US'
+}: Props & { defaultDialect: TranscriptionDialect }) {
   const [headword, setHeadword] = useState(word?.headword ?? '')
   const [translations, setTranslations] = useState(word?.translations.join('\n') ?? '')
   const translationsDraft = useRef(translations)
@@ -654,7 +673,7 @@ export function WordForm({
     // The server skips this check when the normalized headword stays the same,
     // so a note on an already duplicated row can still be saved.
     const headwordUnchanged = word !== undefined && normalizedAnswer(word.headword) === key
-    if (!headwordUnchanged) {
+    if (!manualOnly && !headwordUnchanged) {
       setCheckingDuplicate(true)
       try {
         // Learned and excluded rows stay in this list. The open dictionary view does not.
@@ -676,6 +695,7 @@ export function WordForm({
     }
     if (requestId !== submitGeneration.current) return
     if (
+      !manualOnly &&
       initialMeaning.current !== null &&
       meaningKey(head, parsed) !== initialMeaning.current &&
       !window.confirm('Изменение слова или набора переводов сбросит прогресс. Сохранить?')
@@ -757,8 +777,10 @@ export function WordForm({
       onSubmit={submit}
       onChange={() => onDirtyChange?.(true)}
       aria-label="Слово"
+      autoComplete={manualOnly ? 'off' : undefined}
+      spellCheck={manualOnly ? false : undefined}
     >
-      <fieldset className={formCss.fields} disabled={checkingDuplicate}>
+      <fieldset className={formCss.fields} disabled={checkingDuplicate || (manualOnly && pending)}>
         <div className={formCss.lookupFields}>
           <div className={formCss.headword}>
             <label className={ui.field}>
@@ -775,7 +797,9 @@ export function WordForm({
                 required
               />
             </label>
-            <SpeakButton text={headword.trim()} lang="en-US" disabled={!headword.trim()} />
+            {!manualOnly && (
+              <SpeakButton text={headword.trim()} lang="en-US" disabled={!headword.trim()} />
+            )}
           </div>
           <div className={ui.field}>
             <label className={ui.label} htmlFor={transcriptionId}>
@@ -801,33 +825,35 @@ export function WordForm({
                 }}
                 maxLength={300}
               />
-              <button
-                type="button"
-                className={`${ui.button} ${formCss.transcriptionButton}`}
-                data-filled={trimmedTranscription ? '' : undefined}
-                aria-label={
-                  trimmedTranscription
-                    ? `${currentDialectLabel} — ${transcriptionDialectNames[currentDialect]}`
-                    : `${transcriptionAction} (${defaultDialect})`
-                }
-                title={
-                  trimmedTranscription
-                    ? 'Чтобы получить транскрипцию, сначала очистите поле.'
-                    : transcriptionAction
-                }
-                disabled={
-                  !headword.trim() ||
-                  !!trimmedTranscription ||
-                  transcriptionState === 'loading' ||
-                  lookupState === 'loading' ||
-                  translationsState === 'loading' ||
-                  pending
-                }
-                onClick={() => void generateTranscription()}
-              >
-                {trimmedTranscription ? currentDialectLabel : defaultDialect}
-              </button>
-              {trimmedTranscription && headword.trim() && (
+              {!manualOnly && (
+                <button
+                  type="button"
+                  className={`${ui.button} ${formCss.transcriptionButton}`}
+                  data-filled={trimmedTranscription ? '' : undefined}
+                  aria-label={
+                    trimmedTranscription
+                      ? `${currentDialectLabel} — ${transcriptionDialectNames[currentDialect]}`
+                      : `${transcriptionAction} (${defaultDialect})`
+                  }
+                  title={
+                    trimmedTranscription
+                      ? 'Чтобы получить транскрипцию, сначала очистите поле.'
+                      : transcriptionAction
+                  }
+                  disabled={
+                    !headword.trim() ||
+                    !!trimmedTranscription ||
+                    transcriptionState === 'loading' ||
+                    lookupState === 'loading' ||
+                    translationsState === 'loading' ||
+                    pending
+                  }
+                  onClick={() => void generateTranscription()}
+                >
+                  {trimmedTranscription ? currentDialectLabel : defaultDialect}
+                </button>
+              )}
+              {!manualOnly && trimmedTranscription && headword.trim() && (
                 <SpeakButton
                   text={headword.trim()}
                   lang="en-US"
@@ -837,19 +863,21 @@ export function WordForm({
               )}
             </div>
           </div>
-          <button
-            type="button"
-            className={`${ui.button} ${formCss.dictionaryButton} ${formCss.lookupButton}`}
-            disabled={
-              !headword.trim() ||
-              lookupState === 'loading' ||
-              transcriptionState === 'loading' ||
-              translationsState === 'loading'
-            }
-            onClick={() => findSuggestions()}
-          >
-            Подобрать перевод и транскрипцию
-          </button>
+          {!manualOnly && (
+            <button
+              type="button"
+              className={`${ui.button} ${formCss.dictionaryButton} ${formCss.lookupButton}`}
+              disabled={
+                !headword.trim() ||
+                lookupState === 'loading' ||
+                transcriptionState === 'loading' ||
+                translationsState === 'loading'
+              }
+              onClick={() => findSuggestions()}
+            >
+              Подобрать перевод и транскрипцию
+            </button>
+          )}
           {(dictionaryTranscriptions.size > 1 || transcriptionState !== 'idle') && (
             <div className={`${ui.field} ${formCss.transcriptionDetails}`}>
               {dictionaryTranscriptions.size > 1 && (
@@ -1015,40 +1043,42 @@ export function WordForm({
             required
           />
         </label>
-        <div className={formCss.aiTranslations}>
-          <button
-            type="button"
-            className={`${ui.button} ${formCss.dictionaryButton}`}
-            disabled={
-              !headword.trim() ||
-              pending ||
-              lookupState === 'loading' ||
-              transcriptionState === 'loading' ||
-              translationsState === 'loading' ||
-              selectedTranslations.size >= 10
-            }
-            onClick={() => void generateTranslations()}
-            aria-describedby={translationsHelpId}
-          >
-            Заполнить с помощью ИИ
-          </button>
-          <p id={translationsHelpId} className={ui.muted}>
-            3–5 распространённых значений
-          </p>
-          {(translationsState === 'loading' || translationsMessage) && (
-            <p
-              role={translationsState === 'error' ? 'alert' : 'status'}
-              className={translationsState === 'error' ? ui.error : ui.muted}
+        {!manualOnly && (
+          <div className={formCss.aiTranslations}>
+            <button
+              type="button"
+              className={`${ui.button} ${formCss.dictionaryButton}`}
+              disabled={
+                !headword.trim() ||
+                pending ||
+                lookupState === 'loading' ||
+                transcriptionState === 'loading' ||
+                translationsState === 'loading' ||
+                selectedTranslations.size >= 10
+              }
+              onClick={() => void generateTranslations()}
+              aria-describedby={translationsHelpId}
             >
-              {translationsState === 'loading' ? 'ИИ подбирает переводы…' : translationsMessage}
+              Заполнить с помощью ИИ
+            </button>
+            <p id={translationsHelpId} className={ui.muted}>
+              3–5 распространённых значений
             </p>
-          )}
-          {aiSuggestions.length > 0 && (
-            <section aria-label="Предложенные переводы ИИ" className={formCss.choices}>
-              {aiSuggestions.map((value) => translationChoice(value, null, true))}
-            </section>
-          )}
-        </div>
+            {(translationsState === 'loading' || translationsMessage) && (
+              <p
+                role={translationsState === 'error' ? 'alert' : 'status'}
+                className={translationsState === 'error' ? ui.error : ui.muted}
+              >
+                {translationsState === 'loading' ? 'ИИ подбирает переводы…' : translationsMessage}
+              </p>
+            )}
+            {aiSuggestions.length > 0 && (
+              <section aria-label="Предложенные переводы ИИ" className={formCss.choices}>
+                {aiSuggestions.map((value) => translationChoice(value, null, true))}
+              </section>
+            )}
+          </div>
+        )}
         <fieldset className={css.tagField}>
           <legend className={ui.label}>Теги</legend>
           <p className={ui.muted}>До 20 тегов, каждый — до 80 символов.</p>
@@ -1124,46 +1154,48 @@ export function WordForm({
             ))}
           </div>
         </fieldset>
-        <div>
-          <div className={css.actions}>
-            {exampleGenerated ? (
-              <>
+        {!manualOnly && (
+          <div>
+            <div className={css.actions}>
+              {exampleGenerated ? (
+                <>
+                  <button
+                    type="button"
+                    className={ui.button}
+                    disabled={!headword.trim() || exampleState === 'loading'}
+                    onClick={() => addExample('append')}
+                  >
+                    Добавить ещё 1 пример
+                  </button>
+                  <button
+                    type="button"
+                    className={ui.button}
+                    disabled={!headword.trim() || exampleState === 'loading'}
+                    onClick={() => addExample('replace')}
+                  >
+                    Заменить все примеры
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   className={ui.button}
                   disabled={!headword.trim() || exampleState === 'loading'}
-                  onClick={() => addExample('append')}
+                  onClick={() => addExample()}
                 >
-                  Добавить ещё 1 пример
+                  Добавить пример
                 </button>
-                <button
-                  type="button"
-                  className={ui.button}
-                  disabled={!headword.trim() || exampleState === 'loading'}
-                  onClick={() => addExample('replace')}
-                >
-                  Заменить все примеры
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className={ui.button}
-                disabled={!headword.trim() || exampleState === 'loading'}
-                onClick={() => addExample()}
-              >
-                Добавить пример
-              </button>
+              )}
+            </div>
+            {exampleState === 'loading' && <p role="status">DeepSeek составляет пример…</p>}
+            {exampleState === 'error' && (
+              <p role="alert" className={ui.error}>
+                {exampleError ??
+                  'Не удалось составить пример. Попробуйте ещё раз или введите его вручную.'}
+              </p>
             )}
           </div>
-          {exampleState === 'loading' && <p role="status">DeepSeek составляет пример…</p>}
-          {exampleState === 'error' && (
-            <p role="alert" className={ui.error}>
-              {exampleError ??
-                'Не удалось составить пример. Попробуйте ещё раз или введите его вручную.'}
-            </p>
-          )}
-        </div>
+        )}
         <div className={css.formRow}>
           <label className={ui.field}>
             <span className={ui.label}>Пример (EN)</span>
@@ -1216,7 +1248,12 @@ export function WordForm({
         >
           {word ? 'Сохранить' : 'Добавить'}
         </button>
-        <button type="button" className={ui.button} onClick={cancel}>
+        <button
+          type="button"
+          className={ui.button}
+          disabled={manualOnly && pending}
+          onClick={cancel}
+        >
           Отмена
         </button>
       </div>

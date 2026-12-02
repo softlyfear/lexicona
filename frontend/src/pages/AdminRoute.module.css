@@ -1,0 +1,4 @@
+.tabs a[aria-current='page'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}

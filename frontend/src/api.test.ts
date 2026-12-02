@@ -17,6 +17,100 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('uses the owner-scoped admin wire paths, body-only search and exact snapshot preconditions', async () => {
+    setCsrfToken('session-csrf')
+    const snapshot = {
+      id: 'word-id',
+      headword: 'ledger',
+      translations: ['реестр'],
+      transcription: null,
+      example_en: null,
+      example_ru: null,
+      note: null,
+      tags: [],
+      progress: 10,
+      is_excluded: false,
+      is_learned: false,
+      created_at: '2026-01-01T10:00:00',
+      updated_at: '2026-01-01T10:00:00',
+      edit_token: '"word-id:42"',
+    }
+    const { headword, translations, transcription, example_en, example_ru, note } = snapshot
+    const word = { headword, translations, transcription, example_en, example_ru, note }
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockImplementation(async (_url, init) =>
+        init.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : new Response(JSON.stringify(snapshot)),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const { signal } = new AbortController()
+    const id = 'owner &/two'
+    await api.searchAdminWords(id, { q: 'частный поиск', offset: 50 }, signal)
+    await api.listAdminTags(id, signal)
+    await api.getAdminWord(id, snapshot.id, signal)
+    await api.createAdminWord(id, word)
+    await api.updateAdminWord(id, snapshot, word)
+    await api.updateAdminWord(id, snapshot, word, true)
+    await api.deleteAdminWord(id, snapshot)
+
+    const base = '/api/admin/users/owner%20%26%2Ftwo'
+    expect(
+      fetchMock.mock.calls.map(([url, { method, headers, body }]) => ({
+        url,
+        method,
+        body: typeof body === 'string' ? JSON.parse(body) : undefined,
+        csrf: new Headers(headers).get('X-CSRF-Token'),
+        precondition: new Headers(headers).get('If-Match'),
+      })),
+    ).toEqual([
+      {
+        url: `${base}/words/search`,
+        method: 'POST',
+        body: { q: 'частный поиск', offset: 50 },
+        csrf: 'session-csrf',
+        precondition: null,
+      },
+      { url: `${base}/tags`, method: 'GET', body: undefined, csrf: null, precondition: null },
+      {
+        url: `${base}/words/word-id`,
+        method: 'GET',
+        body: undefined,
+        csrf: null,
+        precondition: null,
+      },
+      {
+        url: `${base}/words`,
+        method: 'POST',
+        body: word,
+        csrf: 'session-csrf',
+        precondition: null,
+      },
+      {
+        url: `${base}/words/word-id`,
+        method: 'PUT',
+        body: { word },
+        csrf: 'session-csrf',
+        precondition: snapshot.edit_token,
+      },
+      {
+        url: `${base}/words/word-id`,
+        method: 'PUT',
+        body: { word, confirm_reset: true },
+        csrf: 'session-csrf',
+        precondition: snapshot.edit_token,
+      },
+      {
+        url: `${base}/words/word-id`,
+        method: 'DELETE',
+        body: undefined,
+        csrf: 'session-csrf',
+        precondition: snapshot.edit_token,
+      },
+    ])
+  })
+
   it('uses the registration challenge without replacing authenticated CSRF', async () => {
     setCsrfToken('session-csrf')
     const fetchMock = vi

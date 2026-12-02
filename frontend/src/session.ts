@@ -134,6 +134,7 @@ export const queryClient = new QueryClient({
 
 async function loadSession(): Promise<Session | null> {
   const revision = sessionRevision
+  const roleRevision = adminRoleRevision
   const previousOwner = offlineOwner()
   if (requiresExplicitLogin()) return null
   if (!navigator.onLine) throw new DOMException('No network connection', 'NetworkError')
@@ -149,6 +150,10 @@ async function loadSession(): Promise<Session | null> {
       return queryClient.getQueryData<Session | null>(SESSION_KEY) ?? null
     if (offlineOwner() && offlineOwner() !== session.user.id) return null
     const cached = queryClient.getQueryData<Session | null>(SESSION_KEY)
+    if (roleRevision !== adminRoleRevision && cached?.user.id === session.user.id) {
+      // Do not let a /me request started before a live denial restore the role.
+      return cached
+    }
     if (cached && cached.user.id !== session.user.id) accountRevision += 1
     setCsrfToken(session.csrf_token)
     return session
@@ -185,8 +190,13 @@ export async function verifyOfflineSession(revision: number, ownerId: string) {
     }
     setCsrfToken(session.csrf_token)
     queryClient.setQueryData<Session | null>(SESSION_KEY, (current) =>
-      current && current.user.is_admin !== session.user.is_admin
-        ? { ...current, user: { ...current.user, is_admin: session.user.is_admin } }
+      current &&
+      (current.user.is_admin !== session.user.is_admin || current.csrf_token !== session.csrf_token)
+        ? {
+            ...current,
+            csrf_token: session.csrf_token,
+            user: { ...current.user, is_admin: session.user.is_admin },
+          }
         : undefined,
     )
     return session.user
