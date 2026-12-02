@@ -47,7 +47,7 @@ export const DEFAULT_TRAINING: TrainingPreferences = {
 
 function isVoiceUri(value: unknown): value is string | null {
   if (value === null) return true
-  if (typeof value !== 'string' || value.length === 0 || value.length > 300) return false
+  if (typeof value !== 'string' || value.length === 0 || [...value].length > 300) return false
   return ![...value].some((char) => {
     const code = char.charCodeAt(0)
     return code < 32 || code === 127

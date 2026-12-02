@@ -4,12 +4,13 @@ import { ApiError, api, errorMessage, type AdminUser, type Session } from '../ap
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
+import { AdminPreferencesEditor } from './AdminPreferencesEditor'
 import { PasswordEditor, ProfileEditor } from './AdminUserEditors'
 import admin from './AdminUsersPage.module.css'
 import css from './pages.module.css'
 
-type EditorKind = 'profile' | 'password'
-type Operation = EditorKind | 'block'
+type Operation = 'profile' | 'password' | 'block'
+type EditorKind = Exclude<Operation, 'block'> | 'preferences'
 type Editor = { kind: EditorKind; id: string; trigger: HTMLButtonElement }
 type FailedNotice = { kind: 'error'; text: string; reload?: 'stale' | 'unknown' | 'forbidden' }
 type Notice = { kind: 'success'; text: string } | FailedNotice
@@ -200,6 +201,16 @@ export function AdminUsersPage() {
                   >
                     Профиль
                   </button>
+                  <button
+                    type="button"
+                    className={ui.button}
+                    aria-label={`Настройки: ${user.login}`}
+                    aria-expanded={selected === 'preferences'}
+                    aria-disabled={busy}
+                    onClick={(event) => select('preferences', user, event)}
+                  >
+                    Настройки
+                  </button>
                   {regular && (
                     <>
                       <button
@@ -244,6 +255,9 @@ export function AdminUsersPage() {
                       submit('profile', user, () => api.updateAdminUserProfile(user.id, body))
                     }
                   />
+                )}
+                {selected === 'preferences' && (
+                  <AdminPreferencesEditor account={user} blocked={pending} close={closeEditor} />
                 )}
                 {regular && selected === 'password' && (
                   <PasswordEditor

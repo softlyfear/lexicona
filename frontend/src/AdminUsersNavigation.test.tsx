@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError, api, setCsrfToken, type AdminUser, type Session } from './api'
 import { App } from './App'
+import { DEFAULT_SPEECH_DTO } from './pages/adminPreferenceDraft'
 import { getSessionRevision, queryClient, rememberSession, verifyOfflineSession } from './session'
 
 vi.mock('./pages/WordsPage', () => ({
@@ -66,6 +67,65 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+async function openMemberPreferences() {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member])
+  const tags = vi.spyOn(api, 'listAdminTags').mockResolvedValue([{ id: 'target-tag', name: 'Дом' }])
+  const browser = userEvent.setup()
+  mountApp()
+  await browser.click(await screen.findByRole('button', { name: 'Настройки: member' }))
+  expect(tags).toHaveBeenCalledWith(member.id, expect.any(AbortSignal))
+  return browser
+}
+
+it('saves only edited preferences and preserves the target voice settings', async () => {
+  const speech = { ...DEFAULT_SPEECH_DTO, en_gb_voice_uri: '🎙'.repeat(151) }
+  const get = vi.spyOn(api, 'getAdminUserPreferences').mockResolvedValue({
+    revision: 3,
+    preferences: { speech },
+  })
+  const patch = vi.spyOn(api, 'updateAdminUserPreferences').mockResolvedValue({
+    revision: 4,
+    preferences: { speech: { ...speech, rate: 1.25 } },
+  })
+  const user = await openMemberPreferences()
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Скорость речи' }), '1.25')
+  await user.click(screen.getByRole('button', { name: 'Сохранить настройки' }))
+  expect(await screen.findByText('Настройки сохранены.')).toBeVisible()
+  expect(get).toHaveBeenCalledWith(member.id, expect.any(AbortSignal))
+  expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, {
+    revision: 3,
+    speech: { ...speech, rate: 1.25 },
+  })
+})
+
+it('requires a fresh read and a new explicit save after a preference conflict', async () => {
+  const get = vi.spyOn(api, 'getAdminUserPreferences')
+  get.mockResolvedValueOnce({ revision: 3, preferences: {} })
+  get.mockResolvedValueOnce({ revision: 4, preferences: { training_auto_check: true } })
+  const patch = vi
+    .spyOn(api, 'updateAdminUserPreferences')
+    .mockRejectedValue(new ApiError(412, 'preferences_changed'))
+  const user = await openMemberPreferences()
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Автопереход к следующему заданию' }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Сохранить настройки' }))
+  const reload = await screen.findByRole('button', { name: 'Загрузить текущие настройки' })
+  expect(screen.queryByRole('button', { name: 'Сохранить настройки' })).not.toBeInTheDocument()
+  await user.click(reload)
+  expect(
+    await screen.findByRole('checkbox', { name: 'Автопроверка письменного ответа' }),
+  ).toBeChecked()
+  expect(
+    screen.getByRole('checkbox', { name: 'Автопереход к следующему заданию' }),
+  ).not.toBeChecked()
+  expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, {
+    revision: 3,
+    training_auto_advance: true,
+  })
+})
+
 it.each(['member', 'guest'])(
   'does not expose the link or load a direct route for a %s',
   async (role) => {
@@ -113,6 +173,7 @@ it('opens from navigation, preserves admin rows and changes access only after a 
   expect(within(adminCard).getByText(/Администратор/)).toBeVisible()
   expect(within(adminCard).getAllByRole('button')).toEqual([
     within(adminCard).getByRole('button', { name: 'Изменить профиль: manager' }),
+    within(adminCard).getByRole('button', { name: 'Настройки: manager' }),
   ])
   expect(within(memberCard).getByText('Участник')).toBeVisible()
   const block = within(memberCard).getByRole('button', { name: 'Заблокировать: member' })

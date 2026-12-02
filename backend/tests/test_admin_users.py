@@ -8,12 +8,13 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from lexicona.cli import _run
-from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
+from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, Tag, User
 from lexicona.infrastructure.security import hash_password_limited, verify_password_limited
 from lexicona.interfaces.http.deps import CurrentAuth
 from lexicona.interfaces.http.routers import admin as admin_router
 from lexicona.interfaces.http.routers import auth as auth_router
 from tests.conftest import PASSWORD, Client, _client, add_word
+from tests.test_auth import SPEECH, TRAINING
 
 PATH = "/api/admin/users"
 OPERATOR = "fixture_operator"
@@ -193,15 +194,23 @@ async def test_block_rolls_back_if_session_revocation_fails(
         assert await db.scalar(select(User.is_blocked).where(User.id == user_id)) is False
 
 
-@pytest.mark.parametrize(("demote", "expected"), [(True, 403), (False, 401)])
-@pytest.mark.parametrize("profile", [False, True])
+@pytest.mark.parametrize(("change", "expected"), [("role", 403), ("session", 401), ("csrf", 403)])
+@pytest.mark.parametrize(
+    ("suffix", "payload"),
+    [
+        ("", {"is_blocked": True}),
+        ("/profile", {"display_name": "Stale edit"}),
+        ("/preferences", {"revision": 0, "training_auto_check": True}),
+    ],
+)
 async def test_patch_rechecks_admin_session_after_initial_authorization(
     app: FastAPI,
     admin: Client,
     create_user: Callable[..., Awaitable[User]],
-    demote: bool,
+    change: str,
     expected: int,
-    profile: bool,
+    suffix: str,
+    payload: dict[str, object],
 ) -> None:
     member = await create_user(MEMBER)
     await create_user("fixture_successor")
@@ -214,29 +223,33 @@ async def test_patch_rechecks_admin_session_after_initial_authorization(
         await proceed.wait()
 
     app.dependency_overrides[admin_router.require_admin] = pause_after_admin_check
-    path = f"{PATH}/{member.id}"
-    if profile:
-        changing = asyncio.create_task(
-            admin.patch(f"{path}/profile", json={"display_name": "Stale edit"})
-        )
-    else:
-        changing = asyncio.create_task(admin.patch(path, json={"is_blocked": True}))
+    changing = asyncio.create_task(admin.patch(f"{PATH}/{member.id}{suffix}", json=payload))
     try:
         await asyncio.wait_for(checked.wait(), timeout=5)
-        if demote:
+        if change == "role":
             await _run(Namespace(command="set-admin", login="fixture_successor"), app.state.db)
         else:
             async with app.state.db.sessions() as db:
-                await db.execute(delete(AuthSession).where(AuthSession.user_id == admin_id))
+                if change == "session":
+                    await db.execute(delete(AuthSession).where(AuthSession.user_id == admin_id))
+                else:
+                    await db.execute(
+                        update(AuthSession)
+                        .where(AuthSession.user_id == admin_id)
+                        .values(csrf_token="rotated fixture")
+                    )
                 await db.commit()
     finally:
         proceed.set()
         await asyncio.wait_for(changing, timeout=5)
         app.dependency_overrides.clear()
     assert changing.result().status_code == expected
+    if change == "csrf":
+        assert changing.result().json() == {"detail": "csrf_failed"}
     async with app.state.db.sessions() as db:
         assert await db.scalar(select(User.is_blocked).where(User.id == member.id)) is False
         assert await db.scalar(select(User.display_name).where(User.id == member.id)) is None
+        assert await db.scalar(select(User.preferences_revision).where(User.id == member.id)) == 0
         assert await db.scalar(select(AdminAccountAudit.id)) is None
 
 
@@ -398,6 +411,285 @@ async def test_account_edit_requires_admin_csrf_and_same_origin(
     response = await admin.request(method, f"{PATH}/missing/{action}", json=payload)
     assert response.status_code == 404
     assert response.json() == {"detail": "user_not_found"}
+
+
+async def test_preferences_require_admin_csrf_and_same_origin(
+    admin: Client, alice: Client, bob: Client, anon: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    payload = {"revision": 0, "training_auto_advance": True}
+    for client, expected in ((anon, 401), (alice, 403), (bob, 403)):
+        for response in (await client.get(path), await client.patch(path, json=payload)):
+            assert response.status_code == expected
+            assert response.headers["cache-control"] == "no-store"
+    response = await alice.put("/api/auth/settings", json={**payload, "user_id": target_id})
+    assert response.status_code == 422
+
+    csrf = admin.headers.pop("X-CSRF-Token")
+    for headers in (
+        {},
+        {"X-CSRF-Token": "invalid"},
+        {"X-CSRF-Token": csrf, "Origin": "https://example.com"},
+        {"X-CSRF-Token": csrf, "Origin": "null"},
+        {"X-CSRF-Token": csrf, "Sec-Fetch-Site": "same-site"},
+    ):
+        response = await admin.patch(path, json=payload, headers=headers)
+        assert response.status_code == 403
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"detail": "csrf_failed"}
+    admin.headers["X-CSRF-Token"] = csrf
+    missing = f"{PATH}/missing/preferences"
+    for response in (await admin.get(missing), await admin.patch(missing, json=payload)):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "user_not_found"}
+    assert (await admin.get(path)).json()["revision"] == 0
+
+
+async def test_preferences_project_only_validated_data_and_reset_sections_independently(
+    app: FastAPI, admin: Client, alice: Client, bob: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    speech = {
+        **SPEECH,
+        "en_us_voice_uri": "target US device voice",
+        "en_gb_voice_uri": "target UK device voice",
+    }
+    initial = await alice.put(
+        "/api/auth/settings",
+        json={"training": TRAINING, "speech": speech, "training_auto_check": True},
+    )
+    expected = initial.json()["preferences"]
+    async with app.state.db.sessions() as db:
+        await db.execute(
+            update(User)
+            .where(User.id == target_id)
+            .values(preferences={**expected, "private_unrelated": "not for the API"})
+        )
+        await db.commit()
+    before = await admin.get(path)
+    assert before.status_code == 200
+    assert before.headers["cache-control"] == "no-store"
+    assert before.json() == {"revision": 1, "preferences": expected}
+
+    changes: list[dict[str, object]] = [
+        {"training": None, "training_auto_advance": True},
+        {"speech": {**speech, "rate": 0.75}},
+        {"speech": None},
+        {"training_auto_check": False},
+    ]
+    for revision, change in enumerate(changes, start=1):
+        changed = await admin.patch(
+            path, json={"revision": revision, **change}, headers={"Origin": "http://test"}
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.headers["cache-control"] == "no-store"
+        expected.update(change)
+        assert changed.json() == {"revision": revision + 1, "preferences": expected}
+    assert (await admin.get(path)).json() == changed.json()
+    assert (await alice.get("/api/auth/me")).json()["user"]["preferences"] == expected
+    assert (await bob.get("/api/auth/me")).json()["user"]["preferences"][
+        "training_auto_advance"
+    ] is (False)
+    assert (await admin.get("/api/auth/me")).json()["user"]["preferences"][
+        "training_auto_check"
+    ] is (False)
+    async with app.state.db.sessions() as db:
+        stored = await db.scalar(select(User.preferences).where(User.id == target_id))
+        assert stored == {
+            "private_unrelated": "not for the API",
+            "training_auto_check": False,
+            "training_auto_advance": True,
+        }
+        events = (await db.scalars(select(AdminAccountAudit))).all()
+        assert [(event.actor_id, event.target_id, event.action) for event in events] == [
+            (actor_id, target_id, "preferences_update")
+        ] * 4
+        assert all(event.created_at.tzinfo is None for event in events)
+
+
+async def test_preferences_reject_bad_payloads_without_echo_or_revision_change(
+    admin: Client, alice: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    before = (await admin.get(path)).json()
+    private = "private fixture data"
+    bad_payloads: tuple[object, ...] = (
+        None,
+        [],
+        {},
+        {"training": None},
+        {"revision": 0},
+        *({"revision": invalid, "training": None} for invalid in ("0", 0.0, False, None, -1)),
+        {"revision": 0, "training_auto_advance": None},
+        {"revision": 0, "training_auto_check": "false"},
+        {"revision": 0, "speech": {"en_voice_uri": private}},
+        {"revision": 0, "speech": {**SPEECH, "private": private}},
+        {"revision": 0, "training": {**TRAINING, "progress_min": 2, "progress_max": 1}},
+        {"revision": 0, "training": {**TRAINING, "tag_ids": [private]}},
+        {"revision": 0, "training": None, "preferences": private},
+        {"revision": 0, "training": None, "difficulty": "hard"},
+    )
+    for body in bad_payloads:
+        response = await admin.patch(path, json=body)
+        assert response.status_code == 422, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert private not in response.text
+    response = await admin.patch(
+        path, content='{"revision":', headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 422
+    assert (await admin.get(path)).json() == before
+
+
+async def test_preferences_validate_training_tags_of_selected_target(
+    app: FastAPI, admin: Client, alice: Client, bob: Client
+) -> None:
+    alice_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    bob_id = (await bob.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{alice_id}/preferences"
+    async with app.state.db.sessions() as db:
+        db.add_all(
+            [
+                Tag(id=tag_id, owner_id=owner, name=tag_id, normalized_name=tag_id)
+                for tag_id, owner in (("alice_a", alice_id), ("alice_b", alice_id), ("bob", bob_id))
+            ]
+        )
+        await db.commit()
+    for foreign_or_missing in ("bob", "missing"):
+        invalid = await admin.patch(
+            path,
+            json={
+                "revision": 0,
+                "training": {**TRAINING, "tag_ids": ["alice_a", foreign_or_missing]},
+                "training_auto_advance": True,
+            },
+        )
+        assert invalid.status_code == 404
+        assert invalid.json() == {"detail": "tag_not_found"}
+    saved = await admin.patch(
+        path,
+        json={
+            "revision": 0,
+            "training": {**TRAINING, "tag_ids": ["alice_b", "alice_a", "alice_b"]},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["preferences"]["training"]["tag_ids"] == ["alice_a", "alice_b"]
+    assert saved.json()["preferences"]["training_auto_advance"] is False
+    assert (await admin.get(f"{PATH}/{bob_id}/preferences")).json()["revision"] == 0
+    async with app.state.db.sessions() as db:
+        assert (await db.scalars(select(AdminAccountAudit.action))).all() == ["preferences_update"]
+
+
+async def test_preferences_patch_compares_live_revision_after_ordinary_write(
+    app: FastAPI, admin: Client, alice: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    before = (await admin.get(path)).json()
+    checked, proceed = asyncio.Event(), asyncio.Event()
+
+    async def pause_after_admin_check(auth: CurrentAuth) -> None:
+        await admin_router.require_admin(auth)
+        checked.set()
+        await proceed.wait()
+
+    app.dependency_overrides[admin_router.require_admin] = pause_after_admin_check
+    changing = asyncio.create_task(
+        admin.patch(path, json={"revision": before["revision"], "training_auto_advance": True})
+    )
+    try:
+        await asyncio.wait_for(checked.wait(), timeout=5)
+        ordinary = await alice.put("/api/auth/settings", json={"training_auto_check": True})
+        assert ordinary.status_code == 200
+    finally:
+        proceed.set()
+        response = await asyncio.wait_for(changing, timeout=5)
+        app.dependency_overrides.clear()
+    assert response.status_code == 412
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"detail": "preferences_changed"}
+    assert (await admin.get(path)).json() == {
+        "revision": before["revision"] + 1,
+        "preferences": ordinary.json()["preferences"],
+    }
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
+
+
+async def test_preferences_get_authorizes_and_projects_from_one_snapshot(
+    app: FastAPI, admin: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    before = (await admin.get(path)).json()
+    checked, proceed = asyncio.Event(), asyncio.Event()
+    require_admin = admin_router.require_admin
+
+    async def pause_after_admin_check(auth: CurrentAuth) -> None:
+        await require_admin(auth)
+        checked.set()
+        await proceed.wait()
+
+    monkeypatch.setattr(admin_router, "require_admin", pause_after_admin_check)
+    reading = asyncio.create_task(admin.get(path))
+    try:
+        await asyncio.wait_for(checked.wait(), timeout=5)
+        ordinary = await alice.put("/api/auth/settings", json={"training_auto_check": True})
+        assert ordinary.status_code == 200
+    finally:
+        proceed.set()
+        response = await asyncio.wait_for(reading, timeout=5)
+    assert response.status_code == 200
+    assert response.json() == before
+    assert (await admin.get(path)).json() == {
+        "revision": before["revision"] + 1,
+        "preferences": ordinary.json()["preferences"],
+    }
+
+
+async def test_stale_ordinary_write_merges_against_admin_preferences_edit(
+    admin: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/preferences"
+    read, proceed = asyncio.Event(), asyncio.Event()
+    reads = 0
+
+    async def hold_first_ordinary_write() -> None:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            read.set()
+            await proceed.wait()
+
+    monkeypatch.setattr(auth_router, "preference_write_gate", hold_first_ordinary_write)
+    writing = asyncio.create_task(
+        alice.put("/api/auth/settings", json={"training_auto_check": True})
+    )
+    try:
+        await asyncio.wait_for(read.wait(), timeout=5)
+        changed = await admin.patch(path, json={"revision": 0, "training_auto_advance": True})
+        assert changed.status_code == 200
+        assert changed.json()["revision"] == 1
+    finally:
+        proceed.set()
+        ordinary = await asyncio.wait_for(writing, timeout=5)
+    assert ordinary.status_code == 200
+    assert reads == 2
+    assert (await admin.get(path)).json() == {
+        "revision": 2,
+        "preferences": {
+            "training": None,
+            "speech": None,
+            "training_auto_advance": True,
+            "training_auto_check": True,
+        },
+    }
 
 
 async def test_account_edit_validates_all_inputs_without_echoing_content(
@@ -620,6 +912,7 @@ async def test_reset_rechecks_live_operator_and_target_after_argon2(
     ("method", "action", "table_event"),
     [
         ("PATCH", "profile", "INSERT ON admin_account_audit"),
+        ("PATCH", "preferences", "INSERT ON admin_account_audit"),
         ("POST", "password", "DELETE ON auth_sessions"),
         ("POST", "password", "INSERT ON admin_account_audit"),
     ],
@@ -633,12 +926,11 @@ async def test_account_edit_is_atomic_and_sanitizes_database_failures(
     table_event: str,
 ) -> None:
     target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    account_query = select(
+        User.password_hash, User.display_name, User.preferences, User.preferences_revision
+    ).where(User.id == target_id)
     async with app.state.db.sessions() as db:
-        original = (
-            await db.execute(
-                select(User.password_hash, User.display_name).where(User.id == target_id)
-            )
-        ).one()
+        original = (await db.execute(account_query)).one()
         await db.execute(
             text(
                 f"CREATE TRIGGER reject_account_edit BEFORE {table_event} "
@@ -647,7 +939,11 @@ async def test_account_edit_is_atomic_and_sanitizes_database_failures(
         )
         await db.commit()
 
-    payload = PASSWORD_BODY if action == "password" else {"display_name": "private fixture name"}
+    payload = {
+        "password": PASSWORD_BODY,
+        "profile": {"display_name": "private fixture name"},
+        "preferences": {"revision": 0, "speech": SPEECH},
+    }[action]
     response = await admin.request(method, f"{PATH}/{target_id}/{action}", json=payload)
     assert response.status_code == 500
     assert response.headers["cache-control"] == "no-store"
@@ -655,7 +951,5 @@ async def test_account_edit_is_atomic_and_sanitizes_database_failures(
     assert (await alice.get("/api/auth/me")).status_code == 200
     async with app.state.db.sessions() as db:
         assert await db.scalar(select(AdminAccountAudit.id)) is None
-        account = await db.execute(
-            select(User.password_hash, User.display_name).where(User.id == target_id)
-        )
+        account = await db.execute(account_query)
         assert account.one() == original

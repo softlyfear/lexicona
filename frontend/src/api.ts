@@ -102,6 +102,13 @@ export interface AdminUser {
 
 export type AdminProfileUpdate = Partial<Pick<AdminUser, 'display_name' | 'difficulty'>>
 
+export interface AdminPreferencesSnapshot {
+  revision: number
+  preferences: AccountPreferences
+}
+
+export type AdminPreferencesUpdate = Pick<AdminPreferencesSnapshot, 'revision'> & AccountPreferences
+
 export interface Session {
   user: User
   csrf_token: string
@@ -587,6 +594,16 @@ export const api = {
     updateAdminAccount(id, '', { is_blocked: isBlocked }),
   updateAdminUserProfile: (id: string, body: AdminProfileUpdate) =>
     updateAdminAccount(id, '/profile', body),
+  getAdminUserPreferences: (id: string, signal: AbortSignal) =>
+    request<AdminPreferencesSnapshot>(
+      'GET',
+      `${adminAccount(id)}/preferences`,
+      undefined,
+      undefined,
+      signal,
+    ),
+  updateAdminUserPreferences: (id: string, body: AdminPreferencesUpdate) =>
+    request<AdminPreferencesSnapshot>('PATCH', `${adminAccount(id)}/preferences`, body),
   resetAdminUserPassword: (id: string, currentPassword: string, newPassword: string) =>
     request<void>(
       'POST',
