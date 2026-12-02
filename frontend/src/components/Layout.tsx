@@ -25,9 +25,11 @@ const LINKS = [
 export function Layout({
   user,
   onLogout = logoutSession,
+  adminAvailable = true,
 }: {
   user: User
   onLogout?: () => Promise<void>
+  adminAvailable?: boolean
 }) {
   const location = useLocation()
   const { pathname } = location
@@ -88,7 +90,7 @@ export function Layout({
             ))}
           </nav>
           <div className={css.user}>
-            {user.is_admin && (
+            {user.is_admin && adminAvailable && (
               <NavLink
                 to="/admin/users"
                 className={({ isActive }) => `${isActive ? css.active : css.link} ${css.adminLink}`}

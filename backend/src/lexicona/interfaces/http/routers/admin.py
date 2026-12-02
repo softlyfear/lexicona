@@ -1,14 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, StrictBool
-from sqlalchemy import delete, select, text, update
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Self
 
-from lexicona.infrastructure.models import AuthSession, User
-from lexicona.interfaces.http.deps import AppSettings, CurrentAuth, Db, current_auth
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints, model_validator
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+
+from lexicona.domain.progress import Difficulty
+from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
+from lexicona.infrastructure.security import (
+    LoginThrottle,
+    hash_password_limited,
+    verify_password_limited,
+)
+from lexicona.interfaces.http.account_inputs import ChangePasswordIn
+from lexicona.interfaces.http.deps import AppSettings, Auth, CurrentAuth, Db, current_auth
 from lexicona.interfaces.http.preauth import check_origin
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
-_ACCOUNT_COLUMNS = (User.id, User.login, User.display_name, User.is_admin, User.is_blocked)
+_ACCOUNT_COLUMNS = (
+    User.id,
+    User.login,
+    User.display_name,
+    User.is_admin,
+    User.is_blocked,
+    User.difficulty,
+)
 
 
 class AccountOut(BaseModel):
@@ -17,6 +37,7 @@ class AccountOut(BaseModel):
     display_name: str | None
     is_admin: bool
     is_blocked: bool
+    difficulty: Difficulty
 
 
 class BlockIn(BaseModel):
@@ -24,9 +45,68 @@ class BlockIn(BaseModel):
     is_blocked: StrictBool
 
 
+class ProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: (
+        Annotated[
+            str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)
+        ]
+        | None
+    ) = None
+    difficulty: Difficulty | None = None
+
+    @model_validator(mode="after")
+    def has_change(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("nothing to update")
+        if "difficulty" in self.model_fields_set and self.difficulty is None:
+            raise ValueError("invalid difficulty")
+        return self
+
+
 async def require_admin(auth: CurrentAuth) -> None:
     if not auth.user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "admin_required")
+
+
+async def _account(db: Db, user_id: str) -> AccountOut:
+    rows = await db.execute(select(*_ACCOUNT_COLUMNS).where(User.id == user_id))
+    row = rows.mappings().one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
+    return AccountOut.model_validate(row)
+
+
+async def _require_reset_target(db: Db, user_id: str, actor_id: str) -> None:
+    is_admin = await db.scalar(select(User.is_admin).where(User.id == user_id))
+    if is_admin is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
+    if user_id == actor_id or is_admin:
+        raise HTTPException(status.HTTP_409_CONFLICT, "admin_protected")
+
+
+@asynccontextmanager
+async def _account_write(request: Request, db: Db) -> AsyncIterator[Auth]:
+    try:
+        # Drop the preflight read and re-authorize under the actual write lock.
+        await db.rollback()
+        await db.execute(text("BEGIN IMMEDIATE"))
+        auth = await current_auth(request, db)
+        await require_admin(auth)
+        yield auth
+        await db.commit()
+    except SQLAlchemyError as error:
+        if isinstance(error, OperationalError):
+            code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF
+            if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database_busy") from None
+        # SQLAlchemy errors can contain private values in bound parameters.
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "admin_account_database_error"
+        ) from None
+    finally:
+        if db.in_transaction():
+            await db.rollback()
 
 
 @router.get("")
@@ -50,14 +130,7 @@ async def set_blocked(
     await db.execute(text("BEGIN IMMEDIATE"))
     await require_admin(await current_auth(request, db))
 
-    row = (
-        (await db.execute(select(*_ACCOUNT_COLUMNS).where(User.id == user_id)))
-        .mappings()
-        .one_or_none()
-    )
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
-    account = AccountOut.model_validate(row)
+    account = await _account(db, user_id)
     if account.is_admin:
         raise HTTPException(status.HTTP_409_CONFLICT, "admin_protected")
 
@@ -67,3 +140,62 @@ async def set_blocked(
     await db.commit()
     account.is_blocked = body.is_blocked
     return account
+
+
+@router.patch("/{user_id}/profile", dependencies=[Depends(require_admin)])
+async def update_profile(
+    user_id: str, body: ProfileIn, request: Request, settings: AppSettings, db: Db
+) -> AccountOut:
+    check_origin(request, settings)
+    async with _account_write(request, db) as auth:
+        account = await _account(db, user_id)
+        values: dict[str, object] = {}
+        if "display_name" in body.model_fields_set:
+            account.display_name = body.display_name
+            values["display_name"] = body.display_name
+        if body.difficulty is not None:
+            account.difficulty = body.difficulty
+            values["difficulty"] = body.difficulty
+        await db.execute(update(User).where(User.id == user_id).values(**values))
+        db.add(AdminAccountAudit(actor_id=auth.user.id, target_id=user_id, action="profile_update"))
+    return account
+
+
+@router.post(
+    "/{user_id}/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    dependencies=[Depends(require_admin)],
+)
+async def reset_password(
+    user_id: str,
+    body: ChangePasswordIn,
+    request: Request,
+    settings: AppSettings,
+    auth: CurrentAuth,
+    db: Db,
+) -> Response:
+    check_origin(request, settings)
+    actor_id = auth.user.id
+    old_hash = auth.user.password_hash
+    await _require_reset_target(db, user_id, actor_id)
+    await db.rollback()
+
+    attempts: LoginThrottle = request.app.state.admin_password_attempts
+    if attempts.blocked(actor_id):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
+    # Charge each attempt before awaiting so concurrent requests and different
+    # targets cannot bypass the acting administrator's budget.
+    attempts.fail(actor_id)
+    if not await verify_password_limited(old_hash, body.current_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_current_password")
+    new_hash = await hash_password_limited(body.new_password)
+
+    async with _account_write(request, db) as live:
+        if live.user.id != actor_id or live.user.password_hash != old_hash:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not_authenticated")
+        await _require_reset_target(db, user_id, actor_id)
+        await db.execute(update(User).where(User.id == user_id).values(password_hash=new_hash))
+        await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+        db.add(AdminAccountAudit(actor_id=actor_id, target_id=user_id, action="password_reset"))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -396,64 +396,64 @@ export function WordsPage({ userId }: { userId: string }) {
             value={search}
             onChange={(e) => updateParameter('q', e.target.value)}
           />
-          <button
-            className={`${ui.primary} ${css.addWord}`}
-            disabled={selecting || bulkPending}
-            onClick={() => startEditing({ kind: 'new' })}
-          >
-            Добавить слово
-          </button>
+          <div className={css.dictionaryActions} role="group" aria-label="Действия со словарём">
+            <button
+              ref={selectionToggle}
+              type="button"
+              className={ui.button}
+              aria-pressed={selecting}
+              disabled={!selecting && !canEnterSelection}
+              onClick={toggleSelection}
+            >
+              Выбор слов
+            </button>
+            <button
+              className={ui.primary}
+              disabled={selecting || bulkPending}
+              onClick={() => startEditing({ kind: 'new' })}
+            >
+              Добавить слово
+            </button>
+          </div>
         </div>
 
-        <div className={css.bulkControls}>
-          <button
-            ref={selectionToggle}
-            type="button"
-            className={ui.button}
-            aria-pressed={selecting}
-            disabled={!selecting && !canEnterSelection}
-            onClick={toggleSelection}
-          >
-            Выбор слов
-          </button>
-          {selecting && (
-            <>
-              <span className={css.wordCount} role="status">
-                Выбрано: <strong className={css.wordCountValue}>{selectedCount}</strong>
-                {selectedCount === BULK_LIMIT && ' (предел)'}
-              </span>
-              <button
-                type="button"
-                className={ui.button}
-                disabled={selectedCount === 0 || bulkPending}
-                onClick={() => {
-                  setSelected(new Set())
-                  selectionToggle.current?.focus()
-                }}
-              >
-                Очистить выбор
-              </button>
-              <div
-                className={css.bulkActions}
-                role="group"
-                aria-label="Действия с выбранными словами"
-              >
-                {BULK_ACTIONS.map(({ action, text, label }) => (
-                  <button
-                    key={action}
-                    type="button"
-                    className={action === 'delete' ? ui.danger : ui.button}
-                    aria-label={label}
-                    disabled={bulkActionsDisabled}
-                    onClick={() => submitBulk(action)}
-                  >
-                    {text}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+        {selecting && (
+          <div className={css.bulkControls}>
+            <span className={css.wordCount} role="status">
+              Выбрано: <strong className={css.wordCountValue}>{selectedCount}</strong>
+              {selectedCount === BULK_LIMIT && ' (предел)'}
+            </span>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={selectedCount === 0 || bulkPending}
+              onClick={() => {
+                setSelected(new Set())
+                selectionToggle.current?.focus()
+              }}
+            >
+              Очистить выбор
+            </button>
+            <div
+              className={css.bulkActions}
+              role="group"
+              aria-label="Действия с выбранными словами"
+            >
+              {BULK_ACTIONS.map(({ action, text, label }) => (
+                <button
+                  key={action}
+                  type="button"
+                  className={action === 'delete' ? ui.danger : ui.button}
+                  aria-label={label}
+                  disabled={bulkActionsDisabled}
+                  onClick={() => submitBulk(action)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {bulkPending && (
           <p className={ui.muted} role="status">
             Выполняем действие…

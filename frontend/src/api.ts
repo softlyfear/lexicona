@@ -95,9 +95,12 @@ export interface AdminUser {
   id: string
   login: string
   display_name: string | null
+  difficulty: Difficulty
   is_admin: boolean
   is_blocked: boolean
 }
+
+export type AdminProfileUpdate = Partial<Pick<AdminUser, 'display_name' | 'difficulty'>>
 
 export interface Session {
   user: User
@@ -420,7 +423,7 @@ async function request<T>(
   body?: unknown,
   csrfOverride?: string,
   signal?: AbortSignal,
-  responseType: 'json' | 'blob' | 'created' | 'no-content' = 'json',
+  responseType: 'json' | 'blob' | 'created' | 'bulk-words' | 'password-reset' = 'json',
   timeoutMs = 20_000,
   requestHeaders?: Record<string, string>,
 ): Promise<T> {
@@ -450,8 +453,15 @@ async function request<T>(
     }
     return undefined as T
   }
-  if (responseType === 'no-content' && response.status !== 204) {
-    throw new ApiError(response.status, 'bulk_words_unconfirmed', requestGeneration)
+  if (
+    (responseType === 'bulk-words' || responseType === 'password-reset') &&
+    response.status !== 204
+  ) {
+    throw new ApiError(
+      response.status,
+      responseType === 'bulk-words' ? 'bulk_words_unconfirmed' : 'password_reset_unconfirmed',
+      requestGeneration,
+    )
   }
   return (
     response.status === 204
@@ -460,6 +470,13 @@ async function request<T>(
         ? await response.blob()
         : await response.json()
   ) as T
+}
+
+function validDifficulty(value: unknown): value is Difficulty {
+  return (
+    typeof value === 'string' &&
+    ['very_easy', 'easy', 'medium', 'hard', 'very_hard'].includes(value)
+  )
 }
 
 function validSession(value: unknown): value is Session {
@@ -478,7 +495,7 @@ function validSession(value: unknown): value is Session {
     'is_admin' in user &&
     typeof user.is_admin === 'boolean' &&
     'difficulty' in user &&
-    ['very_easy', 'easy', 'medium', 'hard', 'very_hard'].includes(String(user.difficulty))
+    validDifficulty(user.difficulty)
   )
 }
 
@@ -491,6 +508,25 @@ async function sessionRequest(method: string, path: string, body?: unknown): Pro
 const adminAccount = (userId: string) => `/admin/users/${encodeURIComponent(userId)}`
 const adminWord = (userId: string, wordId: string) =>
   `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
+
+async function updateAdminAccount(id: string, path: string, body: unknown): Promise<AdminUser> {
+  const account = await request<Partial<AdminUser> | null>(
+    'PATCH',
+    `${adminAccount(id)}${path}`,
+    body,
+  )
+  if (
+    account?.id !== id ||
+    typeof account.login !== 'string' ||
+    (account.display_name !== null && typeof account.display_name !== 'string') ||
+    typeof account.is_admin !== 'boolean' ||
+    typeof account.is_blocked !== 'boolean' ||
+    !validDifficulty(account.difficulty)
+  )
+    throw new Error('invalid_admin_account_response')
+  const { login, display_name, is_admin, is_blocked, difficulty } = account
+  return { id, login, display_name, is_admin, is_blocked, difficulty }
+}
 
 function newIdempotencyKey() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -548,9 +584,18 @@ export const api = {
   listAdminUsers: (signal: AbortSignal) =>
     request<AdminUser[]>('GET', '/admin/users', undefined, undefined, signal),
   setAdminUserBlocked: (id: string, isBlocked: boolean) =>
-    request<AdminUser>('PATCH', `/admin/users/${encodeURIComponent(id)}`, {
-      is_blocked: isBlocked,
-    }),
+    updateAdminAccount(id, '', { is_blocked: isBlocked }),
+  updateAdminUserProfile: (id: string, body: AdminProfileUpdate) =>
+    updateAdminAccount(id, '/profile', body),
+  resetAdminUserPassword: (id: string, currentPassword: string, newPassword: string) =>
+    request<void>(
+      'POST',
+      `${adminAccount(id)}/password`,
+      { current_password: currentPassword, new_password: newPassword },
+      undefined,
+      undefined,
+      'password-reset',
+    ),
   searchAdminWords: (userId: string, search: { q: string; offset: number }, signal: AbortSignal) =>
     request<AdminWordPage>(
       'POST',
@@ -667,7 +712,7 @@ export const api = {
       { ids, action },
       undefined,
       undefined,
-      'no-content',
+      'bulk-words',
       undefined,
       {
         'Idempotency-Key': newIdempotencyKey(),

@@ -6,6 +6,7 @@ import { AccountPage } from './pages/AccountPage'
 import { AdminRoute } from './pages/AdminRoute'
 import { AdminUsersPage } from './pages/AdminUsersPage'
 import { AdminWordsPage } from './pages/AdminWordsPage'
+import { useAdminConnection } from './pages/adminAccess'
 import { LoginPage } from './pages/LoginPage'
 import { OfflinePage } from './pages/OfflinePage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -19,6 +20,7 @@ import { useOfflinePractice } from './useOfflinePractice'
 export function App() {
   const session = useSession()
   const offline = useOfflinePractice(session)
+  const online = useAdminConnection()
 
   const offlinePage = offline.offline && !requiresExplicitLogin() && session.data !== null && (
     <OfflinePage
@@ -30,6 +32,7 @@ export function App() {
       ownsSpeech={!session.data}
     />
   )
+  const adminUnavailable = !online || Boolean(offlinePage) || offline.connectionLost
   if (!session.data && offlinePage) return offlinePage
   if (session.isPending)
     return (
@@ -57,7 +60,11 @@ export function App() {
         {/* A different account gets a fresh tree with no leftover component state. */}
         <BrowserRouter key={user.id}>
           <Routes>
-            <Route element={<Layout user={user} onLogout={offline.signOut} />}>
+            <Route
+              element={
+                <Layout user={user} onLogout={offline.signOut} adminAvailable={!adminUnavailable} />
+              }
+            >
               <Route index element={<WordsPage userId={user.id} />} />
               <Route
                 path="training"
@@ -84,7 +91,7 @@ export function App() {
                       userId={user.id}
                       revision={getSessionRevision()}
                       sessionGeneration={getApiSessionGeneration()}
-                      suspended={Boolean(offlinePage) || offline.connectionLost}
+                      suspended={adminUnavailable}
                     />
                   }
                 >

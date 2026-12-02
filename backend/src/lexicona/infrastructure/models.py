@@ -62,6 +62,22 @@ class AuthSession(Base):
     user: Mapped[User] = relationship(lazy="joined")
 
 
+class AdminAccountAudit(Base):
+    __tablename__ = "admin_account_audit"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('profile_update', 'password_reset')", name="admin_account_audit_action"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Keep historical actor/target IDs independently of account lifetimes.
+    actor_id: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(32))
+    action: Mapped[Literal["profile_update", "password_reset"]] = mapped_column(String(14))
+
+
 class Word(Base):
     __tablename__ = "words"
     __table_args__ = (
