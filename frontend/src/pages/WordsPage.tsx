@@ -246,9 +246,10 @@ export function WordsPage({ userId }: { userId: string }) {
           />
           <button
             className={`${ui.primary} ${css.addWord}`}
+            aria-label="Добавить слово"
             onClick={() => startEditing({ kind: 'new' })}
           >
-            Добавить слово
+            <span aria-hidden="true">+</span> Добавить
           </button>
         </div>
 
@@ -399,7 +400,7 @@ export function WordsPage({ userId }: { userId: string }) {
                   }
                 />
               </div>
-              <div lang="ru">
+              <div className={css.wordTranslations} lang="ru">
                 {word.translations.map((translation, i) => (
                   <span key={`${translation}-${i}`}>
                     {i > 0 && ', '}
@@ -434,26 +435,6 @@ export function WordsPage({ userId }: { userId: string }) {
                 ⋯
               </summary>
               <div className={css.rowActions}>
-                <a
-                  className={`${ui.ghost} ${css.actionButton}`}
-                  href={`https://dictionary.cambridge.org/search/english/?${new URLSearchParams({ q: word.headword })}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Cambridge Dictionary: ${word.headword} (новая вкладка)`}
-                >
-                  Cambridge
-                </a>
-                {!/^\.{1,2}$/.test(word.headword) && (
-                  <a
-                    className={`${ui.ghost} ${css.actionButton}`}
-                    href={`https://youglish.com/pronounce/${encodeURIComponent(word.headword)}/english`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`YouGlish: ${word.headword} (новая вкладка)`}
-                  >
-                    YouGlish
-                  </a>
-                )}
                 <button
                   type="button"
                   className={
@@ -505,7 +486,7 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span>Изменить</span>
                 </button>
                 <button
-                  className={`${ui.ghost} ${css.actionButton}`}
+                  className={`${ui.ghost} ${css.actionButton} ${css.deleteAction}`}
                   disabled={remove.isPending}
                   onClick={() => confirmDelete(word)}
                   aria-label={`Удалить «${word.headword}»`}
@@ -514,6 +495,30 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span aria-hidden="true">✕</span>
                   <span>Удалить</span>
                 </button>
+              </div>
+              <div
+                className={css.pronunciationLinks}
+                role="group"
+                aria-label="Произношение на сайтах"
+              >
+                <a
+                  href={`https://dictionary.cambridge.org/search/english/?${new URLSearchParams({ q: word.headword })}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Cambridge Dictionary: ${word.headword} (новая вкладка)`}
+                >
+                  Cambridge <span aria-hidden="true">↗</span>
+                </a>
+                {!/^\.{1,2}$/.test(word.headword) && (
+                  <a
+                    href={`https://youglish.com/pronounce/${encodeURIComponent(word.headword)}/english`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`YouGlish: ${word.headword} (новая вкладка)`}
+                  >
+                    YouGlish <span aria-hidden="true">↗</span>
+                  </a>
+                )}
               </div>
             </details>
             <div className={css.wordSide}>
