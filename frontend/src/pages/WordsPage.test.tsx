@@ -110,8 +110,14 @@ describe('сортировка словаря', () => {
     renderPage('/?q=caf')
 
     await userEvent.click(await screen.findByLabelText(`Действия со словом «${phrase}»`))
-    const cambridge = screen.getByRole<HTMLAnchorElement>('link', { name: /Cambridge Dictionary/ })
-    const youglish = screen.getByRole<HTMLAnchorElement>('link', { name: /YouGlish/ })
+    const external = within(screen.getByRole('group', { name: 'Произношение на сайтах' }))
+    const cambridge = external.getByRole<HTMLAnchorElement>('link', {
+      name: /Cambridge Dictionary/,
+    })
+    const youglish = external.getByRole<HTMLAnchorElement>('link', { name: /YouGlish/ })
+    expect(external.queryByRole('button')).not.toBeInTheDocument()
+    const edit = screen.getByRole('button', { name: `Изменить «${phrase}»` })
+    expect(edit.compareDocumentPosition(cambridge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const cambridgeUrl = new URL(cambridge.href)
     const youglishUrl = new URL(youglish.href)
     expect(cambridgeUrl.origin + cambridgeUrl.pathname).toBe(
