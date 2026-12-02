@@ -339,7 +339,7 @@ export function reportSpeechSyncError(failed: boolean) {
 
 export function setSpeechOwner(
   id: string | null,
-  account?: { speech: SpeechPreferences | null; offline?: boolean },
+  account?: { speech: SpeechPreferences | null; offline?: boolean; deferServerVoices?: boolean },
 ) {
   cancelSpeech()
   metadataRequest?.abort()
@@ -383,7 +383,7 @@ export function setSpeechOwner(
     voiceState: synthesis() ? 'loading' : 'unavailable',
   })
   if (seed && id) publisher?.(id, seed)
-  if (id && !account?.offline) refreshServerVoices()
+  if (id && !account?.offline && !account?.deferServerVoices) refreshServerVoices()
   if (!id || !synthesis()) return
   synthesis()?.addEventListener('voiceschanged', refreshVoices)
   refreshVoices()
@@ -392,6 +392,12 @@ export function setSpeechOwner(
     if (!snapshot.voices.length) notify({ voiceState: 'unavailable' })
   }, 2000)
 }
+
+export function ensureServerVoices() {
+  // The initial loading state has no request until a speech-enabled route needs it.
+  if (snapshot.serverState === 'loading' && !metadataRequest) refreshServerVoices()
+}
+
 export function refreshServerVoices() {
   if (!owner) return
   metadataRequest?.abort()

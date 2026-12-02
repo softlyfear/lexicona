@@ -86,6 +86,8 @@ class Word(Base):
     training_version: Mapped[int] = mapped_column(default=1, server_default=text("1"))
     # Bumped on every meaningful edit so stale training answers stop counting.
     content_version: Mapped[int] = mapped_column(default=1)
+    # Dictionary PUTs advance this independently of training and content versions.
+    edit_revision: Mapped[int] = mapped_column(default=1, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
@@ -94,6 +96,24 @@ class Word(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+
+
+AdminWordAction = Literal["create", "update", "delete"]
+
+
+class AdminWordAudit(Base):
+    __tablename__ = "admin_word_audit"
+    __table_args__ = (
+        CheckConstraint("action IN ('create', 'update', 'delete')", name="admin_word_audit_action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Historical IDs must neither cascade nor block deletion of the referenced rows.
+    actor_id: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(32))
+    word_id: Mapped[str] = mapped_column(String(32))
+    action: Mapped[AdminWordAction] = mapped_column(String(6))
 
 
 class Tag(Base):

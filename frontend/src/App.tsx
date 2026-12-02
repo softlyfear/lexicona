@@ -1,9 +1,11 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
-import { errorMessage } from './api'
+import { errorMessage, getApiSessionGeneration } from './api'
 import { Layout } from './components/Layout'
 import ui from './components/ui.module.css'
 import { AccountPage } from './pages/AccountPage'
+import { AdminRoute } from './pages/AdminRoute'
 import { AdminUsersPage } from './pages/AdminUsersPage'
+import { AdminWordsPage } from './pages/AdminWordsPage'
 import { LoginPage } from './pages/LoginPage'
 import { OfflinePage } from './pages/OfflinePage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -75,16 +77,20 @@ export function App() {
               <Route path="account" element={<AccountPage user={user} />} />
               {user.is_admin && (
                 <Route
-                  path="admin/users"
+                  path="admin"
                   element={
-                    <AdminUsersPage
-                      key={getSessionRevision()}
+                    <AdminRoute
+                      key={`${getSessionRevision()}:${getApiSessionGeneration()}`}
                       userId={user.id}
                       revision={getSessionRevision()}
+                      sessionGeneration={getApiSessionGeneration()}
                       suspended={Boolean(offlinePage) || offline.connectionLost}
                     />
                   }
-                />
+                >
+                  <Route path="users" element={<AdminUsersPage />} />
+                  <Route path="words" element={<AdminWordsPage />} />
+                </Route>
               )}
               <Route
                 path="settings"

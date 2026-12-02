@@ -191,6 +191,15 @@ export interface Word extends Omit<WordInput, 'tags'> {
   tags: Tag[]
 }
 
+export interface AdminWord extends Word {
+  edit_token: string
+}
+
+export interface AdminWordPage {
+  items: AdminWord[]
+  next_offset: number | null
+}
+
 export interface TrainingItem {
   id: string
   prompt: string
@@ -382,6 +391,10 @@ export function isCurrentApiError(error: ApiError) {
   return error.sessionGeneration === undefined || error.sessionGeneration === sessionGeneration
 }
 
+export function getApiSessionGeneration() {
+  return sessionGeneration
+}
+
 function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal | undefined {
   if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return signal
   const timeout = AbortSignal.timeout(timeoutMs)
@@ -408,11 +421,13 @@ async function request<T>(
   signal?: AbortSignal,
   responseType: 'json' | 'blob' | 'created' = 'json',
   timeoutMs = 20_000,
+  editToken?: string,
 ): Promise<T> {
   const requestGeneration = sessionGeneration
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfOverride ?? csrfToken
+  if (editToken !== undefined) headers['If-Match'] = editToken
   const response = await fetch(`/api${path}`, {
     method,
     headers,
@@ -470,6 +485,10 @@ async function sessionRequest(method: string, path: string, body?: unknown): Pro
   return result
 }
 
+const adminAccount = (userId: string) => `/admin/users/${encodeURIComponent(userId)}`
+const adminWord = (userId: string, wordId: string) =>
+  `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
+
 export const api = {
   listSpeechVoices: (signal?: AbortSignal) =>
     request<{ voices: ServerVoice[]; available: boolean }>(
@@ -519,6 +538,42 @@ export const api = {
     request<AdminUser>('PATCH', `/admin/users/${encodeURIComponent(id)}`, {
       is_blocked: isBlocked,
     }),
+  searchAdminWords: (userId: string, search: { q: string; offset: number }, signal: AbortSignal) =>
+    request<AdminWordPage>(
+      'POST',
+      `${adminAccount(userId)}/words/search`,
+      search,
+      undefined,
+      signal,
+    ),
+  listAdminTags: (userId: string, signal: AbortSignal) =>
+    request<Tag[]>('GET', `${adminAccount(userId)}/tags`, undefined, undefined, signal),
+  getAdminWord: (userId: string, wordId: string, signal: AbortSignal) =>
+    request<AdminWord>('GET', adminWord(userId, wordId), undefined, undefined, signal),
+  createAdminWord: (userId: string, word: WordInput) =>
+    request<AdminWord>('POST', `${adminAccount(userId)}/words`, word),
+  updateAdminWord: (userId: string, snapshot: AdminWord, word: WordInput, confirmReset = false) =>
+    request<AdminWord>(
+      'PUT',
+      adminWord(userId, snapshot.id),
+      { word, ...(confirmReset && { confirm_reset: true }) },
+      undefined,
+      undefined,
+      'json',
+      undefined,
+      snapshot.edit_token,
+    ),
+  deleteAdminWord: (userId: string, snapshot: AdminWord) =>
+    request<void>(
+      'DELETE',
+      adminWord(userId, snapshot.id),
+      undefined,
+      undefined,
+      undefined,
+      'json',
+      undefined,
+      snapshot.edit_token,
+    ),
 
   listWords: (
     q: string,
