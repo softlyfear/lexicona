@@ -1,60 +1,37 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useSyncExternalStore } from 'react'
+import { useRef } from 'react'
 import { ApiError, api, errorMessage, isCurrentApiError, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
-import { isCurrentAdminSession, refreshAdminSession } from '../session'
+import { refreshAdminSession } from '../session'
+import {
+  ADMIN_REVALIDATE_MS,
+  checkAdminAccess,
+  isCurrentAdminActor,
+  isOnline,
+  useAdminActor,
+  type AdminActor,
+} from './adminAccess'
 import css from './pages.module.css'
 import admin from './AdminUsersPage.module.css'
 
-const REVALIDATE_MS = 30_000
-
-function subscribeToConnection(listener: () => void) {
-  window.addEventListener('online', listener)
-  window.addEventListener('offline', listener)
-  return () => {
-    window.removeEventListener('online', listener)
-    window.removeEventListener('offline', listener)
-  }
-}
-
-function isOnline() {
-  return navigator.onLine
-}
-
-export function AdminUsersPage({
-  userId,
-  revision,
-  suspended,
-}: {
-  userId: string
-  revision: number
-  suspended: boolean
-}) {
-  const online = useSyncExternalStore(subscribeToConnection, isOnline)
+export function AdminUsersPage() {
+  const actor = useAdminActor()
   return (
-    <section className={css.stack}>
+    <>
       <h1 className={css.title}>Пользователи</h1>
-      {online && !suspended ? (
-        <AdminUsersList userId={userId} revision={revision} />
-      ) : (
-        <p role="status">Управление пользователями недоступно без подключения.</p>
-      )}
-    </section>
+      <AdminUsersList {...actor} />
+    </>
   )
 }
 
-function checkAccess(revision: number, userId: string) {
-  if (!isOnline()) throw new DOMException('No network connection', 'NetworkError')
-  if (!isCurrentAdminSession(revision, userId)) throw new ApiError(403, 'admin_required')
-}
-
-function AdminUsersList({ userId, revision }: { userId: string; revision: number }) {
+function AdminUsersList(actor: AdminActor) {
+  const { userId, revision, sessionGeneration } = actor
   const queryClient = useQueryClient()
-  const queryKey = ['admin-users', userId, revision]
+  const queryKey = ['admin-users', userId, revision, sessionGeneration]
   const locked = useRef(false)
   const change = useMutation({
     mutationFn: async ({ id, is_blocked }: Pick<AdminUser, 'id' | 'is_blocked'>) => {
-      checkAccess(revision, userId)
+      checkAdminAccess(actor)
       try {
         return await api.setAdminUserBlocked(id, is_blocked)
       } catch (error) {
@@ -72,7 +49,7 @@ function AdminUsersList({ userId, revision }: { userId: string; revision: number
   const users = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      checkAccess(revision, userId)
+      checkAdminAccess(actor)
       try {
         return await api.listAdminUsers(signal)
       } catch (error) {
@@ -89,7 +66,7 @@ function AdminUsersList({ userId, revision }: { userId: string; revision: number
     gcTime: 0,
     networkMode: 'always',
     refetchOnReconnect: false,
-    refetchInterval: change.isPending ? false : REVALIDATE_MS,
+    refetchInterval: change.isPending ? false : ADMIN_REVALIDATE_MS,
     refetchOnWindowFocus: () => !locked.current,
   })
 
@@ -103,13 +80,7 @@ function AdminUsersList({ userId, revision }: { userId: string; revision: number
   const busy = change.isPending || users.isFetching || needsRefresh
 
   function setBlocked(user: AdminUser) {
-    if (
-      locked.current ||
-      busy ||
-      user.is_admin ||
-      !isOnline() ||
-      !isCurrentAdminSession(revision, userId)
-    )
+    if (locked.current || busy || user.is_admin || !isOnline() || !isCurrentAdminActor(actor))
       return
     if (
       !user.is_blocked &&
@@ -121,7 +92,7 @@ function AdminUsersList({ userId, revision }: { userId: string; revision: number
       { id: user.id, is_blocked: !user.is_blocked },
       {
         onSuccess: (updated) => {
-          if (!isCurrentAdminSession(revision, userId) || !isOnline()) return
+          if (!isCurrentAdminActor(actor) || !isOnline()) return
           queryClient.setQueryData<AdminUser[]>(queryKey, (current) =>
             current?.map((row) => (row.id === updated.id ? updated : row)),
           )

@@ -18,6 +18,7 @@ from lexicona.infrastructure.db import Database
 from lexicona.interfaces.http.deps import Db
 from lexicona.interfaces.http.routers import (
     admin,
+    admin_words,
     auth,
     dictionary,
     speech,
@@ -93,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api.include_router(auth.router)
     api.include_router(admin.router)
+    api.include_router(admin_words.router)
     api.include_router(words.router)
     api.include_router(dictionary.router)
     api.include_router(tags.router)
