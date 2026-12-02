@@ -246,10 +246,9 @@ export function WordsPage({ userId }: { userId: string }) {
           />
           <button
             className={`${ui.primary} ${css.addWord}`}
-            aria-label="Добавить слово"
             onClick={() => startEditing({ kind: 'new' })}
           >
-            <span aria-hidden="true">+</span> Добавить
+            Добавить слово
           </button>
         </div>
 
