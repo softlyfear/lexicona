@@ -12,6 +12,7 @@ export type WordSort =
   | 'progress_asc'
   | 'progress_desc'
 export type WordTrainingFilter = 'active' | 'excluded' | 'learned' | 'all'
+export type BulkWordAction = 'delete' | 'exclude' | 'learned'
 export type TrainingSize = number | 'all'
 export type TrainingOrder =
   | 'random'
@@ -419,15 +420,14 @@ async function request<T>(
   body?: unknown,
   csrfOverride?: string,
   signal?: AbortSignal,
-  responseType: 'json' | 'blob' | 'created' = 'json',
+  responseType: 'json' | 'blob' | 'created' | 'no-content' = 'json',
   timeoutMs = 20_000,
-  editToken?: string,
+  requestHeaders?: Record<string, string>,
 ): Promise<T> {
   const requestGeneration = sessionGeneration
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...requestHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfOverride ?? csrfToken
-  if (editToken !== undefined) headers['If-Match'] = editToken
   const response = await fetch(`/api${path}`, {
     method,
     headers,
@@ -449,6 +449,9 @@ async function request<T>(
       throw new ApiError(response.status, 'registration_unconfirmed', requestGeneration)
     }
     return undefined as T
+  }
+  if (responseType === 'no-content' && response.status !== 204) {
+    throw new ApiError(response.status, 'bulk_words_unconfirmed', requestGeneration)
   }
   return (
     response.status === 204
@@ -488,6 +491,16 @@ async function sessionRequest(method: string, path: string, body?: unknown): Pro
 const adminAccount = (userId: string) => `/admin/users/${encodeURIComponent(userId)}`
 const adminWord = (userId: string, wordId: string) =>
   `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
+
+function newIdempotencyKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  // randomUUID is restricted to secure contexts, unlike getRandomValues.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 export const api = {
   listSpeechVoices: (signal?: AbortSignal) =>
@@ -561,7 +574,7 @@ export const api = {
       undefined,
       'json',
       undefined,
-      snapshot.edit_token,
+      { 'If-Match': snapshot.edit_token },
     ),
   deleteAdminWord: (userId: string, snapshot: AdminWord) =>
     request<void>(
@@ -572,7 +585,7 @@ export const api = {
       undefined,
       'json',
       undefined,
-      snapshot.edit_token,
+      { 'If-Match': snapshot.edit_token },
     ),
 
   listWords: (
@@ -647,6 +660,19 @@ export const api = {
   getWord: (id: string) => request<Word>('GET', `/words/${id}`),
   updateWord: (id: string, word: WordInput) => request<Word>('PUT', `/words/${id}`, word),
   deleteWord: (id: string) => request<void>('DELETE', `/words/${id}`),
+  bulkWords: (ids: string[], action: BulkWordAction) =>
+    request<void>(
+      'POST',
+      '/words/bulk',
+      { ids, action },
+      undefined,
+      undefined,
+      'no-content',
+      undefined,
+      {
+        'Idempotency-Key': newIdempotencyKey(),
+      },
+    ),
   setWordTraining: (id: string, isExcluded: boolean) =>
     request<Word>('PATCH', `/words/${id}/training`, { is_excluded: isExcluded }),
   setWordLearned: (id: string, isLearned: boolean) =>

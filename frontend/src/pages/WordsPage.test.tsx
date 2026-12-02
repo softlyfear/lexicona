@@ -18,6 +18,7 @@ vi.mock('../api', async (original) => {
       createWord: vi.fn(),
       updateWord: vi.fn(),
       deleteWord: vi.fn(),
+      bulkWords: vi.fn(),
       setWordTraining: vi.fn(),
       setWordLearned: vi.fn(),
     },
@@ -54,19 +55,20 @@ function Navigation() {
 
 function renderPage(url = '/', userId = 'alice', onRender: ProfilerProps['onRender'] = () => {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(
+  const tree = (ownerId: string) => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <Navigation />
         <main>
           <Profiler id="dictionary" onRender={onRender}>
-            <WordsPage userId={userId} />
+            <WordsPage userId={ownerId} />
           </Profiler>
         </main>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
-  return { ...view, client }
+  const view = render(tree(userId))
+  return { ...view, client, switchUser: (ownerId: string) => view.rerender(tree(ownerId)) }
 }
 
 function params() {
@@ -95,6 +97,238 @@ function renderDictionary(url = '/') {
     </QueryClientProvider>,
   )
 }
+
+describe('массовые действия словаря', () => {
+  const mode = () => screen.getByRole('button', { name: 'Выбор слов' })
+  const checkbox = (headword: string) =>
+    screen.getByRole('checkbox', { name: `Выбрать «${headword}»` })
+  const bulkButton = (name: string) =>
+    within(screen.getByRole('group', { name: 'Действия с выбранными словами' })).getByRole(
+      'button',
+      { name },
+    )
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.resetAllMocks()
+    vi.mocked(api.listTags).mockResolvedValue([])
+    vi.mocked(api.listWords).mockResolvedValue([word('1', 'cat'), word('2', 'dog')])
+    vi.mocked(api.bulkWords).mockResolvedValue()
+  })
+
+  async function enterSelection() {
+    await waitFor(() => expect(mode()).toBeEnabled())
+    await userEvent.click(mode())
+  }
+
+  it('uses native keyboard selection and label clicks, clears and exits without touching words', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitFor(() => expect(mode()).toBeEnabled())
+    mode().focus()
+    await user.keyboard('{Enter}')
+    expect(mode()).toHaveFocus()
+    expect(mode()).toHaveAttribute('aria-pressed', 'true')
+
+    await user.tab()
+    expect(screen.getByText('Фильтры').closest('summary')).toHaveFocus()
+    // jsdom includes closed details descendants in the simulated tab order.
+    expect(checkbox('cat').tabIndex).toBe(0)
+    checkbox('cat').focus()
+    expect(checkbox('cat')).toHaveFocus()
+    await user.keyboard(' ')
+    await user.click(checkbox('dog').closest('label')!)
+    expect(checkbox('cat')).toBeChecked()
+    expect(checkbox('dog')).toBeChecked()
+    expect(screen.getByText('Выбрано:')).toHaveTextContent('Выбрано: 2')
+    await user.click(screen.getByRole('button', { name: 'Очистить выбор' }))
+    expect(mode()).toHaveFocus()
+    expect(screen.getByText('Выбрано:')).toHaveTextContent('Выбрано: 0')
+    expect(bulkButton('Удалить')).toBeDisabled()
+
+    await user.click(checkbox('dog'))
+    await user.click(mode())
+    expect(mode()).toHaveFocus()
+    expect(mode()).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('checkbox', { name: /Выбрать/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Изменить «dog»' })).toBeEnabled()
+    await user.click(mode())
+    expect(checkbox('dog')).not.toBeChecked()
+    expect(api.bulkWords).not.toHaveBeenCalled()
+  })
+
+  it('confirms deletion with the count, keeps canceled selections and blocks same-tick duplicates', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    let finish!: () => void
+    vi.mocked(api.bulkWords).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderPage()
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    fireEvent.click(checkbox('dog'))
+    const remove = bulkButton('Удалить')
+    fireEvent.click(remove)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('Удалить навсегда? Слов: 2.')
+    expect(api.bulkWords).not.toHaveBeenCalled()
+    expect(checkbox('cat')).toBeChecked()
+    expect(checkbox('dog')).toBeChecked()
+
+    confirm.mockClear()
+    confirm.mockReturnValue(true)
+    act(() => {
+      fireEvent.click(remove)
+      fireEvent.click(remove)
+      fireEvent.click(bulkButton('В выученные'))
+    })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('Удалить навсегда? Слов: 2.')
+    await waitFor(() => expect(api.bulkWords).toHaveBeenCalledExactlyOnceWith(['1', '2'], 'delete'))
+    expect(mode()).toHaveFocus()
+    expect(checkbox('cat')).toBeDisabled()
+    expect(bulkButton('Исключить из обучения')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Добавить слово' })).toBeDisabled()
+    vi.mocked(api.listWords).mockResolvedValue([])
+    await act(async () => finish())
+    expect(await screen.findByText('Обработано слов: 2.')).toBeInTheDocument()
+    expect(screen.queryByText('cat')).not.toBeInTheDocument()
+    expect(api.listWords).toHaveBeenCalledTimes(2)
+    confirm.mockRestore()
+  })
+
+  it.each([
+    ['Исключить из обучения', 'exclude'],
+    ['В выученные', 'learned'],
+  ] as const)('sends only the selected ID for %s without confirmation', async (label, action) => {
+    const confirm = vi.spyOn(window, 'confirm')
+    renderPage()
+    await enterSelection()
+    fireEvent.click(checkbox('dog'))
+    fireEvent.click(bulkButton(label))
+    expect(await screen.findByText('Обработано слов: 1.')).toBeInTheDocument()
+    expect(api.bulkWords).toHaveBeenCalledExactlyOnceWith(['2'], action)
+    expect(confirm).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
+  it('clears selection on search and cannot act on deferred or placeholder rows', async () => {
+    let resolve!: (rows: Word[]) => void
+    vi.mocked(api.listWords).mockImplementation((q) =>
+      q
+        ? new Promise((done) => (resolve = done))
+        : Promise.resolve([word('1', 'cat'), word('2', 'dog')]),
+    )
+    const frames: { pressed: string | null; editDisabled: boolean }[] = []
+    renderPage('/', 'alice', () => {
+      const input = document.querySelector<HTMLInputElement>('input[type=search]')
+      const toggle = [...document.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Выбор слов',
+      )
+      const edit = document.querySelector<HTMLButtonElement>('[aria-label="Изменить «cat»"]')
+      if (input?.value === 'new' && toggle && edit)
+        frames.push({ pressed: toggle.getAttribute('aria-pressed'), editDisabled: edit.disabled })
+    })
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'new' } })
+    expect(frames[0]).toEqual({ pressed: 'false', editDisabled: true })
+    expect(screen.getByText('cat')).toBeInTheDocument()
+    expect(mode()).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Исключить из обучения «cat»' }))
+    expect(api.bulkWords).not.toHaveBeenCalled()
+    expect(api.setWordTraining).not.toHaveBeenCalled()
+
+    await act(async () => resolve([word('3', 'new')]))
+    await enterSelection()
+    expect(checkbox('new')).not.toBeChecked()
+  })
+
+  it('reconciles an unconfirmed action without retries and keeps failed refetch rows inert', async () => {
+    renderPage()
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    vi.mocked(api.bulkWords).mockRejectedValue(new TypeError('network lost after write'))
+    vi.mocked(api.listWords).mockRejectedValue(new TypeError('network unavailable'))
+    fireEvent.click(bulkButton('В выученные'))
+    expect(await screen.findByText(/Не удалось подтвердить действие/)).toBeInTheDocument()
+    expect(api.bulkWords).toHaveBeenCalledExactlyOnceWith(['1'], 'learned')
+    expect(api.listWords).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/Обработано слов/)).not.toBeInTheDocument()
+    expect(checkbox('cat')).toBeDisabled()
+    expect(bulkButton('В выученные')).toBeDisabled()
+
+    vi.mocked(api.listWords).mockResolvedValue([word('2', 'dog')])
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить список' }))
+    expect(await screen.findByRole('checkbox', { name: 'Выбрать «dog»' })).toBeEnabled()
+    expect(checkbox('dog')).not.toBeChecked()
+    expect(api.bulkWords).toHaveBeenCalledOnce()
+  })
+
+  it('drops the result from a previous visit and reconciles a new filter after its earlier read', async () => {
+    let finish!: () => void
+    vi.mocked(api.bulkWords).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const reads: ((rows: Word[]) => void)[] = []
+    vi.mocked(api.listWords).mockImplementation((q) =>
+      q
+        ? new Promise((resolve) => reads.push(resolve))
+        : Promise.resolve([word('1', 'cat'), word('2', 'dog')]),
+    )
+    renderPage()
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    fireEvent.click(bulkButton('Исключить из обучения'))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'cat' } })
+    await waitFor(() => expect(reads).toHaveLength(1))
+    expect(mode()).toBeDisabled()
+
+    await act(async () => finish())
+    await waitFor(() => expect(reads).toHaveLength(2))
+    await act(async () => reads[1]([word('3', 'catfish')]))
+    await enterSelection()
+    expect(checkbox('catfish')).not.toBeChecked()
+    await act(async () => reads[0]([word('1', 'cat')]))
+    expect(screen.queryByRole('checkbox', { name: 'Выбрать «cat»' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Обработано слов/)).not.toBeInTheDocument()
+  })
+
+  it('does not expose the prior owner selection or apply its late outcome to a different account', async () => {
+    let finish!: () => void
+    vi.mocked(api.bulkWords).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const { switchUser } = renderPage()
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    fireEvent.click(bulkButton('В выученные'))
+    await waitFor(() => expect(api.bulkWords).toHaveBeenCalledOnce())
+
+    let resolve!: (rows: Word[]) => void
+    vi.mocked(api.listWords).mockReturnValue(new Promise((done) => (resolve = done)))
+    switchUser('bob')
+    expect(screen.queryByText('cat')).not.toBeInTheDocument()
+    expect(mode()).toHaveAttribute('aria-pressed', 'false')
+    await act(async () => resolve([word('3', 'bird')]))
+    await enterSelection()
+    fireEvent.click(checkbox('bird'))
+    await act(async () => finish())
+    expect(checkbox('bird')).toBeChecked()
+    expect(screen.queryByText(/Обработано слов/)).not.toBeInTheDocument()
+    expect(api.listWords).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears selection on filter changes and on a same-URL dictionary visit', async () => {
+    renderDictionary('/?q=cat')
+    await enterSelection()
+    fireEvent.click(checkbox('cat'))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Обучение' }), {
+      target: { value: 'all' },
+    })
+    expect(mode()).toHaveAttribute('aria-pressed', 'false')
+    await enterSelection()
+    expect(checkbox('cat')).not.toBeChecked()
+    fireEvent.click(checkbox('cat'))
+    await userEvent.click(screen.getByRole('link', { name: 'Словарь' }))
+    expect(mode()).toHaveAttribute('aria-pressed', 'false')
+    expect(params().get('training')).toBe('all')
+    await enterSelection()
+    expect(checkbox('cat')).not.toBeChecked()
+  })
+})
 
 describe('сортировка словаря', () => {
   beforeEach(() => {
