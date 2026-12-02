@@ -1,196 +1,262 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
-import { ApiError, api, errorMessage, isCurrentApiError, type AdminUser } from '../api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type MouseEvent } from 'react'
+import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
 import ui from '../components/ui.module.css'
-import { refreshAdminSession } from '../session'
-import {
-  ADMIN_REVALIDATE_MS,
-  checkAdminAccess,
-  isCurrentAdminActor,
-  isOnline,
-  useAdminActor,
-  type AdminActor,
-} from './adminAccess'
-import css from './pages.module.css'
+import { difficultyLabels } from '../difficultyLabels'
+import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
+import { PasswordEditor, ProfileEditor } from './AdminUserEditors'
 import admin from './AdminUsersPage.module.css'
+import css from './pages.module.css'
+
+type EditorKind = 'profile' | 'password'
+type Operation = EditorKind | 'block'
+type Editor = { kind: EditorKind; id: string; trigger: HTMLButtonElement }
+type FailedNotice = { kind: 'error'; text: string; reload?: 'stale' | 'unknown' | 'forbidden' }
+type Notice = { kind: 'success'; text: string } | FailedNotice
+
+function failure(operation: Operation, error: unknown): FailedNotice {
+  const status = error instanceof ApiError ? error.status : null
+  const detail = error instanceof ApiError ? error.message : ''
+  const problem = (text: string, reload?: FailedNotice['reload']): FailedNotice => ({
+    kind: 'error',
+    text,
+    reload,
+  })
+
+  if (status === 403)
+    return problem(
+      detail === 'csrf_failed'
+        ? 'Не удалось подтвердить запрос. Обновите список и повторите действие.'
+        : 'Нет доступа к управлению пользователями.',
+      'forbidden',
+    )
+  if (status === 404) return problem('Аккаунт больше недоступен.', 'stale')
+  if (status === 409) {
+    if (operation === 'block')
+      return problem('Аккаунт администратора нельзя заблокировать или разблокировать.', 'stale')
+    if (operation === 'password' && detail === 'admin_protected')
+      return problem('Пароль администратора нельзя изменить здесь.', 'stale')
+    return problem('Аккаунт или сеанс изменился. Обновите список.', 'stale')
+  }
+  if (status === null || status >= 500 || (status >= 200 && status < 300)) {
+    if (operation === 'password')
+      return problem('Не удалось подтвердить смену пароля. Проверьте пароль при входе в аккаунт.')
+    return problem(
+      'Не удалось подтвердить изменение. Обновите список, чтобы проверить состояние аккаунта.',
+      'unknown',
+    )
+  }
+  if (operation === 'password' && detail === 'invalid_current_password')
+    return problem('Неверный текущий пароль администратора.')
+  if (operation === 'password' && status === 429) return problem(errorMessage(error))
+  if (status === 422) return problem('Проверьте введённые данные.')
+  return problem(`Не удалось выполнить действие. Ошибка сервера (${status}).`)
+}
 
 export function AdminUsersPage() {
   const actor = useAdminActor()
-  return (
-    <>
-      <h1 className={css.title}>Пользователи</h1>
-      <AdminUsersList {...actor} />
-    </>
-  )
-}
-
-function AdminUsersList(actor: AdminActor) {
-  const { userId, revision, sessionGeneration } = actor
+  const scope = useAdminScope('admin-users')
   const queryClient = useQueryClient()
-  const queryKey = ['admin-users', userId, revision, sessionGeneration]
   const locked = useRef(false)
-  const change = useMutation({
-    mutationFn: async ({ id, is_blocked }: Pick<AdminUser, 'id' | 'is_blocked'>) => {
-      checkAdminAccess(actor)
-      try {
-        return await api.setAdminUserBlocked(id, is_blocked)
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 403 && isCurrentApiError(error))
-          refreshAdminSession(revision, userId, error.message === 'admin_required')
-        throw error
-      }
-    },
-    gcTime: 0,
-    networkMode: 'always',
-    onSettled: () => {
-      locked.current = false
-    },
-  })
+  const [pending, setPending] = useState(false)
+  const [editor, setEditor] = useState<Editor>()
+  const [notice, setNotice] = useState<Notice>()
   const users = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      checkAdminAccess(actor)
-      try {
-        return await api.listAdminUsers(signal)
-      } catch (error) {
-        if (
-          !signal.aborted &&
-          error instanceof ApiError &&
-          error.status === 403 &&
-          isCurrentApiError(error)
-        )
-          refreshAdminSession(revision, userId, true)
-        throw error
-      }
-    },
+    queryKey: scope.key,
+    queryFn: ({ signal }) => scope.run(() => api.listAdminUsers(signal), signal),
     gcTime: 0,
     networkMode: 'always',
+    retry: false,
     refetchOnReconnect: false,
-    refetchInterval: change.isPending ? false : ADMIN_REVALIDATE_MS,
+    refetchInterval: pending ? false : ADMIN_REVALIDATE_MS,
     refetchOnWindowFocus: () => !locked.current,
   })
+  const reload = notice?.kind === 'error' ? notice.reload : undefined
+  const busy = pending || users.isFetching || Boolean(reload)
 
-  const changeStatus = change.error instanceof ApiError ? change.error.status : null
-  const forbidden =
-    changeStatus === 403 || (users.error instanceof ApiError && users.error.status === 403)
+  function closeEditor() {
+    editor?.trigger.focus()
+    setEditor(undefined)
+  }
 
-  // A transport/server error cannot tell us whether the write reached the server.
-  const uncertain = change.isError && (changeStatus === null || changeStatus >= 500)
-  const needsRefresh = uncertain || changeStatus === 404 || changeStatus === 409
-  const busy = change.isPending || users.isFetching || needsRefresh
+  function select(kind: EditorKind, user: AdminUser, event: MouseEvent<HTMLButtonElement>) {
+    if (busy || locked.current || !scope.current()) return
+    if (editor?.kind === kind && editor.id === user.id) closeEditor()
+    else setEditor({ kind, id: user.id, trigger: event.currentTarget })
+    setNotice(undefined)
+  }
 
-  function setBlocked(user: AdminUser) {
-    if (locked.current || busy || user.is_admin || !isOnline() || !isCurrentAdminActor(actor))
-      return
-    if (
-      !user.is_blocked &&
-      !window.confirm(`Заблокировать «${user.login}» и завершить все сеансы?`)
-    )
-      return
+  // Keep write arguments, especially passwords, out of the mutation cache.
+  function submit(operation: Operation, user: AdminUser, request: () => Promise<AdminUser | void>) {
+    if (busy || locked.current || !scope.current()) return false
+    if (operation !== 'profile' && (user.is_admin || user.id === actor.userId)) return false
     locked.current = true
-    change.mutate(
-      { id: user.id, is_blocked: !user.is_blocked },
-      {
-        onSuccess: (updated) => {
-          if (!isCurrentAdminActor(actor) || !isOnline()) return
-          queryClient.setQueryData<AdminUser[]>(queryKey, (current) =>
+    setPending(true)
+    setNotice(undefined)
+    void (async () => {
+      try {
+        const updated = await scope.run(request)
+        if (!scope.current()) return
+        if (operation !== 'password') {
+          if (updated?.id !== user.id) throw new Error('invalid_admin_account_response')
+          queryClient.setQueryData<AdminUser[]>(scope.key, (current) =>
             current?.map((row) => (row.id === updated.id ? updated : row)),
           )
-        },
-      },
-    )
+          if (updated.id === actor.userId) {
+            queryClient.setQueryData<Session>(['session'], (current) =>
+              current?.user.id === updated.id
+                ? { ...current, user: { ...current.user, difficulty: updated.difficulty } }
+                : undefined,
+            )
+          }
+        }
+        if (operation !== 'block') closeEditor()
+        const result =
+          operation === 'password'
+            ? 'пароль изменён, прежние сеансы завершены'
+            : operation === 'profile'
+              ? 'профиль сохранён'
+              : updated && updated.is_blocked
+                ? 'аккаунт заблокирован'
+                : 'вход снова доступен'
+        setNotice({ kind: 'success', text: `«${user.login}»: ${result}.` })
+      } catch (error) {
+        if (!scope.current()) return
+        const outcome = failure(operation, error)
+        if (outcome.reload) closeEditor()
+        setNotice(outcome)
+      } finally {
+        locked.current = false
+        if (scope.current()) setPending(false)
+      }
+    })()
+    return true
   }
 
   async function refresh() {
     const result = await users.refetch({ cancelRefetch: false })
-    if (result.isSuccess) change.reset()
+    if (result.isSuccess && scope.current()) setNotice(undefined)
   }
 
-  if (forbidden) {
-    return (
-      <>
-        <p role="alert" className={ui.error}>
-          {change.error instanceof ApiError && change.error.message === 'csrf_failed'
-            ? 'Не удалось подтвердить запрос. Обновите список и повторите действие.'
-            : 'Нет доступа к управлению пользователями.'}
-        </p>
-        <div>
-          <button type="button" className={ui.button} disabled={users.isFetching} onClick={refresh}>
-            Обновить список
-          </button>
-        </div>
-      </>
-    )
-  }
-  if (users.isPending || (users.isFetching && !users.data))
-    return <p role="status">Загружаем пользователей…</p>
-  if (users.isError) {
-    return (
-      <>
-        <p role="alert" className={ui.error}>
-          Не удалось загрузить список. {errorMessage(users.error)}
-        </p>
-        <div>
-          <button type="button" className={ui.button} onClick={refresh}>
-            Повторить
-          </button>
-        </div>
-      </>
-    )
-  }
+  const listError = users.error
+  const loadError =
+    listError instanceof ApiError && listError.status === 403
+      ? 'Нет доступа к управлению пользователями.'
+      : listError && `Не удалось загрузить список. ${errorMessage(listError)}`
+  const showList = !loadError && reload !== 'unknown' && reload !== 'forbidden'
 
   return (
     <>
-      {change.isPending && <p role="status">Сохраняем изменение…</p>}
-      {change.isSuccess && (
-        <p role="status">
-          «{change.data.login}»:{' '}
-          {change.data.is_blocked ? 'аккаунт заблокирован' : 'вход снова доступен'}.
+      <h1 className={css.title}>Пользователи</h1>
+      {(pending || !users.data) && !loadError && (
+        <p role="status">{pending ? 'Сохраняем изменение…' : 'Загружаем пользователей…'}</p>
+      )}
+      {notice && !loadError && (
+        <p
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={notice.kind === 'error' ? ui.error : undefined}
+        >
+          {notice.text}
         </p>
       )}
-      {change.isError && (
+      {loadError && (
         <p role="alert" className={ui.error}>
-          {changeStatus === 404
-            ? 'Аккаунт больше недоступен.'
-            : changeStatus === 409
-              ? 'Аккаунт администратора нельзя заблокировать или разблокировать.'
-              : uncertain
-                ? 'Не удалось подтвердить изменение. Обновите список, чтобы проверить состояние аккаунта.'
-                : `Не удалось изменить состояние аккаунта. ${errorMessage(change.error)}`}
+          {loadError}
         </p>
       )}
-      {needsRefresh && (
+      {(reload || loadError) && (
         <div>
           <button type="button" className={ui.button} disabled={users.isFetching} onClick={refresh}>
-            Обновить список
+            {reload ? 'Обновить список' : 'Повторить'}
           </button>
         </div>
       )}
-      {!uncertain && users.data?.length === 0 && <p>Нет пользователей.</p>}
-      {!uncertain && !!users.data?.length && (
+      {showList && users.data?.length === 0 && <p>Нет пользователей.</p>}
+      {showList && !!users.data?.length && (
         <ul className={admin.users} role="list">
           {users.data.map((user) => {
+            const regular = !user.is_admin && user.id !== actor.userId
+            const selected = editor?.id === user.id ? editor.kind : undefined
             const action = user.is_blocked ? 'Разблокировать' : 'Заблокировать'
             return (
-              <li key={user.id} className={`${ui.card} ${admin.user}`}>
-                <div>
+              <li key={user.id} className={`${ui.card} ${admin.account}`}>
+                <div className={admin.accountInfo}>
                   <h2>{user.login}</h2>
                   {user.display_name && <p>{user.display_name}</p>}
                   <p className={ui.muted}>
                     {user.is_admin && 'Администратор · '}
                     {user.is_blocked ? 'Вход заблокирован' : 'Вход разрешён'}
                   </p>
+                  <p className={ui.muted}>Сложность: {difficultyLabels[user.difficulty]}</p>
                 </div>
-                {!user.is_admin && (
+                <div className={admin.accountActions}>
                   <button
                     type="button"
-                    className={user.is_blocked ? ui.button : ui.danger}
-                    aria-label={`${action}: ${user.login}`}
+                    className={ui.button}
+                    aria-label={`Изменить профиль: ${user.login}`}
+                    aria-expanded={selected === 'profile'}
                     aria-disabled={busy}
-                    onClick={() => setBlocked(user)}
+                    onClick={(event) => select('profile', user, event)}
                   >
-                    {action}
+                    Профиль
                   </button>
+                  {regular && (
+                    <>
+                      <button
+                        type="button"
+                        className={ui.button}
+                        aria-label={`Сменить пароль: ${user.login}`}
+                        aria-expanded={selected === 'password'}
+                        aria-disabled={busy}
+                        onClick={(event) => select('password', user, event)}
+                      >
+                        Сменить пароль
+                      </button>
+                      <button
+                        type="button"
+                        className={`${user.is_blocked ? ui.button : ui.danger} ${admin.accessAction}`}
+                        aria-label={`${action}: ${user.login}`}
+                        aria-disabled={busy}
+                        onClick={() => {
+                          if (busy || locked.current || !scope.current()) return
+                          if (
+                            !user.is_blocked &&
+                            !window.confirm(`Заблокировать «${user.login}» и завершить все сеансы?`)
+                          )
+                            return
+                          submit('block', user, () =>
+                            api.setAdminUserBlocked(user.id, !user.is_blocked),
+                          )
+                        }}
+                      >
+                        {action}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {selected === 'profile' && (
+                  <ProfileEditor
+                    account={user}
+                    busy={busy}
+                    pending={pending}
+                    close={closeEditor}
+                    save={(body) =>
+                      submit('profile', user, () => api.updateAdminUserProfile(user.id, body))
+                    }
+                  />
+                )}
+                {regular && selected === 'password' && (
+                  <PasswordEditor
+                    account={user}
+                    busy={busy}
+                    pending={pending}
+                    close={closeEditor}
+                    save={(current, next) =>
+                      submit('password', user, () =>
+                        api.resetAdminUserPassword(user.id, current, next),
+                      )
+                    }
+                  />
                 )}
               </li>
             )

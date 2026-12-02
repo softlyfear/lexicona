@@ -1,76 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import {
-  ApiError,
-  api,
-  errorMessage,
-  isCurrentApiError,
-  type AdminUser,
-  type AdminWord,
-  type WordInput,
-} from '../api'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type WordInput } from '../api'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
-import { refreshAdminSession, revokeLocalSession } from '../session'
-import { ADMIN_REVALIDATE_MS, isCurrentAdminActor, isOnline, useAdminActor } from './adminAccess'
+import { ADMIN_REVALIDATE_MS, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
 import css from './pages.module.css'
-
-// Each mounted view has its own cache keys and completion lifetime. Reads are
-// abortable; a sent write may still commit after this view has been discarded.
-function useAdminScope() {
-  const actor = useAdminActor()
-  const { revision, userId, sessionGeneration } = actor
-  const scopeId = useId()
-  const lifetime = useRef({ active: true, generation: 0 })
-  useLayoutEffect(() => {
-    const mounted = lifetime.current
-    mounted.active = true
-    return () => {
-      mounted.active = false
-      mounted.generation++
-    }
-  }, [])
-
-  function current(started: number, signal?: AbortSignal) {
-    return (
-      lifetime.current.active &&
-      started === lifetime.current.generation &&
-      !signal?.aborted &&
-      isOnline() &&
-      isCurrentAdminActor(actor)
-    )
-  }
-
-  async function run<T>(request: () => Promise<T>, signal?: AbortSignal) {
-    const started = lifetime.current.generation
-    const check = () => {
-      if (!current(started, signal)) throw new DOMException('Admin view changed', 'AbortError')
-    }
-    check()
-    try {
-      const result = await request()
-      check()
-      return result
-    } catch (error) {
-      check()
-      if (error instanceof ApiError && isCurrentApiError(error)) {
-        if (error.status === 401) revokeLocalSession()
-        if (error.status === 403 && error.message === 'admin_required')
-          refreshAdminSession(revision, userId, true)
-        if (error.status === 403 && error.message === 'csrf_failed')
-          refreshAdminSession(revision, userId, false)
-      }
-      throw error
-    }
-  }
-
-  return {
-    run,
-    current: () => current(lifetime.current.generation),
-    key: ['admin-words', userId, revision, sessionGeneration, scopeId],
-  }
-}
 
 const queryOptions = {
   gcTime: 0,
@@ -97,7 +32,7 @@ function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
 }
 
 export function AdminWordsPage() {
-  const scope = useAdminScope()
+  const scope = useAdminScope('admin-words')
   // Account metadata is also the live access probe, even with no target or while editing.
   const accounts = useQuery({
     ...queryOptions,
@@ -260,7 +195,7 @@ function WordResults({
   next: (offset: number) => void
   open: (kind: 'edit' | 'delete', wordId: string) => void
 }) {
-  const scope = useAdminScope()
+  const scope = useAdminScope('admin-words')
   const words = useQuery({
     ...queryOptions,
     queryKey: [...scope.key, 'search', accountId, query, offset],
@@ -357,7 +292,7 @@ function EditorSnapshot({
   reconcile,
   reload,
 }: EditorProps & { reload: () => void }) {
-  const scope = useAdminScope()
+  const scope = useAdminScope('admin-words')
   const wordId = view.kind === 'new' ? null : view.wordId
   const deleting = view.kind === 'delete'
   const heading = useRef<HTMLHeadingElement>(null)

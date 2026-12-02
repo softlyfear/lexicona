@@ -338,6 +338,7 @@ describe('api', () => {
       id: 'test/id',
       login: 'member',
       display_name: null,
+      difficulty: 'medium',
       is_admin: false,
       is_blocked: false,
     }
@@ -364,6 +365,64 @@ describe('api', () => {
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' },
       }),
     ])
+  })
+
+  it('patches just the supplied profile field and sends passwords only in the POST body', async () => {
+    setCsrfToken('session-csrf')
+    const updated = {
+      id: 'test/id',
+      login: 'member',
+      display_name: null,
+      difficulty: 'hard',
+      is_admin: false,
+      is_blocked: false,
+    }
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json(updated))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({}))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.updateAdminUserProfile(updated.id, { display_name: null })).resolves.toEqual(
+      updated,
+    )
+    await expect(
+      api.resetAdminUserPassword(updated.id, 'operator-password', 'replacement'),
+    ).resolves.toBeUndefined()
+    await expect(
+      api.resetAdminUserPassword(updated.id, 'operator-password', 'replacement'),
+    ).rejects.toMatchObject({ status: 200, message: 'password_reset_unconfirmed' })
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' }
+    expect(fetchMock.mock.calls[0]).toEqual([
+      '/api/admin/users/test%2Fid/profile',
+      expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ display_name: null }),
+      }),
+    ])
+    expect(fetchMock.mock.calls[1]).toEqual([
+      '/api/admin/users/test%2Fid/password',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({
+          current_password: 'operator-password',
+          new_password: 'replacement',
+        }),
+      }),
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not confirm a profile update when the response is missing account fields', async () => {
+    mockFetch(200, { id: 'target', login: 'member' })
+    await expect(api.updateAdminUserProfile('target', { difficulty: 'hard' })).rejects.toThrow(
+      'invalid_admin_account_response',
+    )
   })
 
   it('sends search and sort parameters to the dictionary endpoint', async () => {

@@ -25,6 +25,53 @@ def test_migrations_match_models(tmp_path: Path) -> None:
     command.downgrade(config, "base")
 
 
+def test_admin_account_audit_has_no_content_and_blocks_downgrade(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "account-audit.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    prior = "6efb9a31d472"
+    command.upgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES ('u', 'alice', 'hash', 0, 'medium', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO auth_sessions "
+            "(id, user_id, token_hash, csrf_token, created_at, expires_at) "
+            "VALUES ('s', 'u', 'token', 'csrf', '2026-01-01', '2026-02-01')"
+        )
+        users = db.execute("SELECT * FROM users").fetchall()
+        sessions = db.execute("SELECT * FROM auth_sessions").fetchall()
+
+    command.upgrade(config, "head")
+    event = ("a", "2026-01-01", "actor", "u", "password_reset")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM users").fetchall() == users
+        assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
+        assert [row[1] for row in db.execute("PRAGMA table_info(admin_account_audit)")] == [
+            "id",
+            "created_at",
+            "actor_id",
+            "target_id",
+            "action",
+        ]
+        db.execute("INSERT INTO admin_account_audit VALUES (?, ?, ?, ?, ?)", event)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO admin_account_audit VALUES (?, ?, ?, ?, ?)",
+                ("b", *event[1:-1], "arbitrary event"),
+            )
+    with pytest.raises(RuntimeError, match="admin account audit events"):
+        command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("20a33d141ca2",)
+        assert db.execute("SELECT * FROM admin_account_audit").fetchall() == [event]
+        assert db.execute("SELECT * FROM users").fetchall() == users
+        assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
+
+
 def test_registration_migration_preserves_legacy_accounts_and_sessions(tmp_path: Path) -> None:
     import sqlite3
 

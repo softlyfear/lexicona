@@ -23,9 +23,30 @@ const actor: Session = {
   csrf_token: 'manager-csrf',
 }
 const accounts: AdminUser[] = [
-  { id: 'manager', login: 'manager', display_name: null, is_admin: true, is_blocked: false },
-  { id: 'one', login: 'owner-one', display_name: 'Первый', is_admin: false, is_blocked: true },
-  { id: 'two', login: 'owner-two', display_name: null, is_admin: false, is_blocked: false },
+  {
+    id: 'manager',
+    login: 'manager',
+    display_name: null,
+    difficulty: 'medium',
+    is_admin: true,
+    is_blocked: false,
+  },
+  {
+    id: 'one',
+    login: 'owner-one',
+    display_name: 'Первый',
+    difficulty: 'medium',
+    is_admin: false,
+    is_blocked: true,
+  },
+  {
+    id: 'two',
+    login: 'owner-two',
+    display_name: null,
+    difficulty: 'medium',
+    is_admin: false,
+    is_blocked: false,
+  },
 ]
 const first: AdminWord = {
   id: 'word-a',

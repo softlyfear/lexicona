@@ -8,8 +8,8 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from lexicona.cli import _run
-from lexicona.infrastructure.models import AuthSession, User
-from lexicona.infrastructure.security import verify_password_limited
+from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
+from lexicona.infrastructure.security import hash_password_limited, verify_password_limited
 from lexicona.interfaces.http.deps import CurrentAuth
 from lexicona.interfaces.http.routers import admin as admin_router
 from lexicona.interfaces.http.routers import auth as auth_router
@@ -18,6 +18,8 @@ from tests.conftest import PASSWORD, Client, _client, add_word
 PATH = "/api/admin/users"
 OPERATOR = "fixture_operator"
 MEMBER = "fixture_member"
+NEW_PASSWORD = "another fixture password"
+PASSWORD_BODY = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
 
 
 @pytest.fixture
@@ -60,6 +62,7 @@ async def test_account_list_exposes_only_account_metadata(
             "display_name": "Member",
             "is_admin": False,
             "is_blocked": True,
+            "difficulty": "medium",
         },
         {
             "id": admin_id,
@@ -67,6 +70,7 @@ async def test_account_list_exposes_only_account_metadata(
             "display_name": None,
             "is_admin": True,
             "is_blocked": False,
+            "difficulty": "medium",
         },
     ]
     assert (await admin.get(f"/api/words/{word['id']}")).status_code == 404
@@ -128,6 +132,7 @@ async def test_block_revokes_all_sessions_without_removing_data(
             "display_name": None,
             "is_admin": False,
             "is_blocked": True,
+            "difficulty": "medium",
         }
         for client in (alice, other_session):
             assert (await client.get("/api/words")).status_code == 401
@@ -189,12 +194,14 @@ async def test_block_rolls_back_if_session_revocation_fails(
 
 
 @pytest.mark.parametrize(("demote", "expected"), [(True, 403), (False, 401)])
+@pytest.mark.parametrize("profile", [False, True])
 async def test_patch_rechecks_admin_session_after_initial_authorization(
     app: FastAPI,
     admin: Client,
     create_user: Callable[..., Awaitable[User]],
     demote: bool,
     expected: int,
+    profile: bool,
 ) -> None:
     member = await create_user(MEMBER)
     await create_user("fixture_successor")
@@ -207,7 +214,13 @@ async def test_patch_rechecks_admin_session_after_initial_authorization(
         await proceed.wait()
 
     app.dependency_overrides[admin_router.require_admin] = pause_after_admin_check
-    changing = asyncio.create_task(admin.patch(f"{PATH}/{member.id}", json={"is_blocked": True}))
+    path = f"{PATH}/{member.id}"
+    if profile:
+        changing = asyncio.create_task(
+            admin.patch(f"{path}/profile", json={"display_name": "Stale edit"})
+        )
+    else:
+        changing = asyncio.create_task(admin.patch(path, json={"is_blocked": True}))
     try:
         await asyncio.wait_for(checked.wait(), timeout=5)
         if demote:
@@ -223,6 +236,8 @@ async def test_patch_rechecks_admin_session_after_initial_authorization(
     assert changing.result().status_code == expected
     async with app.state.db.sessions() as db:
         assert await db.scalar(select(User.is_blocked).where(User.id == member.id)) is False
+        assert await db.scalar(select(User.display_name).where(User.id == member.id)) is None
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
 
 
 async def test_list_accounts_uses_the_same_snapshot_as_admin_authorization(
@@ -300,3 +315,347 @@ async def test_set_admin_requires_an_existing_exact_unblocked_login(
             candidate.login,
             blocked.login,
         }
+
+
+async def test_profile_only_updates_explicit_fields(
+    app: FastAPI, admin: Client, alice: Client, bob: Client
+) -> None:
+    user_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    admin_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{user_id}/profile"
+    prefs = {"training_auto_advance": True}
+    assert (await alice.put("/api/auth/settings", json=prefs)).status_code == 200
+    before = (await admin.get(PATH)).json()
+    before_user = next(row for row in before if row["id"] == user_id)
+    async with app.state.db.sessions() as db:
+        preferences = (
+            await db.execute(
+                select(User.preferences, User.preferences_revision).where(User.id == user_id)
+            )
+        ).one()
+
+    named = await admin.patch(
+        path, json={"display_name": "  Имя  "}, headers={"Origin": "http://test"}
+    )
+    assert named.status_code == 200
+    assert named.headers["cache-control"] == "no-store"
+    assert named.json() == {**before_user, "display_name": "Имя"}
+    for level in ("very_easy", "easy", "medium", "hard", "very_hard"):
+        changed = await admin.patch(path, json={"difficulty": level})
+        assert changed.status_code == 200
+        assert changed.json() == {**named.json(), "difficulty": level}
+    cleared = await admin.patch(path, json={"display_name": None, "difficulty": "hard"})
+    assert cleared.status_code == 200
+    assert cleared.json() == {**before_user, "difficulty": "hard"}
+    assert (await admin.get(PATH)).json() == [
+        cleared.json() if row["id"] == user_id else row for row in before
+    ]
+    assert (await alice.get("/api/auth/me")).json()["user"]["difficulty"] == "hard"
+    assert (await bob.get("/api/auth/me")).json()["user"]["difficulty"] == "medium"
+    async with app.state.db.sessions() as db:
+        assert (
+            await db.execute(
+                select(User.preferences, User.preferences_revision).where(User.id == user_id)
+            )
+        ).one() == preferences
+        events = (
+            await db.execute(
+                select(
+                    AdminAccountAudit.actor_id,
+                    AdminAccountAudit.target_id,
+                    AdminAccountAudit.action,
+                )
+            )
+        ).all()
+        assert events == [(admin_id, user_id, "profile_update")] * 7
+
+
+@pytest.mark.parametrize("password", [False, True])
+async def test_account_edit_requires_admin_csrf_and_same_origin(
+    admin: Client, alice: Client, anon: Client, password: bool
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    method, action = ("POST", "password") if password else ("PATCH", "profile")
+    path = f"{PATH}/{target_id}/{action}"
+    payload = PASSWORD_BODY if password else {"display_name": "Should not change"}
+    for client, status in ((anon, 401), (alice, 403)):
+        response = await client.request(method, path, json=payload)
+        assert response.status_code == status
+        assert response.headers["cache-control"] == "no-store"
+
+    csrf = admin.headers.pop("X-CSRF-Token")
+    for headers in (
+        {},
+        {"X-CSRF-Token": "invalid"},
+        {"X-CSRF-Token": csrf, "Origin": "https://example.com"},
+        {"X-CSRF-Token": csrf, "Origin": "null"},
+        {"X-CSRF-Token": csrf, "Sec-Fetch-Site": "same-site"},
+    ):
+        response = await admin.request(method, path, json=payload, headers=headers)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "csrf_failed"}
+    admin.headers["X-CSRF-Token"] = csrf
+    response = await admin.request(method, f"{PATH}/missing/{action}", json=payload)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "user_not_found"}
+
+
+async def test_account_edit_validates_all_inputs_without_echoing_content(
+    app: FastAPI, admin: Client, alice: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}"
+    for body in (
+        {},
+        {"display_name": 10},
+        {"display_name": " "},
+        {"display_name": "x" * 81},
+        {"difficulty": None},
+        {"difficulty": "NORMAL"},
+        {"difficulty": 3},
+        {"difficulty": "medium", "preferences": {}},
+        {"display_name": "Member", "is_admin": True},
+    ):
+        assert (await admin.patch(f"{path}/profile", json=body)).status_code == 422
+    for body in (
+        {},
+        {"current_password": PASSWORD},
+        {"new_password": NEW_PASSWORD},
+        {**PASSWORD_BODY, "current_password": ""},
+        {**PASSWORD_BODY, "current_password": PASSWORD * 20},
+        {**PASSWORD_BODY, "new_password": 123456789012},
+        {**PASSWORD_BODY, "new_password": "private-11!"},
+        {**PASSWORD_BODY, "new_password": NEW_PASSWORD * 10},
+        {**PASSWORD_BODY, "password_hash": "private fixture hash"},
+    ):
+        response = await admin.post(f"{path}/password", json=body)
+        assert response.status_code == 422
+        assert response.headers["cache-control"] == "no-store"
+        assert all(
+            not value or value not in response.text
+            for value in body.values()
+            if isinstance(value, str)
+        )
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
+
+
+async def test_password_reset_protects_admins_before_argon2(
+    admin: Client, create_user: Callable[..., Awaitable[User]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    other_admin = await create_user("fixture_other_operator", admin=True)
+
+    async def unexpected_verification(_encoded: str | None, _password: str) -> bool:
+        raise AssertionError("ineligible target reached password verification")
+
+    monkeypatch.setattr(admin_router, "verify_password_limited", unexpected_verification)
+    for target_id in (actor_id, other_admin.id):
+        response = await admin.post(f"{PATH}/{target_id}/password", json=PASSWORD_BODY)
+        assert response.status_code == 409
+        assert response.json() == {"detail": "admin_protected"}
+
+
+async def test_admin_sets_an_argon2_password_and_revokes_only_target_sessions(
+    app: FastAPI, admin: Client, alice: Client, bob: Client
+) -> None:
+    operator_password = "distinct operator fixture password"
+    changed = await admin.post(
+        "/api/auth/change-password",
+        json={"current_password": PASSWORD, "new_password": operator_password},
+    )
+    assert changed.status_code == 200
+    admin.headers["X-CSRF-Token"] = changed.json()["csrf_token"]
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/password"
+    word = await add_word(alice, "dictionary entry", "слово")
+    async with _client(app) as second, _client(app) as fresh:
+        await second.login("alice")
+        # The target's own valid password does not authorize an operator reset.
+        wrong = await admin.post(path, json=PASSWORD_BODY)
+        assert wrong.status_code == 400
+        assert wrong.json() == {"detail": "invalid_current_password"}
+        assert (await second.get("/api/auth/me")).status_code == 200
+        response = await admin.post(
+            path,
+            json={**PASSWORD_BODY, "current_password": operator_password},
+            headers={"Origin": "http://test"},
+        )
+        assert response.status_code == 204
+        assert response.content == b""
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+        for client in (alice, second):
+            assert (await client.get("/api/auth/me")).status_code == 401
+        for client in (admin, bob):
+            assert (await client.get("/api/auth/me")).status_code == 200
+        assert (await bob.get(f"/api/words/{word['id']}")).status_code == 404
+        assert (
+            await fresh.post("/api/auth/login", json={"login": "alice", "password": PASSWORD})
+        ).status_code == 401
+        await fresh.login("alice", NEW_PASSWORD)
+        assert (await fresh.get(f"/api/words/{word['id']}")).json() == word
+
+    async with app.state.db.sessions() as db:
+        event = (await db.scalars(select(AdminAccountAudit))).one()
+        assert event.actor_id == actor_id
+        assert event.target_id == target_id
+        assert event.action == "password_reset"
+        assert event.created_at.tzinfo is None
+        stored = await db.scalar(select(User.password_hash).where(User.id == target_id))
+        assert stored is not None and stored.startswith("$argon2id$")
+
+
+async def test_reset_for_blocked_member_does_not_unblock(
+    app: FastAPI, admin: Client, alice: Client, anon: Client
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}"
+    assert (await admin.patch(path, json={"is_blocked": True})).status_code == 200
+    assert (await admin.post(f"{path}/password", json=PASSWORD_BODY)).status_code == 204
+    assert (
+        await anon.post("/api/auth/login", json={"login": "alice", "password": NEW_PASSWORD})
+    ).status_code == 401
+    assert (await admin.patch(path, json={"is_blocked": False})).status_code == 200
+    await anon.login("alice", NEW_PASSWORD)
+    async with app.state.db.sessions() as db:
+        assert (await db.scalars(select(AdminAccountAudit.action))).all() == ["password_reset"]
+
+
+async def test_reset_limits_concurrent_guesses_across_targets(
+    admin: Client, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    targets = [(await client.get("/api/auth/me")).json()["user"]["id"] for client in (alice, bob)]
+    calls = 0
+    release = asyncio.Event()
+    limited = asyncio.Event()
+
+    async def verify(_encoded: str | None, _password: str) -> bool:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return False
+
+    async def submit(target_id: str) -> tuple[int, str]:
+        response = await admin.post(
+            f"{PATH}/{target_id}/password",
+            json={**PASSWORD_BODY, "current_password": "wrong fixture password"},
+        )
+        if response.status_code == 429:
+            limited.set()
+        return response.status_code, response.json()["detail"]
+
+    monkeypatch.setattr(admin_router, "verify_password_limited", verify)
+    requests = [asyncio.create_task(submit(targets[index % 2])) for index in range(6)]
+    try:
+        await asyncio.wait_for(limited.wait(), timeout=5)
+    finally:
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(*requests), timeout=5)
+    assert calls == 5
+    assert sorted(results) == [(400, "invalid_current_password")] * 5 + [(429, "too_many_attempts")]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [("role", 403), ("session", 401), ("hash", 401), ("target_role", 409), ("target_deleted", 404)],
+)
+async def test_reset_rechecks_live_operator_and_target_after_argon2(
+    app: FastAPI,
+    admin: Client,
+    alice: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    expected: int,
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    async with app.state.db.sessions() as db:
+        original_hash = await db.scalar(select(User.password_hash).where(User.id == target_id))
+
+    async def verify(encoded: str | None, password: str) -> bool:
+        # A concurrent writer can take the lock during verification.
+        async with app.state.db.sessions() as db:
+            await db.execute(text("BEGIN IMMEDIATE"))
+            await db.rollback()
+        return await verify_password_limited(encoded, password)
+
+    async def hash_and_race(password: str) -> str:
+        replacement = await hash_password_limited(password)
+        async with app.state.db.sessions() as db:
+            # The lock must also be free after verification and during hashing.
+            await db.execute(text("BEGIN IMMEDIATE"))
+            if change == "role":
+                await db.execute(update(User).where(User.id == actor_id).values(is_admin=False))
+            elif change == "session":
+                await db.execute(delete(AuthSession).where(AuthSession.user_id == actor_id))
+            elif change == "hash":
+                await db.execute(
+                    update(User).where(User.id == actor_id).values(password_hash=replacement)
+                )
+            elif change == "target_role":
+                await db.execute(update(User).where(User.id == target_id).values(is_admin=True))
+            else:
+                await db.execute(delete(User).where(User.id == target_id))
+            await db.commit()
+        return replacement
+
+    monkeypatch.setattr(admin_router, "verify_password_limited", verify)
+    monkeypatch.setattr(admin_router, "hash_password_limited", hash_and_race)
+    response = await admin.post(f"{PATH}/{target_id}/password", json=PASSWORD_BODY)
+    assert response.status_code == expected
+    if change != "target_deleted":
+        assert (await alice.get("/api/auth/me")).status_code == 200
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
+        if change != "target_deleted":
+            assert (
+                await db.scalar(select(User.password_hash).where(User.id == target_id))
+                == original_hash
+            )
+
+
+@pytest.mark.parametrize(
+    ("method", "action", "table_event"),
+    [
+        ("PATCH", "profile", "INSERT ON admin_account_audit"),
+        ("POST", "password", "DELETE ON auth_sessions"),
+        ("POST", "password", "INSERT ON admin_account_audit"),
+    ],
+)
+async def test_account_edit_is_atomic_and_sanitizes_database_failures(
+    app: FastAPI,
+    admin: Client,
+    alice: Client,
+    method: str,
+    action: str,
+    table_event: str,
+) -> None:
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    async with app.state.db.sessions() as db:
+        original = (
+            await db.execute(
+                select(User.password_hash, User.display_name).where(User.id == target_id)
+            )
+        ).one()
+        await db.execute(
+            text(
+                f"CREATE TRIGGER reject_account_edit BEFORE {table_event} "
+                "BEGIN SELECT RAISE(ABORT, 'internal fixture failure'); END"
+            )
+        )
+        await db.commit()
+
+    payload = PASSWORD_BODY if action == "password" else {"display_name": "private fixture name"}
+    response = await admin.request(method, f"{PATH}/{target_id}/{action}", json=payload)
+    assert response.status_code == 500
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"detail": "admin_account_database_error"}
+    assert (await alice.get("/api/auth/me")).status_code == 200
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
+        account = await db.execute(
+            select(User.password_hash, User.display_name).where(User.id == target_id)
+        )
+        assert account.one() == original

@@ -173,11 +173,21 @@ query key ['tags', userId, sessionGeneration] в словаре; сохране�
 процессе действует общий лимит попыток регистрации до хеширования пароля.
 
 Администрирование использует обычную cookie-сессию и живую проверку `is_admin`.
-`GET /api/admin/users` отдаёт только метаданные аккаунтов, `PATCH /api/admin/users/{id}`
+`GET /api/admin/users` отдаёт только метаданные аккаунтов и сложность,
+`PATCH /api/admin/users/{id}`
 меняет исключительно блокировку обычного аккаунта с CSRF и проверкой origin.
 Блокировка отзывает сессии, запрещает новый вход и не удаляет данные.
 Роль меняется только из CLI: `lexicona-admin set-admin LOGIN` атомарно оставляет
 одного администратора из существующих незаблокированных аккаунтов.
+
+`PATCH /api/admin/users/{id}/profile` updates the supplied display name and/or
+difficulty only. `POST /api/admin/users/{id}/password` sets a new password for
+another regular account and revokes that account's sessions. It requires the
+acting administrator's current password, with a per-actor attempt limit.
+Argon2 runs outside the SQLite write lock; the transaction rechecks the live
+session, role and original actor hash. Both mutations use CSRF and same-origin
+checks and commit a content-free account audit event. No password or hash is
+readable via the console.
 
 ## Business data console — architecture and roadmap
 
@@ -223,8 +233,9 @@ for an admin. An admin is the actor, never the target's impersonated session.
   2. **Accounts/settings + standalone tags:** extend the existing account
      metadata/blocking surface with reviewed fields such as display name and
      known difficulty/preferences sections through typed settings validation
-     and revision checks. No password, auth-session, role or raw preferences
-     JSON editing. Add owner-scoped tag actions only after specifying
+     and revision checks. Name, difficulty, and replacement of another regular
+     account's password are implemented; no credential reads, auth-session,
+     role or raw preferences JSON editing. Add owner-scoped tag actions only after specifying
      normalized uniqueness and the effects on linked words/settings.
   3. **Word progress:** project progress and SRS state. Design deliberate
      operations such as a confirmed reset through the canonical SRS rules
