@@ -22,6 +22,9 @@ from pydantic import (
 _RATES = {0.5, 0.75, 1.0, 1.25, 1.5}
 _SERVER_VOICE = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 TagId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$", strict=True)]
+PREFERENCE_FIELDS = frozenset(
+    {"training", "speech", "training_auto_advance", "training_auto_check"}
+)
 
 
 def _speech_rate(value: object) -> float:
@@ -134,6 +137,20 @@ class AccountPreferences(BaseModel):
     speech: SpeechPreferences | None = None
     training_auto_advance: StrictBool = False
     training_auto_check: StrictBool = False
+
+
+class PreferenceChanges(AccountPreferences):
+    model_config = ConfigDict(extra="forbid")
+
+    def apply_to(self, document: dict[str, Any]) -> dict[str, Any]:
+        updated = document.copy()
+        changes = self.model_dump(mode="json", include=self.model_fields_set & PREFERENCE_FIELDS)
+        for field, value in changes.items():
+            if value is None:
+                updated.pop(field, None)
+            else:
+                updated[field] = value
+        return updated
 
 
 def preference_document(raw: object) -> dict[str, Any]:

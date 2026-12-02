@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import delete, insert, literal, select, update
 from sqlalchemy.exc import OperationalError
 
@@ -29,9 +29,9 @@ from lexicona.interfaces.http.preauth import (
     require_registration_csrf,
 )
 from lexicona.interfaces.http.preferences import (
+    PREFERENCE_FIELDS,
     AccountPreferences,
-    SpeechPreferences,
-    TrainingPreferences,
+    PreferenceChanges,
     public_preferences,
     writable_document,
 )
@@ -77,13 +77,8 @@ class SessionOut(BaseModel):
     csrf_token: str
 
 
-class SettingsIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SettingsIn(PreferenceChanges):
     difficulty: Difficulty | None = None
-    training: TrainingPreferences | None = None
-    speech: SpeechPreferences | None = None
-    training_auto_advance: StrictBool = False
-    training_auto_check: StrictBool = False
 
     @model_validator(mode="after")
     def has_change(self) -> Self:
@@ -282,29 +277,13 @@ async def me(auth: CurrentAuth) -> SessionOut:
 @router.put("/settings")
 async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOut:
     fields = body.model_fields_set
-    preference_write = bool(
-        fields & {"training", "speech", "training_auto_advance", "training_auto_check"}
-    )
+    preference_write = bool(fields & PREFERENCE_FIELDS)
     for _attempt in range(_PREFERENCE_ATTEMPTS):
         await db.rollback()
         await db.refresh(auth.user)
         user_id = auth.user.id
         revision = auth.user.preferences_revision
-        document = writable_document(auth.user.preferences)
-        if "training" in fields:
-            if body.training is None:
-                document.pop("training", None)
-            else:
-                document["training"] = body.training.model_dump(mode="json")
-        if "speech" in fields:
-            if body.speech is None:
-                document.pop("speech", None)
-            else:
-                document["speech"] = body.speech.model_dump(mode="json")
-        if "training_auto_advance" in fields:
-            document["training_auto_advance"] = body.training_auto_advance
-        if "training_auto_check" in fields:
-            document["training_auto_check"] = body.training_auto_check
+        document = body.apply_to(writable_document(auth.user.preferences))
         # Release the read snapshot before waiting, then write only if it is unchanged.
         await db.rollback()
         gate = preference_write_gate

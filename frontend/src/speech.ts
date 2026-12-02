@@ -67,6 +67,7 @@ const initial: Snapshot = {
   serverVoices: [],
   serverState: 'loading',
 }
+export { defaults as DEFAULT_SPEECH }
 let snapshot = initial
 const listeners = new Set<() => void>()
 let owner: string | null = null

@@ -189,6 +189,13 @@ session, role and original actor hash. Both mutations use CSRF and same-origin
 checks and commit a content-free account audit event. No password or hash is
 readable via the console.
 
+`GET` and `PATCH /api/admin/users/{id}/preferences` expose only validated
+account preferences and their revision. PATCH rejects a stale revision (412)
+and training tags outside the selected account (404), preserves omitted
+sections, and commits a content-free `preferences_update` audit event.
+The admin form does not load or play another account's voices. It preserves
+stored voice identifiers when editing other speech settings.
+
 ## Business data console — architecture and roadmap
 
 The updated user approval covers administrative access to supported business

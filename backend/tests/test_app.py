@@ -31,6 +31,7 @@ def test_admin_account_audit_has_no_content_and_blocks_downgrade(tmp_path: Path)
     path = tmp_path / "account-audit.db"
     config = alembic_config(f"sqlite+aiosqlite:///{path}")
     prior = "6efb9a31d472"
+    audit_revision = "20a33d141ca2"
     command.upgrade(config, prior)
     with sqlite3.connect(path) as db:
         db.execute(
@@ -45,7 +46,7 @@ def test_admin_account_audit_has_no_content_and_blocks_downgrade(tmp_path: Path)
         users = db.execute("SELECT * FROM users").fetchall()
         sessions = db.execute("SELECT * FROM auth_sessions").fetchall()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, audit_revision)
     event = ("a", "2026-01-01", "actor", "u", "password_reset")
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT * FROM users").fetchall() == users
@@ -66,10 +67,51 @@ def test_admin_account_audit_has_no_content_and_blocks_downgrade(tmp_path: Path)
     with pytest.raises(RuntimeError, match="admin account audit events"):
         command.downgrade(config, prior)
     with sqlite3.connect(path) as db:
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("20a33d141ca2",)
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (audit_revision,)
         assert db.execute("SELECT * FROM admin_account_audit").fetchall() == [event]
         assert db.execute("SELECT * FROM users").fetchall() == users
         assert db.execute("SELECT * FROM auth_sessions").fetchall() == sessions
+
+
+def test_admin_preferences_audit_preserves_existing_events_and_guards_downgrade(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    path = tmp_path / "preferences-audit.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    prior, extended = "20a33d141ca2", "3e23ae917a96"
+    command.upgrade(config, prior)
+    insert = "INSERT INTO admin_account_audit VALUES (?, ?, ?, ?, ?)"
+    events = [
+        ("a", "2026-01-01", "actor", "u", "profile_update"),
+        ("b", "2026-01-02", "actor", "u", "password_reset"),
+    ]
+    edit = ("c", "2026-01-03", "actor", "u", "preferences_update")
+    with sqlite3.connect(path) as db:
+        db.executemany(insert, events)
+
+    command.upgrade(config, extended)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM admin_account_audit ORDER BY id").fetchall() == events
+        db.execute(insert, edit)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(insert, ("d", *edit[1:-1], "arbitrary event"))
+    with pytest.raises(RuntimeError, match="admin preferences audit events"):
+        command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (extended,)
+        assert db.execute("SELECT * FROM admin_account_audit ORDER BY id").fetchall() == [
+            *events,
+            edit,
+        ]
+        db.execute("DELETE FROM admin_account_audit WHERE id = 'c'")
+
+    command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM admin_account_audit ORDER BY id").fetchall() == events
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(insert, edit)
 
 
 def test_registration_migration_preserves_legacy_accounts_and_sessions(tmp_path: Path) -> None:
