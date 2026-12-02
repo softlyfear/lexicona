@@ -17,6 +17,51 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('posts the exact bulk intent with the session CSRF and a fresh UUID', async () => {
+    setCsrfToken('session-csrf')
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockImplementation(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.bulkWords(['word-1', 'word-2'], 'exclude')
+    await api.bulkWords(['word-1', 'word-2'], 'exclude')
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const keys = fetchMock.mock.calls.map(([url, init]) => {
+      expect(url).toBe('/api/words/bulk')
+      expect(init).toMatchObject({
+        method: 'POST',
+        credentials: 'same-origin',
+        body: JSON.stringify({ ids: ['word-1', 'word-2'], action: 'exclude' }),
+      })
+      const headers = new Headers(init.headers)
+      expect(headers.get('X-CSRF-Token')).toBe('session-csrf')
+      expect(headers.get('Content-Type')).toBe('application/json')
+      const key = headers.get('Idempotency-Key')
+      expect(key).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+      return key
+    })
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it('uses cryptographic randomness without randomUUID and rejects a non-204 success status', async () => {
+    const getRandomValues = vi.fn((bytes: Uint8Array) => bytes.fill(255))
+    vi.stubGlobal('crypto', { getRandomValues })
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockImplementation(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.bulkWords(['word-1'], 'delete')).rejects.toMatchObject({
+      status: 200,
+      message: 'bulk_words_unconfirmed',
+    })
+    expect(getRandomValues).toHaveBeenCalledOnce()
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Idempotency-Key')).toBe(
+      'ffffffff-ffff-4fff-bfff-ffffffffffff',
+    )
+  })
+
   it('uses the owner-scoped admin wire paths, body-only search and exact snapshot preconditions', async () => {
     setCsrfToken('session-csrf')
     const snapshot = {

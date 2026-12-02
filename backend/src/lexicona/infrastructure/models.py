@@ -116,6 +116,17 @@ class AdminWordAudit(Base):
     action: Mapped[AdminWordAction] = mapped_column(String(6))
 
 
+class WordBulkReceipt(Base):
+    __tablename__ = "word_bulk_receipts"
+
+    owner_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    request_key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    intent_digest: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
 class Tag(Base):
     __tablename__ = "tags"
     __table_args__ = (
