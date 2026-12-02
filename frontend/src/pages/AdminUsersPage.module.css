@@ -97,6 +97,44 @@
   border: 0;
 }
 
+.preferences fieldset {
+  width: 100%;
+}
+
+.preferences .preferenceSection {
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.preferenceSection legend {
+  padding-inline: 0.3rem;
+  font-weight: 600;
+}
+
+.preferenceSectionAction {
+  justify-self: start;
+}
+
+.preferenceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.preferenceToggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2rem;
+  overflow-wrap: anywhere;
+}
+
+.preferenceTags {
+  max-height: 12rem;
+  overflow: auto;
+}
+
 @media (min-width: 720px) {
   .account {
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content);

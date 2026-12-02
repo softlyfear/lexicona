@@ -4,12 +4,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from lexicona.domain.progress import Difficulty
-from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
+from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, Tag, User
 from lexicona.infrastructure.security import (
     LoginThrottle,
     hash_password_limited,
@@ -18,6 +18,13 @@ from lexicona.infrastructure.security import (
 from lexicona.interfaces.http.account_inputs import ChangePasswordIn
 from lexicona.interfaces.http.deps import AppSettings, Auth, CurrentAuth, Db, current_auth
 from lexicona.interfaces.http.preauth import check_origin
+from lexicona.interfaces.http.preferences import (
+    PREFERENCE_FIELDS,
+    AccountPreferences,
+    PreferenceChanges,
+    preference_document,
+    public_preferences,
+)
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
@@ -64,6 +71,21 @@ class ProfileIn(BaseModel):
         return self
 
 
+class PreferencesIn(PreferenceChanges):
+    revision: Annotated[int, Field(ge=0, strict=True)]
+
+    @model_validator(mode="after")
+    def has_change(self) -> Self:
+        if not self.model_fields_set & PREFERENCE_FIELDS:
+            raise ValueError("nothing to update")
+        return self
+
+
+class PreferencesOut(BaseModel):
+    revision: int
+    preferences: AccountPreferences
+
+
 async def require_admin(auth: CurrentAuth) -> None:
     if not auth.user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "admin_required")
@@ -75,6 +97,17 @@ async def _account(db: Db, user_id: str) -> AccountOut:
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
     return AccountOut.model_validate(row)
+
+
+async def _stored_preferences(db: Db, user_id: str) -> tuple[int, object]:
+    rows = await db.execute(
+        select(User.preferences_revision, User.preferences).where(User.id == user_id)
+    )
+    row = rows.one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
+    revision, document = row
+    return revision, document
 
 
 async def _require_reset_target(db: Db, user_id: str, actor_id: str) -> None:
@@ -159,6 +192,43 @@ async def update_profile(
         await db.execute(update(User).where(User.id == user_id).values(**values))
         db.add(AdminAccountAudit(actor_id=auth.user.id, target_id=user_id, action="profile_update"))
     return account
+
+
+@router.get("/{user_id}/preferences")
+async def read_preferences(user_id: str, request: Request, db: Db) -> PreferencesOut:
+    await db.execute(text("BEGIN DEFERRED"))
+    await require_admin(await current_auth(request, db))
+    revision, stored = await _stored_preferences(db, user_id)
+    return PreferencesOut(revision=revision, preferences=public_preferences(stored))
+
+
+@router.patch("/{user_id}/preferences", dependencies=[Depends(require_admin)])
+async def update_preferences(
+    user_id: str, body: PreferencesIn, request: Request, settings: AppSettings, db: Db
+) -> PreferencesOut:
+    async with _account_write(request, db) as auth:
+        check_origin(request, settings)
+        revision, stored = await _stored_preferences(db, user_id)
+        if revision != body.revision:
+            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "preferences_changed")
+        if body.training is not None and body.training.tag_ids:
+            ids = body.training.tag_ids
+            owned = await db.scalars(select(Tag.id).where(Tag.owner_id == user_id, Tag.id.in_(ids)))
+            if set(owned) != set(ids):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
+
+        document = body.apply_to(preference_document(stored))
+        revision += 1
+        await db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(preferences=document or None, preferences_revision=revision)
+        )
+        db.add(
+            AdminAccountAudit(actor_id=auth.user.id, target_id=user_id, action="preferences_update")
+        )
+        result = PreferencesOut(revision=revision, preferences=public_preferences(document))
+    return result
 
 
 @router.post(

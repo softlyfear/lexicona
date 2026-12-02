@@ -66,7 +66,8 @@ class AdminAccountAudit(Base):
     __tablename__ = "admin_account_audit"
     __table_args__ = (
         CheckConstraint(
-            "action IN ('profile_update', 'password_reset')", name="admin_account_audit_action"
+            "action IN ('profile_update', 'password_reset', 'preferences_update')",
+            name="admin_account_audit_action",
         ),
     )
 
@@ -75,7 +76,9 @@ class AdminAccountAudit(Base):
     # Keep historical actor/target IDs independently of account lifetimes.
     actor_id: Mapped[str] = mapped_column(String(32))
     target_id: Mapped[str] = mapped_column(String(32))
-    action: Mapped[Literal["profile_update", "password_reset"]] = mapped_column(String(14))
+    action: Mapped[Literal["profile_update", "password_reset", "preferences_update"]] = (
+        mapped_column(String(18))
+    )
 
 
 class Word(Base):
