@@ -206,6 +206,8 @@ export interface AdminWord extends Word {
   edit_token: string
 }
 
+export type AdminWordState = Pick<AdminWord, 'is_learned' | 'is_excluded'>
+
 export interface AdminWordSchedule {
   stage: number
   has_review: boolean
@@ -474,6 +476,7 @@ async function request<T>(
     | 'bulk-words'
     | 'password-reset'
     | 'word-progress'
+    | 'word-state'
     | 'training-finish'
     | { tagStatus: 200 | 201 | 204 } = 'json',
   timeoutMs = 20_000,
@@ -487,7 +490,9 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
-    ...(responseType === 'training-finish' ? { redirect: 'error' } : {}),
+    ...(responseType === 'training-finish' || responseType === 'word-state'
+      ? { redirect: 'error' }
+      : {}),
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: withTimeout(signal, timeoutMs),
   })
@@ -504,14 +509,14 @@ async function request<T>(
     throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
   }
   if (
-    (responseType === 'word-progress' || responseType === 'training-finish') &&
+    (responseType === 'word-progress' ||
+      responseType === 'word-state' ||
+      responseType === 'training-finish') &&
     response.status !== 200
   ) {
     throw new ApiError(
       response.status,
-      responseType === 'word-progress'
-        ? 'word_progress_unconfirmed'
-        : 'training_finish_unconfirmed',
+      `${responseType.replaceAll('-', '_')}_unconfirmed`,
       requestGeneration,
     )
   }
@@ -750,6 +755,33 @@ async function adminWordProgressRequest(
   return { progress, schedule, reset_token }
 }
 
+async function updateAdminWordState(userId: string, snapshot: AdminWord, state: AdminWordState) {
+  const { id, edit_token, is_learned, is_excluded } = snapshot
+  const result = await request<Partial<AdminWord> | null>(
+    'PATCH',
+    `${adminWord(userId, id)}/state`,
+    {
+      expected: { is_learned, is_excluded },
+      state: { is_learned: state.is_learned, is_excluded: state.is_excluded },
+    },
+    undefined,
+    undefined,
+    'word-state',
+    undefined,
+    { 'If-Match': edit_token },
+  )
+  if (
+    result?.id !== id ||
+    result.edit_token !== edit_token ||
+    typeof result.is_learned !== 'boolean' ||
+    typeof result.is_excluded !== 'boolean' ||
+    result.is_learned !== state.is_learned ||
+    result.is_excluded !== state.is_excluded
+  )
+    throw new Error('word_state_unconfirmed')
+  return { is_learned: result.is_learned, is_excluded: result.is_excluded }
+}
+
 async function updateAdminAccount(id: string, path: string, body: unknown): Promise<AdminUser> {
   const account = await request<Partial<AdminUser> | null>(
     'PATCH',
@@ -882,6 +914,7 @@ export const api = {
     ),
   getAdminWord: (userId: string, wordId: string, signal: AbortSignal) =>
     request<AdminWord>('GET', adminWord(userId, wordId), undefined, undefined, signal),
+  updateAdminWordState,
   getAdminWordProgress: (userId: string, wordId: string, signal: AbortSignal) =>
     adminWordProgressRequest(userId, wordId, { signal }),
   resetAdminWordProgress: (userId: string, wordId: string, resetToken: string) =>

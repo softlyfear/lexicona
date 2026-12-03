@@ -1,5 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, errorMessage, setCsrfToken } from './api'
+import { ApiError, api, errorMessage, setCsrfToken, type AdminWord } from './api'
+
+const stateSnapshot: AdminWord = {
+  id: 'word/id',
+  edit_token: '"word/id:4"',
+  headword: 'ledger',
+  translations: ['реестр'],
+  transcription: null,
+  example_en: null,
+  example_ru: null,
+  note: null,
+  tags: [],
+  progress: 13,
+  is_learned: true,
+  is_excluded: false,
+  created_at: '2026-03-01T10:00:00',
+  updated_at: '2026-03-01T10:00:00',
+}
+const newState = { is_learned: false, is_excluded: true }
 
 function mockFetch(status: number, body?: unknown) {
   const fetchMock = vi.fn(async () =>
@@ -17,6 +35,60 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('updates both flags using the reviewed row, exact If-Match, and session CSRF', async () => {
+    setCsrfToken('session-csrf')
+    const fetchMock = mockFetch(200, { ...stateSnapshot, ...newState })
+    await expect(api.updateAdminWordState('target/id', stateSnapshot, newState)).resolves.toEqual(
+      newState,
+    )
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/api/admin/users/target%2Fid/words/word%2Fid/state',
+      expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: {
+          'If-Match': stateSnapshot.edit_token,
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': 'session-csrf',
+        },
+        body: JSON.stringify({
+          expected: { is_learned: true, is_excluded: false },
+          state: newState,
+        }),
+      }),
+    )
+  })
+
+  it.each([202, 204])('does not confirm a word state update on HTTP %s', async (status) => {
+    const fetchMock = mockFetch(
+      status,
+      status === 202 ? { ...stateSnapshot, ...newState } : undefined,
+    )
+    await expect(api.updateAdminWordState('target', stateSnapshot, newState)).rejects.toMatchObject(
+      {
+        status,
+        message: 'word_state_unconfirmed',
+      },
+    )
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['wrong word', { id: 'other' }],
+    ['different edit token', { edit_token: '"word/id:5"' }],
+    ['unchanged learned flag', { is_learned: true }],
+    ['unchanged excluded flag', { is_excluded: false }],
+    ['non-boolean flag', { is_learned: 0 }],
+    ['missing flag', { is_excluded: undefined }],
+  ])('does not confirm HTTP 200 with %s', async (_, override) => {
+    const fetchMock = mockFetch(200, { ...stateSnapshot, ...newState, ...override })
+    await expect(api.updateAdminWordState('target', stateSnapshot, newState)).rejects.toThrow(
+      'word_state_unconfirmed',
+    )
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('reads and resets the scoped admin progress using the exact token and CSRF', async () => {
     setCsrfToken('session-csrf')
     const snapshot = { progress: 13, schedule: null, reset_token: 'read-token' }
