@@ -6,10 +6,11 @@ from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import delete, insert, literal, select, update
+from sqlalchemy import delete, insert, literal, select, text, update
 from sqlalchemy.exc import OperationalError
 
 from lexicona.application.accounts import create_account, lookup_login
+from lexicona.application.tags import owns_tags
 from lexicona.domain.progress import Difficulty
 from lexicona.infrastructure.db import utcnow
 from lexicona.infrastructure.models import AuthSession, User, new_id
@@ -278,6 +279,7 @@ async def me(auth: CurrentAuth) -> SessionOut:
 async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOut:
     fields = body.model_fields_set
     preference_write = bool(fields & PREFERENCE_FIELDS)
+    tag_ids = body.training.tag_ids if body.training is not None else []
     for _attempt in range(_PREFERENCE_ATTEMPTS):
         await db.rollback()
         await db.refresh(auth.user)
@@ -300,6 +302,11 @@ async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOu
             values["preferences_revision"] = revision + 1
             conditions.append(User.preferences_revision == revision)
         try:
+            if tag_ids:
+                # Serialize the reference check and save with tag deletion.
+                await db.execute(text("BEGIN IMMEDIATE"))
+                if not await owns_tags(db, user_id, tag_ids):
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
             result = await db.execute(update(User).where(*conditions).values(**values))
         except OperationalError:
             await db.rollback()

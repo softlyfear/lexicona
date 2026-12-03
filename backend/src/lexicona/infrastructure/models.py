@@ -159,6 +159,24 @@ class Tag(Base):
     normalized_name: Mapped[str] = mapped_column(Text)
 
 
+AdminTagAction = Literal["create", "rename", "delete"]
+
+
+class AdminTagAudit(Base):
+    __tablename__ = "admin_tag_audit"
+    __table_args__ = (
+        CheckConstraint("action IN ('create', 'rename', 'delete')", name="admin_tag_audit_action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Historical IDs remain recorded after deletion of the tag or account.
+    actor_id: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(32))
+    tag_id: Mapped[str] = mapped_column(String(32))
+    action: Mapped[AdminTagAction] = mapped_column(String(6))
+
+
 class WordTag(Base):
     __tablename__ = "word_tags"
     __table_args__ = (

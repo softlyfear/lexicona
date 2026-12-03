@@ -196,6 +196,13 @@ sections, and commits a content-free `preferences_update` audit event.
 The admin form does not load or play another account's voices. It preserves
 stored voice identifiers when editing other speech settings.
 
+The admin Tags tab uses the selected account's tag projection. Create and
+rename share the existing NFC/whitespace and casefold rules. Rename keeps tag
+IDs and advances the edit revision of linked words. Delete requires that the
+tag is not linked to any word or selected in saved training preferences.
+Rename and delete compare the original name in the request body; writes and
+content-free tag audit events commit together.
+
 ## Business data console — architecture and roadmap
 
 The updated user approval covers administrative access to supported business

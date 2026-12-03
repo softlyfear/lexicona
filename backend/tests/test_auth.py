@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from lexicona.infrastructure.db import utcnow
 from lexicona.infrastructure.models import AuthSession, User
-from tests.conftest import PASSWORD, Client
+from tests.conftest import PASSWORD, Client, add_word
 
 
 async def test_login_sets_http_only_cookie(
@@ -217,7 +217,7 @@ TRAINING = {
     "purpose": "scheduled",
     "include_new": False,
     "size": 25,
-    "tag_ids": ["b", "a", "a"],
+    "tag_ids": [],
     "progress_min": 0,
     "progress_max": 100,
     "order": "created_asc",
@@ -297,10 +297,13 @@ async def test_preferences_merge_per_account(alice: Client, bob: Client, app: ob
         "training_auto_check": False,
     }
 
-    trained = await alice.put("/api/auth/settings", json={"training": TRAINING})
+    tagged = await add_word(alice, "bird", "птица", tags=["a", "b"])
+    first, second = sorted(tag["id"] for tag in tagged["tags"])
+    training = {**TRAINING, "tag_ids": [second, first, first]}
+    trained = await alice.put("/api/auth/settings", json={"training": training})
     assert trained.status_code == 200
     prefs = trained.json()["preferences"]
-    assert prefs["training"]["tag_ids"] == ["a", "b"]
+    assert prefs["training"]["tag_ids"] == [first, second]
     assert prefs["training"]["mode"] == "input"
     assert prefs["speech"]["speak_ru"] is False
     assert trained.json()["difficulty"] == "medium"
@@ -329,7 +332,7 @@ async def test_preferences_merge_per_account(alice: Client, bob: Client, app: ob
     assert kept["preferences"]["training"]["include_learned"] is False
     assert kept["preferences"]["speech"]["rate"] == 1
     learned = await alice.put(
-        "/api/auth/settings", json={"training": {**TRAINING, "include_learned": True}}
+        "/api/auth/settings", json={"training": {**training, "include_learned": True}}
     )
     assert learned.status_code == 200
     assert learned.json()["preferences"]["training"]["include_learned"] is True
@@ -385,6 +388,8 @@ async def test_overlapping_preference_writes_keep_both_sections(alice: Client) -
     started = asyncio.Event()
     release = asyncio.Event()
     entered = 0
+    word = await add_word(alice, "bird", "птица", tags=["study"])
+    tag_id = word["tags"][0]["id"]
 
     async def hold() -> None:
         nonlocal entered
@@ -397,7 +402,9 @@ async def test_overlapping_preference_writes_keep_both_sections(alice: Client) -
     try:
         speech_task = asyncio.create_task(alice.put("/api/auth/settings", json={"speech": SPEECH}))
         await asyncio.wait_for(started.wait(), timeout=2)
-        trained = await alice.put("/api/auth/settings", json={"training": TRAINING})
+        trained = await alice.put(
+            "/api/auth/settings", json={"training": {**TRAINING, "tag_ids": [tag_id]}}
+        )
         assert trained.status_code == 200
         assert trained.json()["preferences"]["training"]["mode"] == "input"
         assert trained.json()["preferences"]["speech"] is None
@@ -409,7 +416,7 @@ async def test_overlapping_preference_writes_keep_both_sections(alice: Client) -
 
     assert speech.status_code == 200
     assert speech.json()["preferences"]["speech"]["en_locale"] == "en-AU"
-    assert speech.json()["preferences"]["training"]["tag_ids"] == ["a", "b"]
+    assert speech.json()["preferences"]["training"]["tag_ids"] == [tag_id]
     assert speech.json()["difficulty"] == "medium"
     saved = (await alice.get("/api/auth/me")).json()["user"]
     assert saved["preferences"]["speech"]["en_locale"] == "en-AU"
