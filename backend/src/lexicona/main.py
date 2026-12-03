@@ -19,6 +19,7 @@ from lexicona.infrastructure.security import LoginThrottle
 from lexicona.interfaces.http.deps import Db
 from lexicona.interfaces.http.routers import (
     admin,
+    admin_training,
     admin_words,
     auth,
     dictionary,
@@ -96,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api.include_router(auth.router)
     api.include_router(admin.router)
+    api.include_router(admin_training.router)
     api.include_router(admin_words.router)
     api.include_router(words.router)
     api.include_router(dictionary.router)
