@@ -8,8 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
+from lexicona.application.tags import owns_tags
 from lexicona.domain.progress import Difficulty
-from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, Tag, User
+from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
 from lexicona.infrastructure.security import (
     LoginThrottle,
     hash_password_limited,
@@ -211,11 +212,12 @@ async def update_preferences(
         revision, stored = await _stored_preferences(db, user_id)
         if revision != body.revision:
             raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "preferences_changed")
-        if body.training is not None and body.training.tag_ids:
-            ids = body.training.tag_ids
-            owned = await db.scalars(select(Tag.id).where(Tag.owner_id == user_id, Tag.id.in_(ids)))
-            if set(owned) != set(ids):
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
+        if (
+            body.training is not None
+            and body.training.tag_ids
+            and not await owns_tags(db, user_id, body.training.tag_ids)
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
 
         document = body.apply_to(preference_document(stored))
         revision += 1

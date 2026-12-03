@@ -17,6 +17,53 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('sends admin tag names and exact preconditions only in CSRF-protected bodies', async () => {
+    setCsrfToken('session-csrf')
+    const snapshot = { id: 'tag/id', name: 'Исходный Тег' }
+    const updated = { ...snapshot, name: 'новый тег' }
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(snapshot), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(updated), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.createAdminTag('target/id', snapshot.name)).resolves.toEqual(snapshot)
+    await expect(api.renameAdminTag('target/id', snapshot, updated.name)).resolves.toEqual(updated)
+    await expect(api.deleteAdminTag('target/id', updated)).resolves.toBeUndefined()
+    const base = '/api/admin/users/target%2Fid/tags'
+    const headers = { 'X-CSRF-Token': 'session-csrf', 'Content-Type': 'application/json' }
+    expect(fetchMock.mock.calls).toEqual([
+      [
+        base,
+        expect.objectContaining({
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ name: snapshot.name }),
+        }),
+      ],
+      [
+        `${base}/tag%2Fid`,
+        expect.objectContaining({
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ name: updated.name, expected_name: snapshot.name }),
+        }),
+      ],
+      [
+        `${base}/tag%2Fid/delete`,
+        expect.objectContaining({
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ expected_name: updated.name }),
+        }),
+      ],
+    ])
+  })
+
   it('posts the exact bulk intent with the session CSRF and a fresh UUID', async () => {
     setCsrfToken('session-csrf')
     const fetchMock = vi

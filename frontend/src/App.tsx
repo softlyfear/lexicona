@@ -4,6 +4,7 @@ import { Layout } from './components/Layout'
 import ui from './components/ui.module.css'
 import { AccountPage } from './pages/AccountPage'
 import { AdminRoute } from './pages/AdminRoute'
+import { AdminTagsPage } from './pages/AdminTagsPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
 import { AdminWordsPage } from './pages/AdminWordsPage'
 import { useAdminConnection } from './pages/adminAccess'
@@ -97,6 +98,7 @@ export function App() {
                 >
                   <Route path="users" element={<AdminUsersPage />} />
                   <Route path="words" element={<AdminWordsPage />} />
+                  <Route path="tags" element={<AdminTagsPage />} />
                 </Route>
               )}
               <Route

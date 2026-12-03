@@ -5,6 +5,13 @@ import { isCurrentAdminSession, refreshAdminSession, revokeLocalSession } from '
 
 export const ADMIN_REVALIDATE_MS = 30_000
 
+export const adminReadOptions = {
+  gcTime: 0,
+  networkMode: 'always',
+  refetchOnReconnect: false,
+  retry: false,
+} as const
+
 export type AdminActor = { userId: string; revision: number; sessionGeneration: number }
 
 export const isOnline = () => navigator.onLine
@@ -31,7 +38,9 @@ export function useAdminActor() {
 }
 
 // Reads are abortable; a sent write may still commit after this view has been discarded.
-export function useAdminScope(area: 'admin-users' | 'admin-words' | 'admin-preferences') {
+export function useAdminScope(
+  area: 'admin-users' | 'admin-words' | 'admin-preferences' | 'admin-tags',
+) {
   const actor = useAdminActor()
   const { revision, userId, sessionGeneration } = actor
   const scopeId = useId()
