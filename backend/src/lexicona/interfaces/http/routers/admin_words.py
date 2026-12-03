@@ -1,7 +1,10 @@
+import json
 import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -17,9 +20,11 @@ from lexicona.infrastructure.models import (
     AdminTagAudit,
     AdminWordAction,
     AdminWordAudit,
+    AdminWordProgressAudit,
     Tag,
     User,
     Word,
+    WordProgress,
     WordTag,
 )
 from lexicona.interfaces.http.deps import AppSettings, Db, current_auth
@@ -60,6 +65,35 @@ class AdminWordOut(WordOut):
 class AdminWordPage(BaseModel):
     items: list[AdminWordOut]
     next_offset: int | None
+
+
+class AdminWordScheduleOut(BaseModel):
+    stage: int
+    has_review: bool
+    due_at: datetime | None
+    last_review_at: datetime | None
+    success_streak: int
+    review_count: int
+    lapse_count: int
+
+
+class AdminWordProgressOut(BaseModel):
+    progress: int
+    schedule: AdminWordScheduleOut | None
+    reset_token: str
+
+
+class AdminWordProgressResetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reset_token: Annotated[str, Field(min_length=1, max_length=128)]
+    confirm: StrictBool
+
+    @field_validator("confirm")
+    @classmethod
+    def require_confirmation(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("reset must be confirmed")
+        return value
 
 
 class AdminTagIn(BaseModel):
@@ -278,6 +312,69 @@ async def get_word(
 ) -> AdminWordOut:
     async with _scope(request, settings, db, user_id):
         return await _word_out(db, await words.owned_word(db, user_id, word_id))
+
+
+def _progress_out(word: Word, schedule: WordProgress | None) -> AdminWordProgressOut:
+    # This is an opaque precondition, not an authorization credential.
+    snapshot = (
+        word.owner_id,
+        word.id,
+        word.content_version,
+        word.training_version,
+        word.progress,
+        schedule.progress_version if schedule is not None else None,
+    )
+    return AdminWordProgressOut(
+        progress=word.progress,
+        schedule=(
+            AdminWordScheduleOut(
+                stage=schedule.stage,
+                has_review=schedule.has_review,
+                due_at=schedule.due_at.replace(tzinfo=UTC) if schedule.due_at else None,
+                last_review_at=(
+                    schedule.last_review_at.replace(tzinfo=UTC) if schedule.last_review_at else None
+                ),
+                success_streak=schedule.success_streak,
+                review_count=schedule.review_count,
+                lapse_count=schedule.lapse_count,
+            )
+            if schedule is not None
+            else None
+        ),
+        reset_token=sha256(json.dumps(snapshot, separators=(",", ":")).encode()).hexdigest(),
+    )
+
+
+@router.get("/words/{word_id}/progress")
+async def get_word_progress(
+    user_id: str, word_id: str, request: Request, settings: AppSettings, db: Db
+) -> AdminWordProgressOut:
+    async with _scope(request, settings, db, user_id):
+        word = await words.owned_word(db, user_id, word_id)
+        return _progress_out(word, await words.word_schedule(db, word))
+
+
+@router.post("/words/{word_id}/progress/reset")
+async def reset_word_progress(
+    user_id: str,
+    word_id: str,
+    body: AdminWordProgressResetIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> AdminWordProgressOut:
+    async with _scope(request, settings, db, user_id, write=True) as actor_id:
+        word = await words.owned_word(db, user_id, word_id)
+        schedule = await words.word_schedule(db, word)
+        if body.reset_token != _progress_out(word, schedule).reset_token:
+            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "progress_changed")
+        word.training_version += 1
+        schedule = words.reset_word_learning(
+            db, word, schedule, missing_schedule_version=word.training_version
+        )
+        await db.flush()
+        db.add(AdminWordProgressAudit(actor_id=actor_id, target_id=user_id, word_id=word.id))
+        return _progress_out(word, schedule)
 
 
 @router.post("/words", status_code=status.HTTP_201_CREATED)

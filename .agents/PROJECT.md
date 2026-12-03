@@ -203,6 +203,12 @@ tag is not linked to any word or selected in saved training preferences.
 Rename and delete compare the original name in the request body; writes and
 content-free tag audit events commit together.
 
+The admin word progress panel shows the current score and SRS schedule.
+A confirmed reset with its snapshot token zeros score and SRS atomically,
+advances the SRS and eligibility versions, and records a content-free audit
+event. It preserves learned/excluded flags, word content, and completed
+answers; older open online/offline items cannot restore the reset progress.
+
 ## Business data console — architecture and roadmap
 
 The updated user approval covers administrative access to supported business

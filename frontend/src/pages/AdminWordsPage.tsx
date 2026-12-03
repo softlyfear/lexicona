@@ -4,6 +4,7 @@ import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type WordI
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { AdminAccountSelection } from './AdminAccountSelection'
+import { AdminWordProgressPanel } from './AdminWordProgressPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
 import css from './pages.module.css'
@@ -41,10 +42,19 @@ type EditorView = { kind: 'new' } | { kind: 'edit' | 'delete'; wordId: string }
 function AccountWords({ account }: { account: AdminUser }) {
   const [query, setQuery] = useState('')
   const [offsets, setOffsets] = useState([0])
-  const [view, setView] = useState<EditorView>()
+  const [view, setView] = useState<EditorView | { kind: 'progress'; wordId: string }>()
   const [notice, setNotice] = useState<WriteOutcome>()
   const offset = offsets.at(-1) ?? 0
 
+  if (view?.kind === 'progress')
+    return (
+      <AdminWordProgressPanel
+        key={view.wordId}
+        account={account}
+        wordId={view.wordId}
+        close={() => setView(undefined)}
+      />
+    )
   return view ? (
     <AdminWordEditor
       account={account}
@@ -140,7 +150,7 @@ function WordResults({
   pageNumber: number
   previous: () => void
   next: (offset: number) => void
-  open: (kind: 'edit' | 'delete', wordId: string) => void
+  open: (kind: 'edit' | 'delete' | 'progress', wordId: string) => void
 }) {
   const scope = useAdminScope('admin-words')
   const words = useQuery({
@@ -169,6 +179,14 @@ function WordResults({
                   ].join(' · ')}
                 </p>
               </div>
+              <button
+                type="button"
+                className={ui.button}
+                aria-label={`Прогресс: ${word.headword}`}
+                onClick={() => open('progress', word.id)}
+              >
+                Прогресс
+              </button>
               <button
                 type="button"
                 className={ui.button}
