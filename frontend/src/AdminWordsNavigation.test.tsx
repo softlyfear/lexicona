@@ -9,6 +9,7 @@ import {
   setCsrfToken,
   type AdminUser,
   type AdminWord,
+  type AdminWordProgress,
   type Session,
   type Tag,
 } from './api'
@@ -579,3 +580,200 @@ it('probes for role loss while an editor is open and aborts in-flight target rea
   await act(async () => tags.resolve([tag]))
   expect(screen.queryByText(tag.name)).not.toBeInTheDocument()
 })
+
+const initialProgress: AdminWordProgress = {
+  progress: 13,
+  schedule: {
+    stage: 2,
+    has_review: true,
+    due_at: '2026-03-08T10:00:00Z',
+    last_review_at: '2026-03-05T10:00:00Z',
+    success_streak: 2,
+    review_count: 7,
+    lapse_count: 1,
+  },
+  reset_token: 'initial-progress-token',
+}
+const clearedProgress: AdminWordProgress = {
+  progress: 0,
+  schedule: {
+    stage: 0,
+    has_review: false,
+    due_at: null,
+    last_review_at: null,
+    success_streak: 0,
+    review_count: 0,
+    lapse_count: 0,
+  },
+  reset_token: 'cleared-progress-token',
+}
+
+function mockProgress() {
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
+  return vi.spyOn(api, 'getAdminWordProgress').mockResolvedValue(initialProgress)
+}
+
+async function openProgress() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Прогресс: ledger' }))
+  return await screen.findByRole('button', { name: 'Сбросить прогресс' })
+}
+
+it('opens progress by keyboard and sends one reset only after confirming the account, word and loss', async () => {
+  rememberSession(actor)
+  const read = mockProgress()
+  const pending = deferred<AdminWordProgress>()
+  const reset = vi.spyOn(api, 'resetAdminWordProgress').mockReturnValueOnce(pending.promise)
+  const user = userEvent.setup()
+  mountApp()
+  await selectTarget()
+  const open = await screen.findByRole('button', { name: 'Прогресс: ledger' })
+  expect(read).not.toHaveBeenCalled()
+  open.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('heading', { name: 'Прогресс · owner-one' })).toHaveFocus()
+  const button = await screen.findByRole('button', { name: 'Сбросить прогресс' })
+  expect(screen.getByRole('heading', { name: 'ledger' })).toBeVisible()
+  expect(screen.getByText('13%')).toBeVisible()
+  expect(screen.getAllByRole('time').map((time) => time.getAttribute('datetime'))).toEqual([
+    '2026-03-08T10:00:00Z',
+    '2026-03-05T10:00:00Z',
+  ])
+  expect(screen.getByText('Число повторений').nextElementSibling).toHaveTextContent('7')
+  expect(screen.getByText('Ошибки по расписанию').nextElementSibling).toHaveTextContent('1')
+  expect(screen.getByText('Серия успехов').nextElementSibling).toHaveTextContent('2')
+  expect(read).toHaveBeenCalledExactlyOnceWith('one', first.id, expect.any(AbortSignal))
+
+  vi.mocked(window.confirm).mockReturnValueOnce(false)
+  button.focus()
+  await user.keyboard('{Enter}')
+  expect(window.confirm).toHaveBeenCalledWith(
+    expect.stringMatching(/ledger.*owner-one.*расписание.*История ответов сохранится/),
+  )
+  expect(reset).not.toHaveBeenCalled()
+  await user.keyboard('{Enter}')
+  expect(button).toBeDisabled()
+  fireEvent.click(button)
+  expect(reset).toHaveBeenCalledExactlyOnceWith('one', first.id, initialProgress.reset_token)
+  expect(screen.getByText('13%')).toBeVisible()
+  expect(screen.queryByText('0%')).not.toBeInTheDocument()
+  expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
+
+  await act(async () => pending.resolve(clearedProgress))
+  expect(await screen.findByText('Прогресс сброшен.')).toBeVisible()
+  expect(screen.getByText('0%')).toBeVisible()
+  expect(screen.getByText('Число повторений').nextElementSibling).toHaveTextContent('0')
+  expect(screen.queryByRole('button', { name: 'Сбросить прогресс' })).not.toBeInTheDocument()
+  expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toMatch(
+    /progress-token|ledger/,
+  )
+})
+
+it('reads fresh progress after a 412; a second reset requires the new word, token and confirmation', async () => {
+  rememberSession(actor)
+  const fresh = deferred<AdminWordProgress>()
+  const read = mockProgress()
+    .mockResolvedValueOnce(initialProgress)
+    .mockReturnValueOnce(fresh.promise)
+  vi.mocked(api.getAdminWord)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValue({
+      ...first,
+      headword: 'amended',
+    })
+  const reset = vi
+    .spyOn(api, 'resetAdminWordProgress')
+    .mockRejectedValueOnce(new ApiError(412, 'progress_changed'))
+    .mockResolvedValueOnce(clearedProgress)
+  mountApp()
+  await selectTarget()
+  fireEvent.click(await openProgress())
+  expect(await screen.findByRole('alert')).toHaveTextContent('Прогресс изменился')
+  expect(screen.queryByRole('button', { name: 'Сбросить прогресс' })).not.toBeInTheDocument()
+  expect(screen.queryByText('13%')).not.toBeInTheDocument()
+  await act(async () => fresh.resolve({ progress: 26, schedule: null, reset_token: 'fresh' }))
+  expect(await screen.findByText('26%')).toBeVisible()
+  expect(screen.getByText('Расписание повторений отсутствует.')).toBeVisible()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(reset).toHaveBeenCalledOnce()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Сбросить прогресс' }))
+  expect(window.confirm).toHaveBeenLastCalledWith(expect.stringMatching(/amended.*owner-one/))
+  expect(reset).toHaveBeenNthCalledWith(2, 'one', first.id, 'fresh')
+  expect(await screen.findByText('Прогресс сброшен.')).toBeVisible()
+})
+
+it.each([
+  new DOMException('Timed out', 'TimeoutError'),
+  new ApiError(202, 'word_progress_unconfirmed'),
+])(
+  're-reads after an unknown reset outcome without inferring success from a cleared score (%s)',
+  async (error) => {
+    rememberSession(actor)
+    const read = mockProgress()
+      .mockResolvedValueOnce(initialProgress)
+      .mockResolvedValue(clearedProgress)
+    const reset = vi.spyOn(api, 'resetAdminWordProgress').mockRejectedValueOnce(error)
+    mountApp()
+    await selectTarget()
+    fireEvent.click(await openProgress())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить сброс')
+    expect(await screen.findByText('0%')).toBeVisible()
+    expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(reset).toHaveBeenCalledOnce()
+  },
+)
+
+it('re-reads after HTTP 200 returns the old progress and never confirms or repeats the reset', async () => {
+  rememberSession(actor)
+  const read = mockProgress().mockResolvedValue(initialProgress)
+  const post = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(initialProgress))
+  mountApp()
+  await selectTarget()
+  fireEvent.click(await openProgress())
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить сброс')
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
+  expect(
+    post.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/progress/reset') && init?.method === 'POST',
+    ),
+  ).toHaveLength(1)
+})
+
+it.each(['target', 'session', 'offline', 'denial'])(
+  'discards a late reset after the progress scope changes (%s)',
+  async (boundary) => {
+    rememberSession(actor)
+    const read = mockProgress()
+    const pending = deferred<AdminWordProgress>()
+    const reset = vi.spyOn(api, 'resetAdminWordProgress').mockReturnValueOnce(pending.promise)
+    mountApp()
+    await selectTarget()
+    fireEvent.click(await openProgress())
+    expect(reset).toHaveBeenCalledOnce()
+    if (boundary === 'target') {
+      vi.mocked(api.searchAdminWords).mockResolvedValue(page(second))
+      await selectTarget('two')
+      expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
+    } else if (boundary === 'session') {
+      act(() => rememberSession({ ...actor, csrf_token: 'replaced-csrf' }))
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Аккаунт' })).toHaveValue(''))
+    } else if (boundary === 'offline') {
+      setOnline(false)
+      expect(screen.queryByRole('combobox', { name: 'Аккаунт' })).not.toBeInTheDocument()
+    } else {
+      vi.mocked(api.listAdminUsers).mockRejectedValueOnce(new ApiError(403, 'admin_required'))
+      vi.spyOn(api, 'me').mockResolvedValue({ ...actor, user: { ...actor.user, is_admin: false } })
+      fireEvent.focus(window)
+      expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+    }
+
+    await act(async () => pending.resolve(clearedProgress))
+    expect(screen.queryByText('Прогресс · owner-one')).not.toBeInTheDocument()
+    expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
+    expect(read).toHaveBeenCalledOnce()
+    expect(reset).toHaveBeenCalledOnce()
+  },
+)

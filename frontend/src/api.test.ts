@@ -17,6 +17,75 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('reads and resets the scoped admin progress using the exact token and CSRF', async () => {
+    setCsrfToken('session-csrf')
+    const snapshot = { progress: 13, schedule: null, reset_token: 'read-token' }
+    const reset = {
+      progress: 0,
+      reset_token: 'new-token',
+      schedule: {
+        stage: 0,
+        has_review: false,
+        due_at: null,
+        last_review_at: null,
+        success_streak: 0,
+        review_count: 0,
+        lapse_count: 0,
+      },
+    }
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json(reset))
+    vi.stubGlobal('fetch', fetchMock)
+    const { signal } = new AbortController()
+    const path = '/api/admin/users/target%2Fid/words/word%2Fid/progress'
+
+    await expect(api.getAdminWordProgress('target/id', 'word/id', signal)).resolves.toEqual(
+      snapshot,
+    )
+    await expect(
+      api.resetAdminWordProgress('target/id', 'word/id', snapshot.reset_token),
+    ).resolves.toEqual(reset)
+    expect(fetchMock.mock.calls).toEqual([
+      [path, expect.objectContaining({ method: 'GET', credentials: 'same-origin', headers: {} })],
+      [
+        `${path}/reset`,
+        expect.objectContaining({
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-CSRF-Token': 'session-csrf', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reset_token: 'read-token', confirm: true }),
+        }),
+      ],
+    ])
+  })
+
+  it.each([202, 204])('does not confirm a progress reset on HTTP %s', async (status) => {
+    const fetchMock = mockFetch(
+      status,
+      status === 202
+        ? {
+            progress: 0,
+            schedule: null,
+            reset_token: 'not-confirmed',
+          }
+        : undefined,
+    )
+    await expect(api.resetAdminWordProgress('target', 'word', 'token')).rejects.toMatchObject({
+      status,
+      message: 'word_progress_unconfirmed',
+    })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('does not confirm a progress reset with a malformed HTTP 200 projection', async () => {
+    mockFetch(200, { progress: 0, reset_token: 'missing-schedule' })
+    await expect(api.resetAdminWordProgress('target', 'word', 'token')).rejects.toThrow(
+      'invalid_word_progress_response',
+    )
+  })
+
   it('sends admin tag names and exact preconditions only in CSRF-protected bodies', async () => {
     setCsrfToken('session-csrf')
     const snapshot = { id: 'tag/id', name: 'Исходный Тег' }

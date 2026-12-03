@@ -135,6 +135,19 @@ class AdminWordAudit(Base):
     action: Mapped[AdminWordAction] = mapped_column(String(6))
 
 
+class AdminWordProgressAudit(Base):
+    __tablename__ = "admin_word_progress_audit"
+    __table_args__ = (CheckConstraint("action = 'reset'", name="admin_word_progress_audit_action"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Keep historical IDs independently of account and word lifetimes.
+    actor_id: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(32))
+    word_id: Mapped[str] = mapped_column(String(32))
+    action: Mapped[Literal["reset"]] = mapped_column(String(5), default="reset")
+
+
 class WordBulkReceipt(Base):
     __tablename__ = "word_bulk_receipts"
 
