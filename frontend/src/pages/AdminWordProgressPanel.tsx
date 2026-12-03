@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
+import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
-import css from './pages.module.css'
 
 const utcDateTime = new Intl.DateTimeFormat('ru-RU', {
   dateStyle: 'medium',
@@ -22,11 +22,13 @@ function readError(error: unknown) {
     : errorMessage(error)
 }
 
-function resetError(error: unknown) {
+function writeError(error: unknown, resetting: boolean) {
   if (!(error instanceof ApiError) || error.status >= 500 || error.status < 400)
-    return 'Не удалось подтвердить сброс. Проверьте текущее состояние перед повторным действием.'
+    return `Не удалось подтвердить ${resetting ? 'сброс' : 'сохранение прогресса'}. Проверьте текущее состояние перед повторным действием.`
   if (error.status === 412)
-    return 'Прогресс изменился. Проверьте текущее состояние и подтвердите сброс заново.'
+    return resetting
+      ? 'Прогресс изменился. Проверьте текущее состояние и подтвердите сброс заново.'
+      : 'Прогресс изменился. Проверьте текущее значение и заново внесите правку.'
   return readError(error)
 }
 
@@ -43,8 +45,11 @@ export function AdminWordProgressPanel({
   const queryClient = useQueryClient()
   const heading = useRef<HTMLHeadingElement>(null)
   const locked = useRef(false)
-  const [pending, setPending] = useState(false)
-  const [outcome, setOutcome] = useState<{ kind: 'reset' } | { kind: 'error'; message: string }>()
+  const [pending, setPending] = useState<'save' | 'reset'>()
+  const [outcome, setOutcome] = useState<
+    { kind: 'reset' | 'saved' } | { kind: 'error'; message: string }
+  >()
+  const [draft, setDraft] = useState<{ token: string; value: string }>()
   useLayoutEffect(() => heading.current?.focus(), [])
 
   const queryKey = [...scope.key, 'progress', account.id, wordId]
@@ -67,18 +72,30 @@ export function AdminWordProgressPanel({
     },
   })
   const snapshot = progress.data
+  const value =
+    draft && draft.token === snapshot?.state.reset_token
+      ? draft.value
+      : String(snapshot?.state.progress ?? '')
 
-  async function reset() {
+  async function write(kind: 'save' | 'reset') {
     if (
       !snapshot ||
       progress.isFetching ||
       progress.isError ||
-      outcome?.kind === 'reset' ||
+      (kind === 'reset' && outcome?.kind === 'reset') ||
       locked.current ||
       !scope.current()
     )
       return
-    if (
+    const resetting = kind === 'reset'
+    const score = Number(value)
+    if (!resetting) {
+      if (!/^\d+$/.test(value) || !Number.isInteger(score) || score > 100) {
+        setOutcome({ kind: 'error', message: 'Введите целое число от 0 до 100.' })
+        return
+      }
+      if (score === snapshot.state.progress) return
+    } else if (
       !window.confirm(
         `Сбросить прогресс слова «${snapshot.headword}» в аккаунте «${account.login}»? Балл, расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
       )
@@ -86,22 +103,42 @@ export function AdminWordProgressPanel({
       return
 
     locked.current = true
-    setPending(true)
+    setPending(kind)
     setOutcome(undefined)
+    if (!resetting) heading.current?.focus()
     try {
       const state = await scope.run(() =>
-        api.resetAdminWordProgress(account.id, wordId, snapshot.state.reset_token),
+        resetting
+          ? api.resetAdminWordProgress(account.id, wordId, snapshot.state.reset_token)
+          : api.updateAdminWordProgress(account.id, wordId, snapshot.state, score),
       )
       if (!scope.current()) return
-      queryClient.setQueryData(queryKey, { headword: snapshot.headword, state })
-      setOutcome({ kind: 'reset' })
+      setDraft(undefined)
+      if (resetting) {
+        queryClient.setQueryData(queryKey, { headword: snapshot.headword, state })
+        setOutcome({ kind: 'reset' })
+      } else {
+        const fresh = await progress.refetch()
+        if (!scope.current()) return
+        setOutcome(
+          fresh.isSuccess &&
+            fresh.data.state.progress === score &&
+            fresh.data.state.reset_token === state.reset_token
+            ? { kind: 'saved' }
+            : {
+                kind: 'error',
+                message: 'Не удалось подтвердить сохранение прогресса. Проверьте текущее значение.',
+              },
+        )
+      }
     } catch (error) {
       if (!scope.current()) return
-      setOutcome({ kind: 'error', message: resetError(error) })
+      setDraft(undefined)
+      setOutcome({ kind: 'error', message: writeError(error, resetting) })
       await progress.refetch()
     } finally {
       locked.current = false
-      if (scope.current()) setPending(false)
+      if (scope.current()) setPending(undefined)
     }
   }
 
@@ -112,6 +149,7 @@ export function AdminWordProgressPanel({
         Прогресс · {account.login}
       </h2>
       {outcome?.kind === 'reset' && <p role="status">Прогресс сброшен.</p>}
+      {outcome?.kind === 'saved' && <p role="status">Прогресс сохранён.</p>}
       {outcome?.kind === 'error' && (
         <p className={ui.error} role="alert">
           {outcome.message}
@@ -131,50 +169,100 @@ export function AdminWordProgressPanel({
           </div>
         </>
       ) : snapshot ? (
-        <>
+        <section className={`${ui.card} ${dictionary.panel}`} aria-label="Прогресс слова">
           <h3 lang="en">{snapshot.headword}</h3>
-          <dl>
-            <dt>Видимый прогресс</dt>
-            <dd>{snapshot.state.progress}%</dd>
-            {schedule && (
-              <>
+          <p>
+            Видимый прогресс: <strong>{snapshot.state.progress}%</strong>
+          </p>
+          <form
+            aria-label="Изменение видимого прогресса"
+            className={dictionary.toolbar}
+            autoComplete="off"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault()
+              void write('save')
+            }}
+          >
+            <label className={`${ui.field} ${dictionary.score}`}>
+              <span className={ui.label}>Новый балл (0–100)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                className={ui.input}
+                value={value}
+                disabled={Boolean(pending)}
+                onChange={(event) => {
+                  setDraft({ token: snapshot.state.reset_token, value: event.target.value })
+                  if (outcome?.kind !== 'reset') setOutcome(undefined)
+                }}
+              />
+            </label>
+            <button
+              type="submit"
+              className={ui.primary}
+              disabled={Boolean(pending) || value === String(snapshot.state.progress)}
+            >
+              Сохранить балл
+            </button>
+          </form>
+          {schedule ? (
+            <dl className={dictionary.schedule}>
+              <div>
                 <dt>Ступень</dt>
                 <dd>{schedule.stage}</dd>
+              </div>
+              <div>
                 <dt>Были повторения</dt>
                 <dd>{schedule.has_review ? 'Да' : 'Нет'}</dd>
+              </div>
+              <div>
                 <dt>Следующее повторение</dt>
                 <dd>
                   <ScheduleTime value={schedule.due_at} />
                 </dd>
+              </div>
+              <div>
                 <dt>Последнее повторение</dt>
                 <dd>
                   <ScheduleTime value={schedule.last_review_at} />
                 </dd>
+              </div>
+              <div>
                 <dt>Серия успехов</dt>
                 <dd>{schedule.success_streak}</dd>
+              </div>
+              <div>
                 <dt>Число повторений</dt>
                 <dd>{schedule.review_count}</dd>
+              </div>
+              <div>
                 <dt>Ошибки по расписанию</dt>
                 <dd>{schedule.lapse_count}</dd>
-              </>
-            )}
-          </dl>
-          {!schedule && <p>Расписание повторений отсутствует.</p>}
-          {pending && <p role="status">Выполняем сброс…</p>}
-        </>
+              </div>
+            </dl>
+          ) : (
+            <p>Расписание повторений отсутствует.</p>
+          )}
+          {pending && (
+            <p role="status">{pending === 'reset' ? 'Выполняем сброс…' : 'Сохраняем балл…'}</p>
+          )}
+        </section>
       ) : null}
-      <div className={css.actions}>
+      <div className={dictionary.actions}>
         {snapshot && !progress.isFetching && !progress.isError && outcome?.kind !== 'reset' && (
           <button
             type="button"
             className={ui.danger}
-            disabled={pending}
-            onClick={() => void reset()}
+            disabled={Boolean(pending)}
+            onClick={() => void write('reset')}
           >
             Сбросить прогресс
           </button>
         )}
-        <button type="button" className={ui.button} disabled={pending} onClick={close}>
+        <button type="button" className={ui.button} disabled={Boolean(pending)} onClick={close}>
           К списку слов
         </button>
       </div>

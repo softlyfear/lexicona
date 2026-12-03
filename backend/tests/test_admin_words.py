@@ -724,6 +724,13 @@ async def test_training_does_not_stale_edit_token_and_admin_edits_preserve_snaps
 def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
     tmp_path: Path,
 ) -> None:
+    def read_word(db: sqlite3.Connection) -> dict[str, object]:
+        cursor = db.execute("SELECT * FROM words")
+        cursor.row_factory = sqlite3.Row
+        row = cursor.fetchone()
+        assert row is not None
+        return dict(row)
+
     path = tmp_path / "admin-audit.db"
     config = alembic_config(f"sqlite+aiosqlite:///{path}")
     prior = "f2e6a5304b17"
@@ -741,28 +748,31 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
         db.execute("INSERT INTO word_translations VALUES ('t', 'w', 0, 'кот', 'кот')")
         db.execute("INSERT INTO tags VALUES ('g', 'u', 'Name', 'name')")
         db.execute("INSERT INTO word_tags VALUES ('u', 'w', 'g')")
-        word = db.execute("SELECT * FROM words").fetchone()
+        word = read_word(db)
     command.upgrade(config, "head")
     command.check(config)
+    translations = [("t", "w", 0, "кот", "кот")]
+    links = [("u", "w", "g")]
+    event = ("a", "2026-01-01", "a", "u", "w", "delete")
     with sqlite3.connect(path) as db:
         version_before = db.execute("SELECT version_num FROM alembic_version").fetchone()
-        assert db.execute("SELECT * FROM words").fetchone() == (*word, 1)
-        assert db.execute("SELECT * FROM word_translations").fetchall() == [
-            ("t", "w", 0, "кот", "кот")
-        ]
-        assert db.execute("SELECT * FROM word_tags").fetchall() == [("u", "w", "g")]
+        assert read_word(db) == {**word, "edit_revision": 1, "manual_score_revision": 0}
+        assert db.execute("SELECT * FROM word_translations").fetchall() == translations
+        assert db.execute("SELECT * FROM word_tags").fetchall() == links
         assert db.execute("SELECT * FROM admin_word_audit").fetchall() == []
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match="admin_word_audit_action"):
             db.execute(
                 "INSERT INTO admin_word_audit VALUES ('a', '2026-01-01', 'a', 'u', 'w', 'edit')"
             )
-        db.execute(
-            "INSERT INTO admin_word_audit VALUES ('a', '2026-01-01', 'a', 'u', 'w', 'delete')"
-        )
+        db.execute("INSERT INTO admin_word_audit VALUES (?, ?, ?, ?, ?, ?)", event)
+        db.execute("UPDATE words SET manual_score_revision = 7 WHERE id = 'w'")
     with pytest.raises(RuntimeError, match="admin word audit events"):
         command.downgrade(config, prior)
     with sqlite3.connect(path) as db:
-        assert db.execute("SELECT * FROM words").fetchone() == (*word, 1)
-        assert db.execute("SELECT action FROM admin_word_audit").fetchall() == [("delete",)]
+        assert read_word(db) == {**word, "edit_revision": 1, "manual_score_revision": 7}
+        assert db.execute("SELECT * FROM word_translations").fetchall() == translations
+        assert db.execute("SELECT * FROM word_tags").fetchall() == links
+        assert db.execute("SELECT * FROM admin_word_audit").fetchall() == [event]
         assert db.execute("SELECT version_num FROM alembic_version").fetchone() == version_before
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -477,6 +477,7 @@ async function request<T>(
     | 'password-reset'
     | 'word-progress'
     | 'word-state'
+    | 'word-tag'
     | 'training-finish'
     | { tagStatus: 200 | 201 | 204 } = 'json',
   timeoutMs = 20_000,
@@ -490,7 +491,10 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
-    ...(responseType === 'training-finish' || responseType === 'word-state'
+    ...(responseType === 'training-finish' ||
+    responseType === 'word-state' ||
+    responseType === 'word-tag' ||
+    (responseType === 'word-progress' && method === 'PATCH')
       ? { redirect: 'error' }
       : {}),
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -511,6 +515,7 @@ async function request<T>(
   if (
     (responseType === 'word-progress' ||
       responseType === 'word-state' ||
+      responseType === 'word-tag' ||
       responseType === 'training-finish') &&
     response.status !== 200
   ) {
@@ -707,27 +712,39 @@ function validWordSchedule(value: unknown): value is AdminWordSchedule | null {
 async function adminWordProgressRequest(
   userId: string,
   wordId: string,
-  options: { signal: AbortSignal } | { resetToken: string },
+  options:
+    | { signal: AbortSignal }
+    | { resetToken: string }
+    | { snapshot: AdminWordProgress; score: number },
 ): Promise<AdminWordProgress> {
   const path = `${adminWord(userId, wordId)}/progress`
   const result =
-    'resetToken' in options
+    'snapshot' in options
       ? await request<Partial<AdminWordProgress> | null>(
-          'POST',
-          `${path}/reset`,
-          { reset_token: options.resetToken, confirm: true },
-          undefined,
-          undefined,
-          'word-progress',
-        )
-      : await request<Partial<AdminWordProgress> | null>(
-          'GET',
+          'PATCH',
           path,
+          { progress: options.score, reset_token: options.snapshot.reset_token },
           undefined,
           undefined,
-          options.signal,
           'word-progress',
         )
+      : 'resetToken' in options
+        ? await request<Partial<AdminWordProgress> | null>(
+            'POST',
+            `${path}/reset`,
+            { reset_token: options.resetToken, confirm: true },
+            undefined,
+            undefined,
+            'word-progress',
+          )
+        : await request<Partial<AdminWordProgress> | null>(
+            'GET',
+            path,
+            undefined,
+            undefined,
+            options.signal,
+            'word-progress',
+          )
   if (
     typeof result?.progress !== 'number' ||
     !Number.isSafeInteger(result.progress) ||
@@ -738,6 +755,19 @@ async function adminWordProgressRequest(
   )
     throw new Error('invalid_word_progress_response')
   const { progress, schedule, reset_token } = result
+  if ('snapshot' in options) {
+    const previous = options.snapshot.schedule
+    if (
+      progress !== options.score ||
+      (progress !== options.snapshot.progress && reset_token === options.snapshot.reset_token) ||
+      (schedule === null || previous === null
+        ? schedule !== previous
+        : (Object.keys(previous) as (keyof AdminWordSchedule)[]).some(
+            (key) => previous[key] !== schedule[key],
+          ))
+    )
+      throw new Error('word_progress_unconfirmed')
+  }
   if (
     'resetToken' in options &&
     (progress !== 0 ||
@@ -753,6 +783,32 @@ async function adminWordProgressRequest(
   )
     throw new Error('word_progress_unconfirmed')
   return { progress, schedule, reset_token }
+}
+
+async function updateAdminWordTag(userId: string, word: AdminWord, tag: Tag, linked: boolean) {
+  const result = await request<Partial<AdminWord> | null>(
+    'PATCH',
+    `${adminWord(userId, word.id)}/tags/${encodeURIComponent(tag.id)}`,
+    { expected_name: tag.name, linked },
+    undefined,
+    undefined,
+    'word-tag',
+    undefined,
+    { 'If-Match': word.edit_token },
+  )
+  const expected = [...word.tags.filter(({ id }) => id !== tag.id), ...(linked ? [tag] : [])]
+  if (
+    result?.id !== word.id ||
+    !result.edit_token ||
+    typeof result.edit_token !== 'string' ||
+    result.edit_token === word.edit_token ||
+    !Array.isArray(result.tags) ||
+    result.tags.length !== expected.length ||
+    !expected.every(({ id, name }) =>
+      result.tags?.some((candidate) => candidate?.id === id && candidate.name === name),
+    )
+  )
+    throw new Error('word_tag_unconfirmed')
 }
 
 async function updateAdminWordState(userId: string, snapshot: AdminWord, state: AdminWordState) {
@@ -882,7 +938,11 @@ export const api = {
       undefined,
       'password-reset',
     ),
-  searchAdminWords: (userId: string, search: { q: string; offset: number }, signal: AbortSignal) =>
+  searchAdminWords: (
+    userId: string,
+    search: { q: string; offset: number; tag?: { id: string; linked: boolean } },
+    signal: AbortSignal,
+  ) =>
     request<AdminWordPage>(
       'POST',
       `${adminAccount(userId)}/words/search`,
@@ -915,10 +975,17 @@ export const api = {
   getAdminWord: (userId: string, wordId: string, signal: AbortSignal) =>
     request<AdminWord>('GET', adminWord(userId, wordId), undefined, undefined, signal),
   updateAdminWordState,
+  updateAdminWordTag,
   getAdminWordProgress: (userId: string, wordId: string, signal: AbortSignal) =>
     adminWordProgressRequest(userId, wordId, { signal }),
   resetAdminWordProgress: (userId: string, wordId: string, resetToken: string) =>
     adminWordProgressRequest(userId, wordId, { resetToken }),
+  updateAdminWordProgress: (
+    userId: string,
+    wordId: string,
+    snapshot: AdminWordProgress,
+    score: number,
+  ) => adminWordProgressRequest(userId, wordId, { snapshot, score }),
   createAdminWord: (userId: string, word: WordInput) =>
     request<AdminWord>('POST', `${adminAccount(userId)}/words`, word),
   updateAdminWord: (userId: string, snapshot: AdminWord, word: WordInput, confirmReset = false) =>
@@ -1136,7 +1203,7 @@ const MESSAGES: Record<string, string> = {
   tag_not_found: 'Один из выбранных тегов недоступен. Снимите его и повторите поиск.',
   tag_exists: 'Тег с таким именем уже есть.',
   tag_in_use:
-    'Тег используется. Снимите его со слов во вкладке «Слова» и уберите из сохранённых настроек аккаунта.',
+    'Тег используется. Снимите его со слов в панели «Слова тега» и уберите из сохранённых настроек аккаунта.',
   no_matching_words:
     'Нет подходящих слов. Измените или очистите фильтры либо добавьте слова в словарь.',
   no_scheduled_words:

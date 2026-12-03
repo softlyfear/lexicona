@@ -844,6 +844,146 @@ it.each(['target', 'session', 'offline', 'denial'])(
   },
 )
 
+const scoreField = () => screen.getByRole('spinbutton', { name: 'Новый балл (0–100)' })
+const scoreSave = () => screen.getByRole('button', { name: 'Сохранить балл' })
+const scoreForm = () => screen.getByRole('form', { name: 'Изменение видимого прогресса' })
+
+it('validates the integer bound and changes only the visible score on explicit save', async () => {
+  rememberSession(actor)
+  const read = mockProgress().mockResolvedValueOnce(initialProgress).mockResolvedValue(withNewScore)
+  const pending = deferred<AdminWordProgress>()
+  const save = vi.spyOn(api, 'updateAdminWordProgress').mockReturnValueOnce(pending.promise)
+  const reset = vi.spyOn(api, 'resetAdminWordProgress')
+  const user = userEvent.setup()
+  mountApp()
+  await selectTarget()
+  await openProgress()
+  expect(scoreField()).toHaveValue(13)
+  expect(scoreSave()).toBeDisabled()
+  for (const invalid of ['-1', '101', '1.5', '']) {
+    fireEvent.change(scoreField(), { target: { value: invalid } })
+    fireEvent.submit(scoreForm())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Введите целое число от 0 до 100')
+  }
+  await user.type(scoreField(), '100')
+  expect(save).not.toHaveBeenCalled()
+  expect(screen.getByText('13%')).toBeVisible()
+  scoreSave().focus()
+  await user.keyboard('{Enter}')
+  expect(scoreSave()).toBeDisabled()
+  fireEvent.submit(scoreForm())
+  expect(save).toHaveBeenCalledExactlyOnceWith('one', first.id, initialProgress, 100)
+  expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  await act(async () => pending.resolve(withNewScore))
+  expect(await screen.findByText('Прогресс сохранён.')).toBeVisible()
+  expect(screen.getByText('100%')).toBeVisible()
+  expect(scoreField()).toHaveValue(100)
+  expect(scoreSave()).toBeDisabled()
+  expect(screen.getByText('Число повторений').nextElementSibling).toHaveTextContent('7')
+  expect(window.confirm).not.toHaveBeenCalled()
+  expect(reset).not.toHaveBeenCalled()
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('discards a stale score draft and requires a fresh read before another explicit save', async () => {
+  rememberSession(actor)
+  const fresh = { ...initialProgress, progress: 31, reset_token: 'fresh-score-token' }
+  const withZero = { ...fresh, progress: 0, reset_token: 'zero-score-token' }
+  const read = mockProgress()
+    .mockResolvedValueOnce(initialProgress)
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(fresh)
+    .mockResolvedValueOnce(withZero)
+  const save = vi
+    .spyOn(api, 'updateAdminWordProgress')
+    .mockRejectedValueOnce(new ApiError(412, 'progress_changed'))
+    .mockResolvedValueOnce(withZero)
+  mountApp()
+  await selectTarget()
+  await openProgress()
+  fireEvent.change(scoreField(), { target: { value: '41' } })
+  fireEvent.click(scoreSave())
+  expect(await screen.findByText(/Прогресс изменился/)).toBeVisible()
+  const retry = await screen.findByRole('button', { name: 'Повторить загрузку' })
+  expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(save).toHaveBeenCalledExactlyOnceWith('one', first.id, initialProgress, 41)
+  await userEvent.click(retry)
+  await screen.findByText('31%')
+  expect(scoreField()).toHaveValue(31)
+  expect(scoreSave()).toBeDisabled()
+  fireEvent.change(scoreField(), { target: { value: '0' } })
+  fireEvent.click(scoreSave())
+  expect(await screen.findByText('Прогресс сохранён.')).toBeVisible()
+  expect(screen.getByText('0%')).toBeVisible()
+  expect(save).toHaveBeenLastCalledWith('one', first.id, fresh, 0)
+})
+
+it('refetches after a mismatched score response without repeating the PATCH or claiming success', async () => {
+  rememberSession(actor)
+  const read = mockProgress().mockResolvedValueOnce(initialProgress).mockResolvedValue(withNewScore)
+  const patch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(initialProgress))
+  mountApp()
+  await selectTarget()
+  await openProgress()
+  fireEvent.change(scoreField(), { target: { value: '100' } })
+  fireEvent.click(scoreSave())
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Не удалось подтвердить сохранение прогресса',
+  )
+  expect(await screen.findByText('100%')).toBeVisible()
+  expect(screen.queryByText('Прогресс сохранён.')).not.toBeInTheDocument()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(patch).toHaveBeenCalledOnce()
+})
+
+it.each(['different score', 'different snapshot', 'failed read'])(
+  'does not confirm a valid score PATCH with %s on verification',
+  async (failure) => {
+    rememberSession(actor)
+    const read = mockProgress().mockResolvedValueOnce(initialProgress)
+    if (failure === 'failed read') read.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    else
+      read.mockResolvedValueOnce({
+        ...withNewScore,
+        progress: failure === 'different score' ? 62 : 100,
+        reset_token: 'later-score',
+      })
+    const patch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(withNewScore))
+    mountApp()
+    await selectTarget()
+    await openProgress()
+    fireEvent.change(scoreField(), { target: { value: '100' } })
+    fireEvent.click(scoreSave())
+    expect(await screen.findByText(/Не удалось подтвердить сохранение прогресса/)).toBeVisible()
+    expect(screen.queryByText('Прогресс сохранён.')).not.toBeInTheDocument()
+    if (failure === 'failed read') await screen.findByRole('button', { name: 'Повторить загрузку' })
+    else expect(screen.getByText(failure === 'different score' ? '62%' : '100%')).toBeVisible()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(patch).toHaveBeenCalledOnce()
+  },
+)
+
+it('does not apply the completed score response after an account switch', async () => {
+  rememberSession(actor)
+  const read = mockProgress()
+  const write = deferred<AdminWordProgress>()
+  const save = vi.spyOn(api, 'updateAdminWordProgress').mockReturnValueOnce(write.promise)
+  mountApp()
+  await selectTarget()
+  await openProgress()
+  fireEvent.change(scoreField(), { target: { value: '100' } })
+  fireEvent.click(scoreSave())
+  vi.mocked(api.searchAdminWords).mockResolvedValue(page(second))
+  await selectTarget('two')
+  await screen.findByRole('heading', { name: 'harbor' })
+  await act(async () => write.resolve(withNewScore))
+  expect(screen.queryByText('Прогресс сохранён.')).not.toBeInTheDocument()
+  expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  expect(read).toHaveBeenCalledOnce()
+  expect(save).toHaveBeenCalledOnce()
+})
+
 const initialProgress: AdminWordProgress = {
   progress: 13,
   schedule: {
@@ -857,6 +997,7 @@ const initialProgress: AdminWordProgress = {
   },
   reset_token: 'initial-progress-token',
 }
+const withNewScore = { ...initialProgress, progress: 100, reset_token: 'changed-score-token' }
 const clearedProgress: AdminWordProgress = {
   progress: 0,
   schedule: {

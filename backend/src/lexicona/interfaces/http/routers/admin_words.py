@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from lexicona.application import words
 from lexicona.application.tags import TagOut, list_tags, tag_key, tag_name
 from lexicona.application.words import WordIn, WordOut
+from lexicona.domain.progress import MAX_PROGRESS, MIN_PROGRESS
 from lexicona.infrastructure.models import (
     AdminTagAction,
     AdminTagAudit,
@@ -63,11 +64,18 @@ class AdminWordStateIn(BaseModel):
     state: AdminWordFlags
 
 
+class AdminWordSearchTag(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Annotated[str, Field(min_length=1, max_length=32)]
+    linked: StrictBool
+
+
 class AdminWordSearchIn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     q: Annotated[str, Field(max_length=200)] = ""
     offset: Annotated[int, Field(ge=0, le=_SQLITE_MAX_INT)] = 0
     limit: Annotated[int, Field(ge=1, le=100)] = 50
+    tag: AdminWordSearchTag | None = None
 
 
 class AdminWordOut(WordOut):
@@ -95,9 +103,16 @@ class AdminWordProgressOut(BaseModel):
     reset_token: str
 
 
-class AdminWordProgressResetIn(BaseModel):
+class AdminWordProgressPrecondition(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     reset_token: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class AdminWordProgressUpdateIn(AdminWordProgressPrecondition):
+    progress: Annotated[int, Field(ge=MIN_PROGRESS, le=MAX_PROGRESS)]
+
+
+class AdminWordProgressResetIn(AdminWordProgressPrecondition):
     confirm: StrictBool
 
     @field_validator("confirm")
@@ -130,6 +145,10 @@ class AdminTagPrecondition(BaseModel):
 
 class AdminTagRenameIn(AdminTagIn, AdminTagPrecondition):
     pass
+
+
+class AdminWordTagIn(AdminTagPrecondition):
+    linked: StrictBool
 
 
 @asynccontextmanager
@@ -187,7 +206,14 @@ async def search_words(
 ) -> AdminWordPage:
     async with _scope(request, settings, db, user_id):
         rows = await words.list_words(
-            db, user_id, q=body.q, training="all", offset=body.offset, limit=body.limit + 1
+            db,
+            user_id,
+            q=body.q,
+            training="all",
+            tag_ids=[body.tag.id] if body.tag is not None else None,
+            tag_linked=body.tag.linked if body.tag is not None else True,
+            offset=body.offset,
+            limit=body.limit + 1,
         )
         next_offset = body.offset + body.limit if len(rows) > body.limit else None
         page = rows[: body.limit]
@@ -313,6 +339,7 @@ def _progress_out(word: Word, schedule: WordProgress | None) -> AdminWordProgres
         word.content_version,
         word.training_version,
         word.progress,
+        word.manual_score_revision,
         schedule.progress_version if schedule is not None else None,
     )
     return AdminWordProgressOut(
@@ -336,6 +363,15 @@ def _progress_out(word: Word, schedule: WordProgress | None) -> AdminWordProgres
     )
 
 
+def _require_progress_token(
+    word: Word, schedule: WordProgress | None, reset_token: str
+) -> AdminWordProgressOut:
+    snapshot = _progress_out(word, schedule)
+    if reset_token != snapshot.reset_token:
+        raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "progress_changed")
+    return snapshot
+
+
 @router.get("/words/{word_id}/progress")
 async def get_word_progress(
     user_id: str, word_id: str, request: Request, settings: AppSettings, db: Db
@@ -343,6 +379,28 @@ async def get_word_progress(
     async with _scope(request, settings, db, user_id):
         word = await words.owned_word(db, user_id, word_id)
         return _progress_out(word, await words.word_schedule(db, word))
+
+
+@router.patch("/words/{word_id}/progress")
+async def update_word_progress(
+    user_id: str,
+    word_id: str,
+    body: AdminWordProgressUpdateIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> AdminWordProgressOut:
+    async with _scope(request, settings, db, user_id, write=True) as actor_id:
+        word = await words.owned_word(db, user_id, word_id)
+        schedule = await words.word_schedule(db, word)
+        snapshot = _require_progress_token(word, schedule, body.reset_token)
+        if word.progress == body.progress:
+            return snapshot
+        word.progress = body.progress
+        word.manual_score_revision += 1
+        _append_audit(db, actor_id, word, "update")
+        await db.flush()
+        return _progress_out(word, schedule)
 
 
 @router.post("/words/{word_id}/progress/reset")
@@ -357,8 +415,7 @@ async def reset_word_progress(
     async with _scope(request, settings, db, user_id, write=True) as actor_id:
         word = await words.owned_word(db, user_id, word_id)
         schedule = await words.word_schedule(db, word)
-        if body.reset_token != _progress_out(word, schedule).reset_token:
-            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "progress_changed")
+        _require_progress_token(word, schedule, body.reset_token)
         word.training_version += 1
         schedule = words.reset_word_learning(
             db, word, schedule, missing_schedule_version=word.training_version
@@ -397,6 +454,26 @@ async def update_word(
         result = await _word_out(db, word)
         _append_audit(db, actor_id, word, "update")
         return result
+
+
+@router.patch("/words/{word_id}/tags/{tag_id}")
+async def update_word_tag(
+    user_id: str,
+    word_id: str,
+    tag_id: str,
+    body: AdminWordTagIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> AdminWordOut:
+    async with _scope(request, settings, db, user_id, write=True) as actor_id:
+        word = await words.owned_word(db, user_id, word_id)
+        tag = await _tag_to_change(db, user_id, tag_id, body.expected_name)
+        _require_edit_token(request, word)
+        if await words.set_tag_membership(db, word, tag.id, body.linked):
+            _append_audit(db, actor_id, word, "update")
+            await db.flush()
+        return await _word_out(db, word)
 
 
 @router.patch("/words/{word_id}/state")
