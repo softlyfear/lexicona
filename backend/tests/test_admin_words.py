@@ -29,6 +29,7 @@ from tests.test_srs import get_progress, progress_tuple, start
 
 BASE = "/api/admin/users"
 CAT = {"headword": "cat", "translations": ["кот"]}
+ACTIVE_FLAGS = {"is_learned": False, "is_excluded": False}
 
 
 @pytest.fixture
@@ -76,6 +77,12 @@ def check(response: Response, status: int, detail: str | None = None) -> None:
         ("GET", "/words/{word}", {}, False),
         ("POST", "/words", {"json": CAT}, True),
         ("PUT", "/words/{word}", {"json": {"word": CAT}}, True),
+        (
+            "PATCH",
+            "/words/{word}/state",
+            {"json": {"expected": ACTIVE_FLAGS, "state": {**ACTIVE_FLAGS, "is_learned": True}}},
+            True,
+        ),
         ("DELETE", "/words/{word}", {}, True),
     ],
 )
@@ -425,6 +432,7 @@ async def test_one_token_allows_only_one_concurrent_update(
 
 
 @pytest.mark.parametrize(("demote", "expected"), [(True, 403), (False, 401)])
+@pytest.mark.parametrize("endpoint", ["create", "state"])
 async def test_live_write_auth_runs_after_prior_demotion_or_revocation_commits(
     app: FastAPI,
     operator: Client,
@@ -432,9 +440,23 @@ async def test_live_write_auth_runs_after_prior_demotion_or_revocation_commits(
     monkeypatch: pytest.MonkeyPatch,
     demote: bool,
     expected: int,
+    endpoint: str,
 ) -> None:
     target = await selected(alice)
     actor_id = await account(operator)
+    if endpoint == "state":
+        word = await add_word(alice, "cat", "кот")
+        path = f"{target}/words/{word['id']}"
+        initial = (await operator.get(path)).json()
+        request = operator.patch(
+            path + "/state",
+            headers={"If-Match": initial["edit_token"]},
+            json={"expected": ACTIVE_FLAGS, "state": {**ACTIVE_FLAGS, "is_learned": True}},
+        )
+        expected_words = [word]
+    else:
+        request = operator.post(f"{target}/words", json=CAT)
+        expected_words = []
     database: Database = app.state.db
     lock_attempted = asyncio.Event()
     execute = AsyncSession.execute
@@ -460,7 +482,7 @@ async def test_live_write_auth_runs_after_prior_demotion_or_revocation_commits(
             await writer.execute(delete(AuthSession).where(AuthSession.user_id == actor_id))
         monkeypatch.setattr(AsyncSession, "execute", observe_lock)
         monkeypatch.setattr(admin_scope, "current_auth", observe_auth)
-        pending = asyncio.create_task(operator.post(f"{target}/words", json=CAT))
+        pending = asyncio.create_task(request)
         try:
             await asyncio.wait_for(lock_attempted.wait(), timeout=3)
             assert auth_calls == 0
@@ -470,7 +492,7 @@ async def test_live_write_auth_runs_after_prior_demotion_or_revocation_commits(
 
     assert auth_calls == 1
     check(response, expected, "admin_required" if demote else "not_authenticated")
-    assert (await alice.get("/api/words")).json() == []
+    assert (await alice.get("/api/words")).json() == expected_words
     assert await audit(database) == []
 
 

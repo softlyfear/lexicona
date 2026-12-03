@@ -10,6 +10,7 @@ import {
   type AdminUser,
   type AdminWord,
   type AdminWordProgress,
+  type AdminWordState,
   type Session,
   type Tag,
 } from './api'
@@ -115,6 +116,19 @@ async function selectTarget(id = 'one') {
 async function edit() {
   fireEvent.click(await screen.findByRole('button', { name: 'Изменить: ledger' }))
   return await screen.findByRole('textbox', { name: /Слово или выражение/ })
+}
+
+function spyOnPersonalWordCalls() {
+  return [
+    vi.spyOn(api, 'listWords'),
+    vi.spyOn(api, 'listTags'),
+    vi.spyOn(api, 'lookupDictionary'),
+    vi.spyOn(api, 'generateTranscription'),
+    vi.spyOn(api, 'generateTranslations'),
+    vi.spyOn(api, 'generateExample'),
+    vi.spyOn(api, 'listSpeechVoices'),
+    vi.spyOn(api, 'synthesizeSpeech'),
+  ]
 }
 
 beforeEach(() => {
@@ -277,16 +291,7 @@ it('creates manually with target-only tags and reports the server duplicate with
     .spyOn(api, 'createAdminWord')
     .mockRejectedValueOnce(new ApiError(409, 'word_exists'))
     .mockResolvedValueOnce(first)
-  const personal = [
-    vi.spyOn(api, 'listWords'),
-    vi.spyOn(api, 'listTags'),
-    vi.spyOn(api, 'lookupDictionary'),
-    vi.spyOn(api, 'generateTranscription'),
-    vi.spyOn(api, 'generateTranslations'),
-    vi.spyOn(api, 'generateExample'),
-    vi.spyOn(api, 'listSpeechVoices'),
-    vi.spyOn(api, 'synthesizeSpeech'),
-  ]
+  const personal = spyOnPersonalWordCalls()
   mountApp()
   await selectTarget()
   fireEvent.click(screen.getByRole('button', { name: 'Добавить слово' }))
@@ -339,11 +344,14 @@ it('retries a failed target read explicitly and signs out after a live session d
   expect(screen.queryByRole('combobox', { name: 'Аккаунт' })).not.toBeInTheDocument()
 })
 
-it('confirms only the server-detected semantic reset, keeps the same token, and prevents repeated submits', async () => {
+it('edits a phrase and IPA manually, confirming the server-detected reset with the same token', async () => {
   rememberSession(actor)
   vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
   const snapshot = { ...first, edit_token: '"word-a:4"' }
   vi.spyOn(api, 'getAdminWord').mockResolvedValue(snapshot)
+  const personal = spyOnPersonalWordCalls()
+  const headword = 'keep a detailed ledger'
+  const transcription = '/kiːp ə ˈdiːteɪld ˈledʒə/'
   const confirmed = deferred<AdminWord>()
   const update = vi
     .spyOn(api, 'updateAdminWord')
@@ -354,6 +362,10 @@ it('confirms only the server-detected semantic reset, keeps the same token, and 
   await selectTarget()
   const word = await edit()
   expect(word).toHaveValue('ledger')
+  fireEvent.change(word, { target: { value: headword } })
+  const ipa = screen.getByRole('textbox', { name: 'Транскрипция' })
+  expect(ipa).toHaveValue(snapshot.transcription)
+  fireEvent.change(ipa, { target: { value: transcription } })
   fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
     target: { value: 'журнал' },
   })
@@ -369,17 +381,23 @@ it('confirms only the server-detected semantic reset, keeps the same token, and 
   fireEvent.click(save)
   await waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   const draft = expect.objectContaining({
+    headword,
+    transcription,
     translations: ['журнал'],
-    transcription_dialect: 'UK',
+    transcription_dialect: null,
     source_refs: [],
   })
+  expect(update).toHaveBeenNthCalledWith(1, 'one', snapshot, draft)
   expect(update).toHaveBeenNthCalledWith(2, 'one', snapshot, draft)
   expect(update).toHaveBeenNthCalledWith(3, 'one', snapshot, draft, true)
   expect(save).toBeDisabled()
   fireEvent.submit(screen.getByRole('form', { name: 'Слово' }))
   expect(update).toHaveBeenCalledTimes(3)
-  await act(async () => confirmed.resolve(first))
+  vi.mocked(api.searchAdminWords).mockResolvedValue(page({ ...first, headword, transcription }))
+  await act(async () => confirmed.resolve({ ...first, headword, transcription }))
   expect(await screen.findByText('Слово сохранено.')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: headword })).toBeVisible()
+  for (const call of personal) expect(call).not.toHaveBeenCalled()
 })
 
 it('requires a new review after 412 rather than replaying a draft with the refreshed token', async () => {
@@ -580,6 +598,251 @@ it('probes for role loss while an editor is open and aborts in-flight target rea
   await act(async () => tags.resolve([tag]))
   expect(screen.queryByText(tag.name)).not.toBeInTheDocument()
 })
+
+function stateForm() {
+  const form = screen.getByRole('form', { name: 'Статус обучения' })
+  const panel = within(form)
+  return {
+    form,
+    learned: panel.getByRole('checkbox', { name: 'Выучено' }),
+    excluded: panel.getByRole('checkbox', { name: 'Исключено из обучения' }),
+    save: panel.getByRole('button', { name: 'Сохранить статус обучения' }),
+  }
+}
+
+it('saves reviewed flags separately by keyboard, without submitting or discarding the content draft', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const detail = vi.spyOn(api, 'getAdminWord').mockResolvedValueOnce(first)
+  const pending = deferred<AdminWordState>()
+  const patch = vi.spyOn(api, 'updateAdminWordState').mockReturnValueOnce(pending.promise)
+  const put = vi.spyOn(api, 'updateAdminWord').mockResolvedValue(first)
+  const user = userEvent.setup()
+  mountApp()
+  await selectTarget()
+  const word = await edit()
+  fireEvent.change(word, { target: { value: 'amended' } })
+  const { form, learned, excluded, save } = stateForm()
+  expect(form).toHaveTextContent('«ledger» · owner-one')
+  expect(learned).toBeChecked()
+  expect(excluded).toBeChecked()
+  expect(save).toBeDisabled()
+  act(() => learned.focus())
+  await user.keyboard(' ')
+  await user.tab()
+  expect(excluded).toHaveFocus()
+  await user.keyboard(' ')
+  await user.tab()
+  expect(save).toHaveFocus()
+  await user.keyboard('{Enter}')
+  fireEvent.submit(form)
+  fireEvent.submit(screen.getByRole('form', { name: 'Слово' }))
+  const state = { is_learned: false, is_excluded: false }
+  expect(patch).toHaveBeenCalledExactlyOnceWith('one', first, state)
+  expect(save).toBeDisabled()
+  expect(screen.getByText('Сохраняем изменение…')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  expect(window.confirm).not.toHaveBeenCalled()
+  detail.mockResolvedValueOnce({ ...first, ...state })
+  await act(async () => pending.resolve(state))
+  expect(await screen.findByText('Статус обучения сохранён.')).toBeVisible()
+  expect(learned).not.toBeChecked()
+  expect(excluded).not.toBeChecked()
+  expect(save).toBeDisabled()
+  expect(word).toHaveValue('amended')
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByText('Слово сохранено.')).toBeVisible()
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    'one',
+    { ...first, ...state },
+    expect.objectContaining({ headword: 'amended' }),
+  )
+})
+
+it('refreshes both flags after a 412 without replaying, including when If-Match is unchanged', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const fresh = { ...first, is_excluded: false }
+  const state = { is_learned: false, is_excluded: false }
+  const detail = vi
+    .spyOn(api, 'getAdminWord')
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(fresh)
+    .mockResolvedValue({ ...first, ...state })
+  const patch = vi
+    .spyOn(api, 'updateAdminWordState')
+    .mockRejectedValueOnce(new ApiError(412, 'word_changed'))
+    .mockResolvedValueOnce(state)
+  mountApp()
+  await selectTarget()
+  await edit()
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  expect(await screen.findByText(/Слово или статус изменились/)).toBeVisible()
+  await waitFor(() => expect(stateForm().excluded).not.toBeChecked())
+  expect(stateForm().learned).toBeChecked()
+  expect(stateForm().save).toBeDisabled()
+  expect(screen.queryByText('Статус обучения сохранён.')).not.toBeInTheDocument()
+  expect(detail).toHaveBeenCalledTimes(2)
+  expect(patch).toHaveBeenCalledExactlyOnceWith('one', first, {
+    is_learned: false,
+    is_excluded: true,
+  })
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  expect(await screen.findByText('Статус обучения сохранён.')).toBeVisible()
+  expect(patch).toHaveBeenCalledTimes(2)
+  expect(patch).toHaveBeenLastCalledWith('one', fresh, state)
+})
+
+it('requires a new review of content if reconciliation reads a newer edit token', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  vi.spyOn(api, 'getAdminWord')
+    .mockResolvedValueOnce(first)
+    .mockResolvedValue({ ...first, headword: 'amended', edit_token: '"word-a:2"' })
+  vi.spyOn(api, 'updateAdminWordState').mockRejectedValueOnce(new ApiError(412, 'word_changed'))
+  const put = vi.spyOn(api, 'updateAdminWord')
+  mountApp()
+  await selectTarget()
+  await edit()
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  const reload = await screen.findByRole('button', { name: /Загрузить текущую версию/ })
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+  fireEvent.submit(screen.getByRole('form', { name: 'Слово' }))
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.click(reload)
+  expect(await screen.findByRole('textbox', { name: /Слово или выражение/ })).toHaveValue('amended')
+  expect(stateForm().save).toBeDisabled()
+})
+
+it('does not confirm or repeat a PATCH when the next GET shows the old flags', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const detail = vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ ...first, is_learned: false }))
+  mountApp()
+  await selectTarget()
+  const word = await edit()
+  fireEvent.change(word, { target: { value: 'unsaved phrase' } })
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Не удалось подтвердить изменение статуса',
+  )
+  expect(detail).toHaveBeenCalledTimes(2)
+  expect(stateForm().learned).toBeChecked()
+  expect(word).toHaveValue('unsaved phrase')
+  expect(screen.queryByText('Статус обучения сохранён.')).not.toBeInTheDocument()
+  expect(
+    fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/state') && init?.method === 'PATCH',
+    ),
+  ).toHaveLength(1)
+})
+
+it('preserves the content draft when confirmation fails and only retries the read', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const saved = { ...first, is_learned: false }
+  const read = vi
+    .spyOn(api, 'getAdminWord')
+    .mockResolvedValueOnce(first)
+    .mockRejectedValueOnce(new ApiError(503, 'database_busy'))
+    .mockResolvedValue(saved)
+  const post = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(saved))
+  mountApp()
+  await selectTarget()
+  const word = await edit()
+  fireEvent.change(word, { target: { value: 'unsaved phrase' } })
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  expect(await screen.findByText(/Не удалось подтвердить изменение статуса/)).toBeVisible()
+  expect(word).toHaveValue('unsaved phrase')
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  await waitFor(() => expect(stateForm().learned).not.toBeChecked())
+  expect(word).toHaveValue('unsaved phrase')
+  expect(screen.queryByText('Статус обучения сохранён.')).not.toBeInTheDocument()
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(
+    post.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/state') && init?.method === 'PATCH',
+    ),
+  ).toHaveLength(1)
+})
+
+it('reads fresh flags after a mismatched HTTP 200 without confirming or repeating the PATCH', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const detail = vi
+    .spyOn(api, 'getAdminWord')
+    .mockResolvedValueOnce(first)
+    .mockResolvedValue({ ...first, is_learned: false })
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(first))
+  mountApp()
+  await selectTarget()
+  await edit()
+  fireEvent.click(stateForm().learned)
+  fireEvent.click(stateForm().save)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Не удалось подтвердить изменение статуса',
+  )
+  await waitFor(() => expect(stateForm().learned).not.toBeChecked())
+  expect(stateForm().save).toBeDisabled()
+  expect(detail).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('Статус обучения сохранён.')).not.toBeInTheDocument()
+  expect(
+    fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/state') && init?.method === 'PATCH',
+    ),
+  ).toHaveLength(1)
+})
+
+it.each(['target', 'session', 'offline', 'denial'])(
+  'discards a late word state write after %s changes',
+  async (boundary) => {
+    rememberSession(actor)
+    const list = vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+    const detail = vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
+    const pending = deferred<AdminWordState>()
+    const patch = vi.spyOn(api, 'updateAdminWordState').mockReturnValueOnce(pending.promise)
+    mountApp()
+    await selectTarget()
+    await edit()
+    fireEvent.click(stateForm().learned)
+    fireEvent.click(stateForm().save)
+    expect(patch).toHaveBeenCalledOnce()
+
+    if (boundary === 'target') {
+      list.mockResolvedValue(page(second))
+      await selectTarget('two')
+      expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
+    } else if (boundary === 'session') {
+      act(() => rememberSession({ ...actor, csrf_token: 'replaced-csrf' }))
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Аккаунт' })).toHaveValue(''))
+    } else if (boundary === 'offline') {
+      setOnline(false)
+      expect(screen.queryByRole('combobox', { name: 'Аккаунт' })).not.toBeInTheDocument()
+      setOnline(true)
+      expect(await screen.findByRole('combobox', { name: 'Аккаунт' })).toHaveValue('')
+    } else {
+      vi.mocked(api.listAdminUsers).mockRejectedValueOnce(new ApiError(403, 'admin_required'))
+      vi.spyOn(api, 'me').mockResolvedValue({ ...actor, user: { ...actor.user, is_admin: false } })
+      fireEvent.focus(window)
+      expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+    }
+
+    await act(async () => pending.resolve({ is_learned: false, is_excluded: true }))
+    expect(screen.queryByRole('form', { name: 'Статус обучения' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Статус обучения сохранён.')).not.toBeInTheDocument()
+    expect(detail).toHaveBeenCalledOnce()
+    expect(patch).toHaveBeenCalledOnce()
+  },
+)
 
 const initialProgress: AdminWordProgress = {
   progress: 13,

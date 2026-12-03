@@ -130,6 +130,20 @@
   overflow-wrap: anywhere;
 }
 
+.wordState {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wordState legend {
+  padding: 0;
+  font-weight: 600;
+}
+
 .preferenceTags {
   max-height: 12rem;
   overflow: auto;

@@ -160,8 +160,11 @@ class WordOut(BaseModel):
         )
 
 
-async def owned_word(db: AsyncSession, owner_id: str, word_id: str) -> Word:
-    word = await db.scalar(select(Word).where(Word.id == word_id, Word.owner_id == owner_id))
+async def owned_word(db: AsyncSession, owner_id: str, word_id: str, *, fresh: bool = False) -> Word:
+    query = select(Word).where(Word.id == word_id, Word.owner_id == owner_id)
+    if fresh:
+        query = query.execution_options(populate_existing=True)
+    word = await db.scalar(query)
     if word is None:
         raise WordError("word_not_found")
     return word
