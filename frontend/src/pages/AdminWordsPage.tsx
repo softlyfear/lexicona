@@ -1,6 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type WordInput } from '../api'
+import {
+  ApiError,
+  api,
+  errorMessage,
+  type AdminUser,
+  type AdminWord,
+  type AdminWordState,
+  type WordInput,
+} from '../api'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { AdminAccountSelection } from './AdminAccountSelection'
@@ -267,9 +275,12 @@ function EditorSnapshot({
   const locked = useRef(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<{ message: string; review: boolean }>()
+  const [stateDraft, setStateDraft] = useState<AdminWordState>()
+  const [stateNotice, setStateNotice] = useState<{ message: string; error: boolean }>()
+  const detailKey = [...scope.key, 'detail', account.id, wordId]
   const detail = useQuery({
     ...adminReadOptions,
-    queryKey: [...scope.key, 'detail', account.id, wordId],
+    queryKey: detailKey,
     queryFn: ({ signal }) => scope.run(() => api.getAdminWord(account.id, wordId!, signal), signal),
     enabled: wordId !== null,
   })
@@ -280,9 +291,103 @@ function EditorSnapshot({
     enabled: !deleting,
   })
   const snapshot = detail.data
+  const state = stateDraft ?? snapshot
+  const stateChanged =
+    snapshot &&
+    state &&
+    (state.is_learned !== snapshot.is_learned || state.is_excluded !== snapshot.is_excluded)
+  const needsFreshDetail = Boolean(wordId && snapshot && detail.isError)
+
+  async function readCurrent(expectedToken: string) {
+    setStateDraft(undefined)
+    const fresh = await detail.refetch()
+    if (!scope.current() || !fresh.isSuccess) return undefined
+    if (fresh.data.edit_token !== expectedToken) {
+      setFailure({
+        message: 'Содержимое слова изменилось. Загрузите текущую версию без черновика.',
+        review: true,
+      })
+      return undefined
+    }
+    return fresh.data
+  }
+
+  function changeState(flag: keyof AdminWordState, checked: boolean) {
+    if (!state || locked.current || failure?.review || !scope.current()) return
+    setStateNotice(undefined)
+    setStateDraft({ is_learned: state.is_learned, is_excluded: state.is_excluded, [flag]: checked })
+  }
+
+  async function saveState() {
+    if (
+      !snapshot ||
+      !state ||
+      !stateChanged ||
+      detail.isError ||
+      detail.isFetching ||
+      locked.current ||
+      failure?.review ||
+      !scope.current()
+    )
+      return
+    locked.current = true
+    setPending(true)
+    setStateNotice(undefined)
+    const unconfirmed = 'Не удалось подтвердить изменение статуса. Проверьте текущий статус.'
+    try {
+      const saved = await scope.run(() => api.updateAdminWordState(account.id, snapshot, state))
+      if (!scope.current()) return
+      const fresh = await readCurrent(snapshot.edit_token)
+      if (!scope.current()) return
+      const confirmed =
+        fresh?.id === snapshot.id &&
+        fresh.is_learned === saved.is_learned &&
+        fresh.is_excluded === saved.is_excluded
+      setStateNotice(
+        confirmed
+          ? { message: 'Статус обучения сохранён.', error: false }
+          : { message: unconfirmed, error: true },
+      )
+    } catch (error) {
+      if (!scope.current()) return
+      if (error instanceof ApiError && error.status === 403) {
+        reconcile('forbidden')
+        return
+      }
+      const uncertain = !(error instanceof ApiError) || error.status < 400 || error.status >= 500
+      const stale =
+        error instanceof ApiError &&
+        (error.status === 412 ||
+          error.status === 428 ||
+          error.message === 'invalid_word_precondition')
+      setStateNotice({
+        message: uncertain
+          ? unconfirmed
+          : stale
+            ? 'Слово или статус изменились. Проверьте текущий статус.'
+            : error instanceof ApiError && error.status === 404
+              ? 'Аккаунт или слово больше недоступны.'
+              : errorMessage(error),
+        error: true,
+      })
+      if (uncertain || stale || (error instanceof ApiError && error.status === 404)) {
+        await readCurrent(snapshot.edit_token)
+      }
+    } finally {
+      locked.current = false
+      if (scope.current()) setPending(false)
+    }
+  }
 
   async function write(word?: WordInput) {
-    if (locked.current || failure?.review || !scope.current()) return
+    if (
+      locked.current ||
+      detail.isError ||
+      detail.isFetching ||
+      failure?.review ||
+      !scope.current()
+    )
+      return
     locked.current = true
     setPending(true)
     setFailure(undefined)
@@ -352,7 +457,7 @@ function EditorSnapshot({
         {account.login}
       </h2>
       {pending && <p role="status">Сохраняем изменение…</p>}
-      {detail.isError && wordId ? (
+      {detail.isError && wordId && !snapshot ? (
         <ReadError error={detail.error} retry={reload} />
       ) : wordId && !snapshot ? (
         <p role="status">Загружаем слово…</p>
@@ -372,7 +477,7 @@ function EditorSnapshot({
             <button
               type="button"
               className={ui.danger}
-              disabled={pending || failure?.review}
+              disabled={pending || detail.isFetching || needsFreshDetail || failure?.review}
               onClick={() => void write()}
             >
               Подтвердить удаление
@@ -380,17 +485,77 @@ function EditorSnapshot({
           </div>
         </>
       ) : (
-        <WordForm
-          manualOnly
-          word={snapshot}
-          pending={pending || failure?.review === true}
-          error={failure?.message ?? null}
-          availableTags={tags.data ?? []}
-          tagsLoading={tags.isPending}
-          tagsError={tags.isError ? errorMessage(tags.error) : null}
-          onSubmit={(word) => void write(word)}
-          onCancel={close}
+        <>
+          <WordForm
+            manualOnly
+            word={snapshot}
+            pending={pending || detail.isFetching || needsFreshDetail || failure?.review === true}
+            error={failure?.message ?? null}
+            availableTags={tags.data ?? []}
+            tagsLoading={tags.isPending}
+            tagsError={tags.isError ? errorMessage(tags.error) : null}
+            onSubmit={(word) => void write(word)}
+            onCancel={close}
+          />
+          {view.kind === 'edit' && snapshot && state && (
+            <form
+              aria-label="Статус обучения"
+              className={`${ui.card} ${css.form}`}
+              onSubmit={(event) => {
+                event.preventDefault()
+                void saveState()
+              }}
+            >
+              <p>
+                «<span lang="en">{snapshot.headword}</span>» · {account.login}
+              </p>
+              <fieldset
+                className={rows.wordState}
+                disabled={pending || detail.isFetching || needsFreshDetail || failure?.review}
+              >
+                <legend>Статус обучения</legend>
+                <label className={rows.preferenceToggle}>
+                  <input
+                    type="checkbox"
+                    checked={state.is_learned}
+                    onChange={(event) => changeState('is_learned', event.target.checked)}
+                  />
+                  Выучено
+                </label>
+                <label className={rows.preferenceToggle}>
+                  <input
+                    type="checkbox"
+                    checked={state.is_excluded}
+                    onChange={(event) => changeState('is_excluded', event.target.checked)}
+                  />
+                  Исключено из обучения
+                </label>
+                <div>
+                  <button type="submit" className={ui.primary} disabled={!stateChanged}>
+                    Сохранить статус обучения
+                  </button>
+                </div>
+              </fieldset>
+            </form>
+          )}
+        </>
+      )}
+      {snapshot && needsFreshDetail && (
+        <ReadError
+          error={detail.error}
+          retry={() => {
+            if (!locked.current && !detail.isFetching && scope.current())
+              void readCurrent(snapshot.edit_token)
+          }}
         />
+      )}
+      {stateNotice && (
+        <p
+          role={stateNotice.error ? 'alert' : 'status'}
+          className={stateNotice.error ? ui.error : undefined}
+        >
+          {stateNotice.message}
+        </p>
       )}
       {failure?.review && (
         <button type="button" className={ui.button} onClick={reload}>

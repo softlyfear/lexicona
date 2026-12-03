@@ -48,6 +48,21 @@ class AdminWordReplaceIn(BaseModel):
     confirm_reset: StrictBool = False
 
 
+class AdminWordFlags(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_learned: StrictBool
+    is_excluded: StrictBool
+
+    def matches(self, word: Word | WordOut) -> bool:
+        return self.is_learned == word.is_learned and self.is_excluded == word.is_excluded
+
+
+class AdminWordStateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: AdminWordFlags
+    state: AdminWordFlags
+
+
 class AdminWordSearchIn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     q: Annotated[str, Field(max_length=200)] = ""
@@ -381,6 +396,34 @@ async def update_word(
         await db.flush()
         result = await _word_out(db, word)
         _append_audit(db, actor_id, word, "update")
+        return result
+
+
+@router.patch("/words/{word_id}/state")
+async def update_word_state(
+    user_id: str,
+    word_id: str,
+    body: AdminWordStateIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> AdminWordOut:
+    async with _scope(request, settings, db, user_id, write=True) as actor_id:
+        word = await words.owned_word(db, user_id, word_id)
+        _require_edit_token(request, word)
+        if not body.expected.matches(word):
+            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "word_changed")
+        if body.state.is_learned != body.expected.is_learned:
+            await words.set_learned(db, user_id, [word_id], body.state.is_learned)
+        if body.state.is_excluded != body.expected.is_excluded:
+            await words.set_excluded(db, user_id, [word_id], body.state.is_excluded)
+        if body.state != body.expected:
+            _append_audit(db, actor_id, word, "update")
+            await db.flush()
+        # Check persisted flags, not SQLAlchemy's synchronized identity-map values.
+        result = await _word_out(db, await words.owned_word(db, user_id, word_id, fresh=True))
+        if not body.state.matches(result):
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "admin_word_database_error")
         return result
 
 
