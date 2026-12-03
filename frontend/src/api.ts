@@ -206,6 +206,22 @@ export interface AdminWord extends Word {
   edit_token: string
 }
 
+export interface AdminWordSchedule {
+  stage: number
+  has_review: boolean
+  due_at: string | null
+  last_review_at: string | null
+  success_streak: number
+  review_count: number
+  lapse_count: number
+}
+
+export interface AdminWordProgress {
+  progress: number
+  schedule: AdminWordSchedule | null
+  reset_token: string
+}
+
 export interface AdminWordPage {
   items: AdminWord[]
   next_offset: number | null
@@ -436,6 +452,7 @@ async function request<T>(
     | 'created'
     | 'bulk-words'
     | 'password-reset'
+    | 'word-progress'
     | { tagStatus: 200 | 201 | 204 } = 'json',
   timeoutMs = 20_000,
   requestHeaders?: Record<string, string>,
@@ -462,6 +479,9 @@ async function request<T>(
   }
   if (typeof responseType === 'object' && response.status !== responseType.tagStatus) {
     throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
+  }
+  if (responseType === 'word-progress' && response.status !== 200) {
+    throw new ApiError(response.status, 'word_progress_unconfirmed', requestGeneration)
   }
   if (responseType === 'created') {
     if (response.status !== 201) {
@@ -527,6 +547,73 @@ const adminTag = (userId: string, tagId: string) =>
   `${adminTags(userId)}/${encodeURIComponent(tagId)}`
 const adminWord = (userId: string, wordId: string) =>
   `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
+
+function validWordSchedule(value: unknown): value is AdminWordSchedule | null {
+  if (value === null) return true
+  if (!value || typeof value !== 'object') return false
+  const schedule = value as Partial<AdminWordSchedule>
+  const validDate = (date: unknown) =>
+    date === null || (typeof date === 'string' && Number.isFinite(Date.parse(date)))
+  return (
+    typeof schedule.has_review === 'boolean' &&
+    validDate(schedule.due_at) &&
+    validDate(schedule.last_review_at) &&
+    [schedule.stage, schedule.success_streak, schedule.review_count, schedule.lapse_count].every(
+      (count) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0,
+    )
+  )
+}
+
+async function adminWordProgressRequest(
+  userId: string,
+  wordId: string,
+  options: { signal: AbortSignal } | { resetToken: string },
+): Promise<AdminWordProgress> {
+  const path = `${adminWord(userId, wordId)}/progress`
+  const result =
+    'resetToken' in options
+      ? await request<Partial<AdminWordProgress> | null>(
+          'POST',
+          `${path}/reset`,
+          { reset_token: options.resetToken, confirm: true },
+          undefined,
+          undefined,
+          'word-progress',
+        )
+      : await request<Partial<AdminWordProgress> | null>(
+          'GET',
+          path,
+          undefined,
+          undefined,
+          options.signal,
+          'word-progress',
+        )
+  if (
+    typeof result?.progress !== 'number' ||
+    !Number.isSafeInteger(result.progress) ||
+    result.progress < 0 ||
+    typeof result.reset_token !== 'string' ||
+    !result.reset_token ||
+    !validWordSchedule(result.schedule)
+  )
+    throw new Error('invalid_word_progress_response')
+  const { progress, schedule, reset_token } = result
+  if (
+    'resetToken' in options &&
+    (progress !== 0 ||
+      reset_token === options.resetToken ||
+      schedule === null ||
+      schedule.stage !== 0 ||
+      schedule.has_review ||
+      schedule.due_at !== null ||
+      schedule.last_review_at !== null ||
+      schedule.success_streak !== 0 ||
+      schedule.review_count !== 0 ||
+      schedule.lapse_count !== 0)
+  )
+    throw new Error('word_progress_unconfirmed')
+  return { progress, schedule, reset_token }
+}
 
 async function updateAdminAccount(id: string, path: string, body: unknown): Promise<AdminUser> {
   const account = await request<Partial<AdminUser> | null>(
@@ -657,6 +744,10 @@ export const api = {
     ),
   getAdminWord: (userId: string, wordId: string, signal: AbortSignal) =>
     request<AdminWord>('GET', adminWord(userId, wordId), undefined, undefined, signal),
+  getAdminWordProgress: (userId: string, wordId: string, signal: AbortSignal) =>
+    adminWordProgressRequest(userId, wordId, { signal }),
+  resetAdminWordProgress: (userId: string, wordId: string, resetToken: string) =>
+    adminWordProgressRequest(userId, wordId, { resetToken }),
   createAdminWord: (userId: string, word: WordInput) =>
     request<AdminWord>('POST', `${adminAccount(userId)}/words`, word),
   updateAdminWord: (userId: string, snapshot: AdminWord, word: WordInput, confirmReset = false) =>

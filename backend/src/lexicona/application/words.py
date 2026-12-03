@@ -310,6 +310,31 @@ async def word_out(db: AsyncSession, owner_id: str, word: Word) -> WordOut:
     return (await project_words(db, owner_id, [word]))[0]
 
 
+async def word_schedule(db: AsyncSession, word: Word) -> WordProgress | None:
+    return await db.get(WordProgress, {"owner_id": word.owner_id, "word_id": word.id})
+
+
+def reset_word_learning(
+    db: AsyncSession, word: Word, schedule: WordProgress | None, *, missing_schedule_version: int
+) -> WordProgress:
+    word.progress = 0
+    if schedule is None:
+        schedule = WordProgress(
+            owner_id=word.owner_id, word_id=word.id, progress_version=missing_schedule_version
+        )
+        db.add(schedule)
+    else:
+        schedule.progress_version += 1
+    schedule.stage = 0
+    schedule.has_review = False
+    schedule.due_at = None
+    schedule.last_review_at = None
+    schedule.success_streak = 0
+    schedule.review_count = 0
+    schedule.lapse_count = 0
+    return schedule
+
+
 async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_reset: bool) -> None:
     owner_id = word.owner_id
     meaning_before = _meaning(word)
@@ -322,28 +347,10 @@ async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_re
     word.edit_revision += 1
     if meaning_before != meaning_after:
         # A different word or meaning is a new thing to learn, with a monotonic version.
-        word.progress = 0
         word.content_version += 1
-        reset = await db.execute(
-            update(WordProgress)
-            .where(WordProgress.owner_id == owner_id, WordProgress.word_id == word.id)
-            .values(
-                stage=0,
-                has_review=False,
-                due_at=None,
-                last_review_at=None,
-                success_streak=0,
-                review_count=0,
-                lapse_count=0,
-                progress_version=WordProgress.progress_version + 1,
-            )
+        reset_word_learning(
+            db, word, await word_schedule(db, word), missing_schedule_version=word.content_version
         )
-        if reset.rowcount == 0:  # type: ignore[attr-defined]
-            db.add(
-                WordProgress(
-                    owner_id=owner_id, word_id=word.id, progress_version=word.content_version
-                )
-            )
     if "tags" in body.model_fields_set:
         await replace_tags(db, owner_id, word.id, body.tags)
 
