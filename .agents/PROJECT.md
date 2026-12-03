@@ -209,6 +209,13 @@ advances the SRS and eligibility versions, and records a content-free audit
 event. It preserves learned/excluded flags, word content, and completed
 answers; older open online/offline items cannot restore the reset progress.
 
+The admin Training tab pages the selected account's sessions and reads
+only aggregate completion and first-attempt results. Confirmed finish is
+limited to active online sessions, uses the regular finish transition, and
+commits with an audit event. It never rewrites submitted answers, progress,
+or historical results. Offline sessions are read-only to preserve queued
+attempts.
+
 ## Business data console — architecture and roadmap
 
 The updated user approval covers administrative access to supported business

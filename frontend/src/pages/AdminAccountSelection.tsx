@@ -8,7 +8,7 @@ export function AdminAccountSelection({
   area,
   children,
 }: {
-  area: 'admin-words' | 'admin-tags'
+  area: 'admin-words' | 'admin-tags' | 'admin-training'
   children: (account: AdminUser) => ReactNode
 }) {
   const [accountId, setAccountId] = useState('')

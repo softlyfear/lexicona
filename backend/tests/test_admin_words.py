@@ -20,8 +20,8 @@ from lexicona.infrastructure.models import (
     User,
     Word,
 )
+from lexicona.interfaces.http import admin_scope
 from lexicona.interfaces.http.deps import Auth, current_auth
-from lexicona.interfaces.http.routers import admin_words
 from lexicona.interfaces.http.routers.admin import require_admin
 from tests.conftest import Client, _client, add_word
 from tests.test_app import alembic_config
@@ -459,7 +459,7 @@ async def test_live_write_auth_runs_after_prior_demotion_or_revocation_commits(
         else:
             await writer.execute(delete(AuthSession).where(AuthSession.user_id == actor_id))
         monkeypatch.setattr(AsyncSession, "execute", observe_lock)
-        monkeypatch.setattr(admin_words, "current_auth", observe_auth)
+        monkeypatch.setattr(admin_scope, "current_auth", observe_auth)
         pending = asyncio.create_task(operator.post(f"{target}/words", json=CAT))
         try:
             await asyncio.wait_for(lock_attempted.wait(), timeout=3)
@@ -494,7 +494,7 @@ async def test_admin_reads_materialize_one_wal_snapshot_of_auth_and_owned_data(
         checked.set()
         await proceed.wait()
 
-    monkeypatch.setattr(admin_words, "require_admin", pause_after_auth)
+    monkeypatch.setattr(admin_scope, "require_admin", pause_after_auth)
 
     async def read() -> Response:
         if endpoint == "search":

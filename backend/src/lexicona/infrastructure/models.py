@@ -275,6 +275,19 @@ class TrainingSession(Base):
     )
 
 
+class AdminTrainingAudit(Base):
+    __tablename__ = "admin_training_audit"
+    __table_args__ = (CheckConstraint("action = 'finish'", name="admin_training_audit_action"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Historical IDs are independent of account and session lifetimes.
+    actor_id: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(32))
+    session_id: Mapped[str] = mapped_column(String(32))
+    action: Mapped[Literal["finish"]] = mapped_column(String(6), default="finish")
+
+
 class TrainingItem(Base):
     __tablename__ = "training_items"
 

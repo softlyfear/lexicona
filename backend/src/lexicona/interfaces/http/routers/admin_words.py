@@ -1,6 +1,5 @@
 import json
 import re
-import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -9,8 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
-from sqlalchemy import select, text, update
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy import select, update
 
 from lexicona.application import words
 from lexicona.application.tags import TagOut, list_tags, tag_key, tag_name
@@ -27,10 +25,9 @@ from lexicona.infrastructure.models import (
     WordProgress,
     WordTag,
 )
-from lexicona.interfaces.http.deps import AppSettings, Db, current_auth
-from lexicona.interfaces.http.preauth import check_origin
+from lexicona.interfaces.http.admin_scope import admin_owner_scope
+from lexicona.interfaces.http.deps import AppSettings, Db
 from lexicona.interfaces.http.preferences import preference_document
-from lexicona.interfaces.http.routers.admin import require_admin
 from lexicona.interfaces.http.word_errors import word_errors
 
 # These fixed routes are the console's dictionary action allowlist; they accept no
@@ -130,36 +127,15 @@ async def _scope(
     write: bool = False,
     resource: Literal["word", "tag"] = "word",
 ) -> AsyncIterator[str]:
-    if request.method != "GET":
-        check_origin(request, settings)
-    try:
-        # A fresh request session must not authenticate before taking the
-        # snapshot/write lock. SELECT alone does not start a SQLite transaction.
-        await db.execute(text("BEGIN IMMEDIATE" if write else "BEGIN DEFERRED"))
-        auth = await current_auth(request, db)
-        await require_admin(auth)
-        if await db.scalar(select(User.id).where(User.id == user_id)) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
+    async with admin_owner_scope(
+        request, settings, db, user_id, resource=resource, write=write
+    ) as actor_id:
         if request.query_params:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, f"invalid_admin_{resource}_query"
             )
         with word_errors():
-            yield auth.user.id
-        if write:
-            await db.commit()
-    except SQLAlchemyError as error:
-        if isinstance(error, OperationalError):
-            code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF
-            if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database_busy") from None
-        # SQLAlchemy errors can carry dictionary values as bound parameters.
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, f"admin_{resource}_database_error"
-        ) from None
-    finally:
-        if db.in_transaction():
-            await db.rollback()
+            yield actor_id
 
 
 def _edit_token(word: Word) -> str:

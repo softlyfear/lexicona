@@ -288,6 +288,27 @@ export interface TrainingSummary {
   }
 }
 
+export interface AdminTrainingSession {
+  id: string
+  mode: string
+  direction: string
+  purpose: string
+  status: string
+  created_at: string
+  finished_at: string | null
+  is_offline: boolean
+}
+
+export interface AdminTrainingPage {
+  items: AdminTrainingSession[]
+  next_offset: number | null
+}
+
+export interface AdminTrainingDetail {
+  session: AdminTrainingSession
+  summary: TrainingSummary
+}
+
 export interface RetryableResult {
   outcome: 'retryable'
   correct: false
@@ -453,6 +474,7 @@ async function request<T>(
     | 'bulk-words'
     | 'password-reset'
     | 'word-progress'
+    | 'training-finish'
     | { tagStatus: 200 | 201 | 204 } = 'json',
   timeoutMs = 20_000,
   requestHeaders?: Record<string, string>,
@@ -465,6 +487,7 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
+    ...(responseType === 'training-finish' ? { redirect: 'error' } : {}),
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: withTimeout(signal, timeoutMs),
   })
@@ -480,8 +503,17 @@ async function request<T>(
   if (typeof responseType === 'object' && response.status !== responseType.tagStatus) {
     throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
   }
-  if (responseType === 'word-progress' && response.status !== 200) {
-    throw new ApiError(response.status, 'word_progress_unconfirmed', requestGeneration)
+  if (
+    (responseType === 'word-progress' || responseType === 'training-finish') &&
+    response.status !== 200
+  ) {
+    throw new ApiError(
+      response.status,
+      responseType === 'word-progress'
+        ? 'word_progress_unconfirmed'
+        : 'training_finish_unconfirmed',
+      requestGeneration,
+    )
   }
   if (responseType === 'created') {
     if (response.status !== 201) {
@@ -547,6 +579,109 @@ const adminTag = (userId: string, tagId: string) =>
   `${adminTags(userId)}/${encodeURIComponent(tagId)}`
 const adminWord = (userId: string, wordId: string) =>
   `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
+const adminTraining = (userId: string) => `${adminAccount(userId)}/training/sessions`
+const adminTrainingSession = (userId: string, sessionId: string) =>
+  `${adminTraining(userId)}/${encodeURIComponent(sessionId)}`
+
+function validTrainingSession(value: unknown): value is AdminTrainingSession {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<AdminTrainingSession>
+  const isUtcDate = (date: unknown) =>
+    typeof date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(date) &&
+    Number.isFinite(Date.parse(date))
+  return (
+    [row.id, row.mode, row.direction, row.purpose, row.status].every(
+      (field) => typeof field === 'string' && field.length > 0,
+    ) &&
+    isUtcDate(row.created_at) &&
+    (row.finished_at === null || isUtcDate(row.finished_at)) &&
+    typeof row.is_offline === 'boolean'
+  )
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+async function listAdminTrainingSessions(userId: string, offset: number, signal: AbortSignal) {
+  const result = await request<Partial<AdminTrainingPage> | null>(
+    'GET',
+    `${adminTraining(userId)}?offset=${offset}&limit=50`,
+    undefined,
+    undefined,
+    signal,
+  )
+  if (
+    !Array.isArray(result?.items) ||
+    !result.items.every(validTrainingSession) ||
+    !(result.next_offset === null || (isCount(result.next_offset) && result.next_offset > offset))
+  )
+    throw new Error('invalid_admin_training_page')
+  return result as AdminTrainingPage
+}
+
+async function getAdminTrainingSession(userId: string, sessionId: string, signal: AbortSignal) {
+  const result = await request<Partial<AdminTrainingDetail> | null>(
+    'GET',
+    adminTrainingSession(userId, sessionId),
+    undefined,
+    undefined,
+    signal,
+  )
+  const summary = result?.summary
+  const completion = summary?.completion
+  const first = summary?.first_attempt
+  if (
+    !validTrainingSession(result?.session) ||
+    result.session.id !== sessionId ||
+    summary?.id !== sessionId ||
+    !isCount(summary.total) ||
+    !completion ||
+    !first ||
+    ![
+      completion.answered,
+      completion.assisted,
+      completion.skipped,
+      completion.unavailable,
+      completion.pending,
+      first.correct,
+      first.incorrect,
+      first.assisted,
+      first.unknown,
+      first.not_attempted,
+      first.not_applicable,
+    ].every(isCount) ||
+    !(
+      first.accuracy_percent === null ||
+      (typeof first.accuracy_percent === 'number' &&
+        first.accuracy_percent >= 0 &&
+        first.accuracy_percent <= 100)
+    )
+  )
+    throw new Error('invalid_admin_training_detail')
+  return { session: result.session, summary }
+}
+
+async function finishAdminTrainingSession(userId: string, sessionId: string) {
+  const result = await request<unknown>(
+    'POST',
+    `${adminTrainingSession(userId, sessionId)}/finish`,
+    { confirm: true },
+    undefined,
+    undefined,
+    'training-finish',
+  )
+  if (
+    !validTrainingSession(result) ||
+    result.id !== sessionId ||
+    result.status !== 'finished' ||
+    result.finished_at === null ||
+    result.is_offline
+  )
+    throw new Error('training_finish_unconfirmed')
+  return result
+}
 
 function validWordSchedule(value: unknown): value is AdminWordSchedule | null {
   if (value === null) return true
@@ -689,6 +824,9 @@ export const api = {
 
   listAdminUsers: (signal: AbortSignal) =>
     request<AdminUser[]>('GET', '/admin/users', undefined, undefined, signal),
+  listAdminTrainingSessions,
+  getAdminTrainingSession,
+  finishAdminTrainingSession,
   setAdminUserBlocked: (id: string, isBlocked: boolean) =>
     updateAdminAccount(id, '', { is_blocked: isBlocked }),
   updateAdminUserProfile: (id: string, body: AdminProfileUpdate) =>
