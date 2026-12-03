@@ -16,6 +16,9 @@ export function AdminRoute({ suspended, ...actor }: AdminActor & { suspended: bo
         <NavLink end to="/admin/words" className={ui.button}>
           Слова
         </NavLink>
+        <NavLink end to="/admin/tags" className={ui.button}>
+          Теги
+        </NavLink>
       </nav>
       <Outlet context={actor} />
     </section>

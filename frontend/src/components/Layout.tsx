@@ -33,7 +33,7 @@ export function Layout({
 }) {
   const location = useLocation()
   const { pathname } = location
-  const manualAdmin = Boolean(useMatch('/admin/words'))
+  const manualAdmin = Boolean(useMatch('/admin/*'))
   const mainRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0

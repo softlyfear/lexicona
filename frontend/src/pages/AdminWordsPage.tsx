@@ -1,18 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type WordInput } from '../api'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
-import { ADMIN_REVALIDATE_MS, useAdminScope } from './adminAccess'
+import { AdminAccountSelection } from './AdminAccountSelection'
+import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
 import css from './pages.module.css'
-
-const queryOptions = {
-  gcTime: 0,
-  networkMode: 'always',
-  refetchOnReconnect: false,
-  retry: false,
-} as const
 
 function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
@@ -32,59 +26,12 @@ function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
 }
 
 export function AdminWordsPage() {
-  const scope = useAdminScope('admin-words')
-  // Account metadata is also the live access probe, even with no target or while editing.
-  const accounts = useQuery({
-    ...queryOptions,
-    queryKey: [...scope.key, 'accounts'],
-    queryFn: ({ signal }) => scope.run(() => api.listAdminUsers(signal), signal),
-    refetchOnWindowFocus: 'always',
-    refetchInterval: ADMIN_REVALIDATE_MS,
-  })
-  const { refetch } = accounts
-  useEffect(() => {
-    const onFocus = () => void refetch({ cancelRefetch: false })
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [refetch])
-
   return (
     <>
       <h1 className={css.title}>Слова аккаунтов</h1>
-      {accounts.isError ? (
-        <ReadError error={accounts.error} retry={() => void refetch()} />
-      ) : accounts.data ? (
-        <AccountSelection accounts={accounts.data} />
-      ) : (
-        <p role="status">Загружаем аккаунты…</p>
-      )}
-    </>
-  )
-}
-
-function AccountSelection({ accounts }: { accounts: AdminUser[] }) {
-  const [accountId, setAccountId] = useState('')
-  const account = accounts.find(({ id }) => id === accountId)
-  return (
-    <>
-      <label className={ui.field}>
-        <span className={ui.label}>Аккаунт</span>
-        <select
-          className={ui.input}
-          value={account?.id ?? ''}
-          onChange={(event) => setAccountId(event.target.value)}
-        >
-          <option value="">Выберите аккаунт</option>
-          {accounts.map(({ id, login, display_name, is_blocked }) => (
-            <option key={id} value={id}>
-              {login}
-              {display_name ? ` — ${display_name}` : ''}
-              {is_blocked ? ' (вход заблокирован)' : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-      {account && <AccountWords key={account.id} account={account} />}
+      <AdminAccountSelection area="admin-words">
+        {(account) => <AccountWords account={account} />}
+      </AdminAccountSelection>
     </>
   )
 }
@@ -197,7 +144,7 @@ function WordResults({
 }) {
   const scope = useAdminScope('admin-words')
   const words = useQuery({
-    ...queryOptions,
+    ...adminReadOptions,
     queryKey: [...scope.key, 'search', accountId, query, offset],
     queryFn: ({ signal }) =>
       scope.run(() => api.searchAdminWords(accountId, { q: query, offset }, signal), signal),
@@ -303,13 +250,13 @@ function EditorSnapshot({
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<{ message: string; review: boolean }>()
   const detail = useQuery({
-    ...queryOptions,
+    ...adminReadOptions,
     queryKey: [...scope.key, 'detail', account.id, wordId],
     queryFn: ({ signal }) => scope.run(() => api.getAdminWord(account.id, wordId!, signal), signal),
     enabled: wordId !== null,
   })
   const tags = useQuery({
-    ...queryOptions,
+    ...adminReadOptions,
     queryKey: [...scope.key, 'tags', account.id],
     queryFn: ({ signal }) => scope.run(() => api.listAdminTags(account.id, signal), signal),
     enabled: !deleting,

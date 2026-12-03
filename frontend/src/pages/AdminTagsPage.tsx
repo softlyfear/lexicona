@@ -1,0 +1,233 @@
+import { useQuery } from '@tanstack/react-query'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { ApiError, api, errorMessage, type AdminUser, type Tag } from '../api'
+import ui from '../components/ui.module.css'
+import { normalizeTagName } from '../words'
+import { AdminAccountSelection } from './AdminAccountSelection'
+import { adminReadOptions, useAdminScope } from './adminAccess'
+import rows from './AdminUsersPage.module.css'
+import css from './pages.module.css'
+
+type Editor = { kind: 'create' } | { kind: 'rename' | 'delete'; snapshot: Tag }
+
+export function AdminTagsPage() {
+  return (
+    <>
+      <h1 className={css.title}>Теги аккаунтов</h1>
+      <AdminAccountSelection area="admin-tags">
+        {(account) => <AccountTags account={account} />}
+      </AdminAccountSelection>
+    </>
+  )
+}
+
+function AccountTags({ account }: { account: AdminUser }) {
+  const scope = useAdminScope('admin-tags')
+  const tags = useQuery({
+    ...adminReadOptions,
+    queryKey: [...scope.key, 'tags', account.id],
+    queryFn: ({ signal }) => scope.run(() => api.listAdminTags(account.id, signal), signal),
+    refetchOnWindowFocus: false,
+  })
+  const listHeading = useRef<HTMLHeadingElement>(null)
+  const editorHeading = useRef<HTMLHeadingElement>(null)
+  const editorHeadingId = useId()
+  const locked = useRef(false)
+  const [editor, setEditor] = useState<Editor>()
+  const [pending, setPending] = useState(false)
+  const [errorText, setErrorText] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useLayoutEffect(() => {
+    if (editor) editorHeading.current?.focus()
+  }, [editor])
+
+  function open(next: Editor) {
+    setErrorText('')
+    setNotice('')
+    setEditor(next)
+  }
+
+  function close() {
+    setErrorText('')
+    setEditor(undefined)
+    listHeading.current?.focus()
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editor || locked.current || !scope.current()) return
+    const raw = new FormData(event.currentTarget).get('name')
+    const name = typeof raw === 'string' ? normalizeTagName(raw) : ''
+    if (editor.kind !== 'delete' && (!name || Array.from(name).length > 80)) {
+      setErrorText('Имя тега должно содержать от 1 до 80 символов.')
+      return
+    }
+
+    locked.current = true
+    setPending(true)
+    setErrorText('')
+    try {
+      if (editor.kind === 'create') {
+        await scope.run(() => api.createAdminTag(account.id, name))
+      } else if (editor.kind === 'rename') {
+        await scope.run(() => api.renameAdminTag(account.id, editor.snapshot, name))
+      } else {
+        await scope.run(() => api.deleteAdminTag(account.id, editor.snapshot))
+      }
+      if (!scope.current()) return
+      close()
+      setNotice(editor.kind === 'delete' ? 'Тег удалён.' : 'Тег сохранён.')
+      await tags.refetch()
+    } catch (error) {
+      if (!scope.current()) return
+      if (
+        !(error instanceof ApiError) ||
+        error.status >= 500 ||
+        error.message === 'tag_write_unconfirmed'
+      ) {
+        close()
+        setErrorText('Не удалось подтвердить изменение. Проверьте список тегов перед повтором.')
+      } else if (error.status === 412) {
+        close()
+        setErrorText('Тег изменился. Проверьте обновлённый список и повторите действие.')
+      } else if (error.status === 404 || error.status === 403) {
+        close()
+        setErrorText(
+          error.status === 404
+            ? 'Аккаунт или тег больше недоступны.'
+            : 'Запрос отклонён. Проверьте список тегов перед повтором.',
+        )
+      } else {
+        setErrorText(errorMessage(error))
+        return
+      }
+      await tags.refetch()
+    } finally {
+      locked.current = false
+      if (scope.current()) setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <h2 ref={listHeading} tabIndex={-1}>
+        Теги · {account.login}
+      </h2>
+      {errorText && !editor && (
+        <p className={ui.error} role="alert">
+          {errorText}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {editor ? (
+        <form
+          aria-labelledby={editorHeadingId}
+          className={`${ui.card} ${css.stack}`}
+          autoComplete="off"
+          spellCheck={false}
+          onSubmit={(event) => void submit(event)}
+        >
+          <h3 id={editorHeadingId} ref={editorHeading} tabIndex={-1}>
+            {editor.kind === 'create'
+              ? 'Новый тег'
+              : editor.kind === 'rename'
+                ? 'Переименование тега'
+                : 'Удаление тега'}
+          </h3>
+          {editor.kind === 'delete' ? (
+            <p>
+              Удалить «{editor.snapshot.name}» из аккаунта «{account.login}»?
+            </p>
+          ) : (
+            <label className={ui.field}>
+              <span className={ui.label}>Имя тега</span>
+              <input
+                className={ui.input}
+                name="name"
+                required
+                defaultValue={editor.kind === 'rename' ? editor.snapshot.name : ''}
+                disabled={pending}
+              />
+            </label>
+          )}
+          {errorText && (
+            <p className={ui.error} role="alert">
+              {errorText}
+            </p>
+          )}
+          {pending && <p role="status">Сохраняем изменение…</p>}
+          <div className={css.actions}>
+            <button
+              type="submit"
+              className={editor.kind === 'delete' ? ui.danger : ui.primary}
+              disabled={pending}
+            >
+              {editor.kind === 'delete' ? 'Подтвердить удаление' : 'Сохранить'}
+            </button>
+            <button type="button" className={ui.button} disabled={pending} onClick={close}>
+              Отмена
+            </button>
+          </div>
+        </form>
+      ) : tags.isFetching ? (
+        <p role="status">Загружаем теги…</p>
+      ) : tags.isError ? (
+        <>
+          <p className={ui.error} role="alert">
+            {tags.error instanceof ApiError && tags.error.status === 404
+              ? 'Аккаунт больше недоступен.'
+              : errorMessage(tags.error)}
+          </p>
+          <div>
+            <button type="button" className={ui.button} onClick={() => void tags.refetch()}>
+              Повторить
+            </button>
+          </div>
+        </>
+      ) : tags.data ? (
+        <>
+          <div>
+            <button
+              type="button"
+              className={ui.primary}
+              disabled={pending}
+              onClick={() => open({ kind: 'create' })}
+            >
+              Добавить тег
+            </button>
+          </div>
+          {tags.data.length ? (
+            <ul className={rows.users} role="list">
+              {tags.data.map((tag) => (
+                <li key={tag.id} className={`${ui.card} ${rows.user}`}>
+                  <div>{tag.name}</div>
+                  <button
+                    type="button"
+                    className={ui.button}
+                    aria-label={`Переименовать: ${tag.name}`}
+                    disabled={pending}
+                    onClick={() => open({ kind: 'rename', snapshot: tag })}
+                  >
+                    Переименовать
+                  </button>
+                  <button
+                    type="button"
+                    className={ui.danger}
+                    aria-label={`Удалить: ${tag.name}`}
+                    disabled={pending}
+                    onClick={() => open({ kind: 'delete', snapshot: tag })}
+                  >
+                    Удалить
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>У аккаунта нет тегов.</p>
+          )}
+        </>
+      ) : null}
+    </>
+  )
+}

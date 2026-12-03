@@ -22,6 +22,11 @@ def tag_key(value: str) -> str:
     return value.casefold()
 
 
+async def owns_tags(db: AsyncSession, owner_id: str, tag_ids: list[str]) -> bool:
+    owned = await db.scalars(select(Tag.id).where(Tag.owner_id == owner_id, Tag.id.in_(tag_ids)))
+    return set(owned) == set(tag_ids)
+
+
 async def list_tags(db: AsyncSession, owner_id: str) -> list[TagOut]:
     tags = await db.scalars(
         select(Tag).where(Tag.owner_id == owner_id).order_by(Tag.normalized_name, Tag.id)

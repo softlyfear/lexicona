@@ -430,7 +430,13 @@ async function request<T>(
   body?: unknown,
   csrfOverride?: string,
   signal?: AbortSignal,
-  responseType: 'json' | 'blob' | 'created' | 'bulk-words' | 'password-reset' = 'json',
+  responseType:
+    | 'json'
+    | 'blob'
+    | 'created'
+    | 'bulk-words'
+    | 'password-reset'
+    | { tagStatus: 200 | 201 | 204 } = 'json',
   timeoutMs = 20_000,
   requestHeaders?: Record<string, string>,
 ): Promise<T> {
@@ -453,6 +459,9 @@ async function request<T>(
         detail = data.detail
     } catch {}
     throw new ApiError(response.status, detail, requestGeneration)
+  }
+  if (typeof responseType === 'object' && response.status !== responseType.tagStatus) {
+    throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
   }
   if (responseType === 'created') {
     if (response.status !== 201) {
@@ -513,6 +522,9 @@ async function sessionRequest(method: string, path: string, body?: unknown): Pro
 }
 
 const adminAccount = (userId: string) => `/admin/users/${encodeURIComponent(userId)}`
+const adminTags = (userId: string) => `${adminAccount(userId)}/tags`
+const adminTag = (userId: string, tagId: string) =>
+  `${adminTags(userId)}/${encodeURIComponent(tagId)}`
 const adminWord = (userId: string, wordId: string) =>
   `${adminAccount(userId)}/words/${encodeURIComponent(wordId)}`
 
@@ -622,7 +634,27 @@ export const api = {
       signal,
     ),
   listAdminTags: (userId: string, signal: AbortSignal) =>
-    request<Tag[]>('GET', `${adminAccount(userId)}/tags`, undefined, undefined, signal),
+    request<Tag[]>('GET', adminTags(userId), undefined, undefined, signal),
+  createAdminTag: (userId: string, name: string) =>
+    request<Tag>('POST', adminTags(userId), { name }, undefined, undefined, { tagStatus: 201 }),
+  renameAdminTag: (userId: string, snapshot: Tag, name: string) =>
+    request<Tag>(
+      'PUT',
+      adminTag(userId, snapshot.id),
+      { name, expected_name: snapshot.name },
+      undefined,
+      undefined,
+      { tagStatus: 200 },
+    ),
+  deleteAdminTag: (userId: string, snapshot: Tag) =>
+    request<void>(
+      'POST',
+      `${adminTag(userId, snapshot.id)}/delete`,
+      { expected_name: snapshot.name },
+      undefined,
+      undefined,
+      { tagStatus: 204 },
+    ),
   getAdminWord: (userId: string, wordId: string, signal: AbortSignal) =>
     request<AdminWord>('GET', adminWord(userId, wordId), undefined, undefined, signal),
   createAdminWord: (userId: string, word: WordInput) =>
@@ -840,6 +872,9 @@ const MESSAGES: Record<string, string> = {
   word_exists: 'Такое слово или выражение уже есть в словаре.',
   word_not_found: 'Слово уже удалено.',
   tag_not_found: 'Один из выбранных тегов недоступен. Снимите его и повторите поиск.',
+  tag_exists: 'Тег с таким именем уже есть.',
+  tag_in_use:
+    'Тег используется. Снимите его со слов во вкладке «Слова» и уберите из сохранённых настроек аккаунта.',
   no_matching_words:
     'Нет подходящих слов. Измените или очистите фильтры либо добавьте слова в словарь.',
   no_scheduled_words:

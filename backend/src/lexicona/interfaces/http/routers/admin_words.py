@@ -2,23 +2,33 @@ import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import select, text
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from lexicona.application import words
-from lexicona.application.tags import TagOut, list_tags
+from lexicona.application.tags import TagOut, list_tags, tag_key, tag_name
 from lexicona.application.words import WordIn, WordOut
-from lexicona.infrastructure.models import AdminWordAction, AdminWordAudit, User, Word
+from lexicona.infrastructure.models import (
+    AdminTagAction,
+    AdminTagAudit,
+    AdminWordAction,
+    AdminWordAudit,
+    Tag,
+    User,
+    Word,
+    WordTag,
+)
 from lexicona.interfaces.http.deps import AppSettings, Db, current_auth
 from lexicona.interfaces.http.preauth import check_origin
+from lexicona.interfaces.http.preferences import preference_document
 from lexicona.interfaces.http.routers.admin import require_admin
 from lexicona.interfaces.http.word_errors import word_errors
 
-# These fixed routes are the console's word action allowlist; they accept no
+# These fixed routes are the console's dictionary action allowlist; they accept no
 # resource names, column names or dynamically selected operations.
 router = APIRouter(prefix="/admin/users/{user_id}", tags=["admin"])
 
@@ -52,9 +62,39 @@ class AdminWordPage(BaseModel):
     next_offset: int | None
 
 
+class AdminTagIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        name = tag_name(value)
+        if not 1 <= len(name) <= 80:
+            raise ValueError("tag names must contain 1..80 characters")
+        # JSON may carry isolated UTF-16 surrogates, which SQLite cannot store.
+        name.encode("utf-8")
+        return name
+
+
+class AdminTagPrecondition(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_name: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class AdminTagRenameIn(AdminTagIn, AdminTagPrecondition):
+    pass
+
+
 @asynccontextmanager
 async def _scope(
-    request: Request, settings: AppSettings, db: Db, user_id: str, *, write: bool = False
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+    user_id: str,
+    *,
+    write: bool = False,
+    resource: Literal["word", "tag"] = "word",
 ) -> AsyncIterator[str]:
     if request.method != "GET":
         check_origin(request, settings)
@@ -67,7 +107,9 @@ async def _scope(
         if await db.scalar(select(User.id).where(User.id == user_id)) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "user_not_found")
         if request.query_params:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_admin_word_query")
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"invalid_admin_{resource}_query"
+            )
         with word_errors():
             yield auth.user.id
         if write:
@@ -79,7 +121,7 @@ async def _scope(
                 raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database_busy") from None
         # SQLAlchemy errors can carry dictionary values as bound parameters.
         raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, "admin_word_database_error"
+            status.HTTP_500_INTERNAL_SERVER_ERROR, f"admin_{resource}_database_error"
         ) from None
     finally:
         if db.in_transaction():
@@ -135,6 +177,99 @@ async def search_words(
 async def get_tags(user_id: str, request: Request, settings: AppSettings, db: Db) -> list[TagOut]:
     async with _scope(request, settings, db, user_id):
         return await list_tags(db, user_id)
+
+
+async def _tag_to_change(db: Db, owner_id: str, tag_id: str, expected_name: str) -> Tag:
+    tag = await db.scalar(select(Tag).where(Tag.owner_id == owner_id, Tag.id == tag_id))
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
+    if tag.name != expected_name:
+        raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "tag_changed")
+    return tag
+
+
+async def _require_unique_tag(db: Db, owner_id: str, key: str) -> None:
+    taken = await db.scalar(
+        select(Tag.id).where(Tag.owner_id == owner_id, Tag.normalized_name == key)
+    )
+    if taken is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "tag_exists")
+
+
+def _append_tag_audit(db: Db, actor_id: str, tag: Tag, action: AdminTagAction) -> None:
+    db.add(AdminTagAudit(actor_id=actor_id, target_id=tag.owner_id, tag_id=tag.id, action=action))
+
+
+@router.post("/tags", status_code=status.HTTP_201_CREATED)
+async def create_tag(
+    user_id: str, body: AdminTagIn, request: Request, settings: AppSettings, db: Db
+) -> TagOut:
+    async with _scope(request, settings, db, user_id, write=True, resource="tag") as actor_id:
+        key = tag_key(body.name)
+        await _require_unique_tag(db, user_id, key)
+        tag = Tag(owner_id=user_id, name=body.name, normalized_name=key)
+        db.add(tag)
+        await db.flush()
+        _append_tag_audit(db, actor_id, tag, "create")
+        return TagOut(id=tag.id, name=tag.name)
+
+
+@router.put("/tags/{tag_id}")
+async def rename_tag(
+    user_id: str,
+    tag_id: str,
+    body: AdminTagRenameIn,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> TagOut:
+    async with _scope(request, settings, db, user_id, write=True, resource="tag") as actor_id:
+        tag = await _tag_to_change(db, user_id, tag_id, body.expected_name)
+        if tag.name != body.name:
+            key = tag_key(body.name)
+            if key != tag.normalized_name:
+                await _require_unique_tag(db, user_id, key)
+            tag.name = body.name
+            tag.normalized_name = key
+            links = select(WordTag.word_id).where(
+                WordTag.owner_id == user_id, WordTag.tag_id == tag_id
+            )
+            await db.execute(
+                update(Word)
+                .where(Word.owner_id == user_id, Word.id.in_(links))
+                .values(edit_revision=Word.edit_revision + 1, updated_at=Word.updated_at)
+            )
+        _append_tag_audit(db, actor_id, tag, "rename")
+        return TagOut(id=tag.id, name=tag.name)
+
+
+@router.post("/tags/{tag_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_tag(
+    user_id: str,
+    tag_id: str,
+    body: AdminTagPrecondition,
+    request: Request,
+    settings: AppSettings,
+    db: Db,
+) -> None:
+    async with _scope(request, settings, db, user_id, write=True, resource="tag") as actor_id:
+        tag = await _tag_to_change(db, user_id, tag_id, body.expected_name)
+        linked_word = await db.scalar(
+            select(WordTag.word_id)
+            .where(WordTag.owner_id == user_id, WordTag.tag_id == tag_id)
+            .limit(1)
+        )
+        if linked_word is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "tag_in_use")
+
+        # A stored reference counts even if other fields in that section are invalid.
+        stored = await db.scalar(select(User.preferences).where(User.id == user_id))
+        training = preference_document(stored).get("training")
+        saved_ids = training.get("tag_ids") if isinstance(training, dict) else None
+        if isinstance(saved_ids, list) and tag_id in saved_ids:
+            raise HTTPException(status.HTTP_409_CONFLICT, "tag_in_use")
+        await db.delete(tag)
+        _append_tag_audit(db, actor_id, tag, "delete")
 
 
 @router.get("/words/{word_id}")
