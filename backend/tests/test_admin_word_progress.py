@@ -20,6 +20,7 @@ from lexicona.infrastructure.models import (
 )
 from tests.conftest import Client, add_word
 from tests.test_admin_words import BASE, CAT, account, check, selected
+from tests.test_admin_words import audit as word_audit
 from tests.test_admin_words import operator as operator
 from tests.test_app import alembic_config
 from tests.test_srs import get_progress, progress_tuple, set_progress_state, start
@@ -60,7 +61,12 @@ async def test_progress_access_and_confirmation(
     actor_id = await account(operator)
     view = (await operator.get(path)).json()
     body = confirmation(view)
-    for method, suffix, payload in [("GET", "", None), ("POST", "/reset", body)]:
+    score = {"reset_token": view["reset_token"], "progress": 32}
+    for method, suffix, payload in [
+        ("GET", "", None),
+        ("POST", "/reset", body),
+        ("PATCH", "", score),
+    ]:
         check(await anon.request(method, path + suffix, json=payload), 401, "not_authenticated")
         for user in (alice, bob):
             check(await user.request(method, path + suffix, json=payload), 403, "admin_required")
@@ -85,11 +91,26 @@ async def test_progress_access_and_confirmation(
         {**body, "stage": 2},
     ):
         check(await operator.post(path + "/reset", json=invalid), 422)
+    for invalid in (
+        {"progress": 0},
+        {"reset_token": view["reset_token"]},
+        *({**score, "progress": value} for value in (True, "32", 32.0, -1, 101, None)),
+        *({**score, "reset_token": value} for value in ("", 1, None)),
+        {**score, "stage": 2},
+        {**score, "confirm": True},
+    ):
+        check(await operator.patch(path, json=invalid), 422)
     del operator.headers["X-CSRF-Token"]
     check(await operator.post(path + "/reset", json=body), 403, "csrf_failed")
+    check(await operator.patch(path, json=score), 403, "csrf_failed")
     operator.headers["X-CSRF-Token"] = operator.csrf
     check(
         await operator.post(path + "/reset", json=body, headers={"Origin": "https://example.com"}),
+        403,
+        "csrf_failed",
+    )
+    check(
+        await operator.patch(path, json=score, headers={"Origin": "https://example.com"}),
         403,
         "csrf_failed",
     )
@@ -101,7 +122,9 @@ async def test_progress_access_and_confirmation(
         await db.commit()
     check(await operator.get(path), 403, "admin_required")
     check(await operator.post(path + "/reset", json=body), 403, "admin_required")
+    check(await operator.patch(path, json=score), 403, "admin_required")
     assert await audit(app) == []
+    assert await word_audit(app.state.db) == []
 
 
 @pytest.mark.parametrize(
@@ -148,8 +171,14 @@ async def test_reset_token_cannot_be_used_for_a_different_snapshot(
     if change == "schedule":
         assert current == {**stale, "reset_token": current["reset_token"]}
     check(await operator.post(path + "/reset", json=confirmation(stale)), 412, "progress_changed")
+    check(
+        await operator.patch(path, json={"reset_token": stale["reset_token"], "progress": 1}),
+        412,
+        "progress_changed",
+    )
     assert (await operator.get(path)).json() == current
     assert await audit(app) == []
+    assert await word_audit(app.state.db) == []
     if change == "absent":
         assert current["schedule"] is None
         reset = await operator.post(path + "/reset", json=confirmation(current))
@@ -292,6 +321,134 @@ async def test_reset_invalidates_pending_attempts_but_preserves_history(
     assert await audit(app) == [(await account(operator), await account(alice), word_id, "reset")]
 
 
+async def test_score_only_preserves_history_schedule_and_open_training(
+    app: FastAPI, operator: Client, alice: Client
+) -> None:
+    word_id = (await add_word(alice, "cat", "кот", tags=["pets"], note="a note"))["id"]
+    path = await path_for(alice, word_id)
+    word_path = path.removesuffix("/progress")
+    completed = await start(alice, mode="input", purpose="scheduled", size=1)
+    history_path = f"/api/training/sessions/{completed['id']}"
+    past_item = completed["items"][0]["id"]
+    check(await alice.post(f"/api/training/items/{past_item}/answer", json={"text": "кот"}), 200)
+    check(await alice.post(history_path + "/finish"), 200)
+    summary = (await alice.get(history_path + "/summary")).json()
+    before_stats = (await alice.get("/api/statistics")).json()
+    pending = (await start(alice, mode="input", size=1))["items"][0]
+    before_word = (await operator.get(word_path)).json()
+    before = (await operator.get(path)).json()
+    schedule = progress_tuple(await get_progress(app, word_id))
+    payload = {"progress": 41, "reset_token": before["reset_token"]}
+    results = await asyncio.gather(*(operator.patch(path, json=payload) for _ in range(2)))
+    saved, stale = sorted(results, key=lambda response: response.status_code)
+    check(saved, 200)
+    check(stale, 412, "progress_changed")
+    after = saved.json()
+    assert after["progress"] == 41
+    assert after["schedule"] == before["schedule"]
+    assert after["reset_token"] != before["reset_token"]
+    check(await operator.post(path + "/reset", json=confirmation(before)), 412, "progress_changed")
+    noop = await operator.patch(path, json={"progress": 41, "reset_token": after["reset_token"]})
+    check(noop, 200)
+    assert noop.json() == after == (await operator.get(path)).json()
+    after_word = (await operator.get(word_path)).json()
+    assert after_word == {**before_word, "progress": 41, "updated_at": after_word["updated_at"]}
+    assert progress_tuple(await get_progress(app, word_id)) == schedule
+    assert (await alice.get(history_path + "/summary")).json() == summary
+    assert (await alice.get("/api/statistics")).json() == before_stats
+    async with app.state.db.sessions() as db:
+        word = await db.get(Word, word_id)
+        assert word is not None
+        assert (word.content_version, word.edit_revision, word.training_version) == (1, 1, 1)
+    answered = await alice.post(f"/api/training/items/{pending['id']}/answer", json={"text": "кот"})
+    check(answered, 200)
+    answer = answered.json()
+    assert answer["outcome"] == "answered" and answer["delta"] > 0
+    assert answer["progress"] == 41 + answer["delta"]
+    assert (await alice.get(history_path + "/summary")).json() == summary
+    assert await audit(app) == []
+    assert await word_audit(app.state.db) == [
+        (await account(operator), await account(alice), word_id, "update")
+    ]
+
+
+async def test_manual_score_round_trip_invalidates_old_score_and_reset_tokens(
+    app: FastAPI, operator: Client, alice: Client
+) -> None:
+    word_id = (await add_word(alice, "cat", "кот"))["id"]
+    path = await path_for(alice, word_id)
+    await set_progress(app, word_id, 36)
+    original = (await operator.get(path)).json()
+    current = original
+    for score in (73, 36):
+        response = await operator.patch(
+            path, json={"reset_token": current["reset_token"], "progress": score}
+        )
+        check(response, 200)
+        current = response.json()
+        assert current["progress"] == score
+    assert current["progress"] == original["progress"]
+    assert current["schedule"] == original["schedule"]
+
+    check(
+        await operator.patch(path, json={"reset_token": original["reset_token"], "progress": 41}),
+        412,
+        "progress_changed",
+    )
+    check(
+        await operator.post(path + "/reset", json=confirmation(original)), 412, "progress_changed"
+    )
+    assert (await operator.get(path)).json() == current
+    noop = await operator.patch(path, json={"reset_token": current["reset_token"], "progress": 36})
+    check(noop, 200)
+    assert noop.json() == current
+    fresh = await operator.patch(path, json={"reset_token": current["reset_token"], "progress": 41})
+    check(fresh, 200)
+    assert fresh.json()["progress"] == 41
+    reset = await operator.post(path + "/reset", json=confirmation(fresh.json()))
+    check(reset, 200)
+    assert reset.json()["progress"] == 0
+    assert reset.json()["schedule"] == EMPTY_SCHEDULE
+    assert reset.json()["reset_token"] != fresh.json()["reset_token"]
+    async with app.state.db.sessions() as db:
+        word = await db.get(Word, word_id)
+        assert word is not None
+        assert word.manual_score_revision == 3  # Neither the no-op nor reset advances it.
+    event = (await account(operator), await account(alice), word_id)
+    assert await word_audit(app.state.db) == [(*event, "update")] * 3
+    assert await audit(app) == [(*event, "reset")]
+
+
+async def test_score_only_does_not_create_missing_schedule_or_change_inactive_flags(
+    app: FastAPI, operator: Client, alice: Client
+) -> None:
+    word_id = (await add_word(alice, "cat", "кот"))["id"]
+    path = await path_for(alice, word_id)
+    personal = f"/api/words/{word_id}"
+    check(await alice.patch(personal + "/training", json={"is_excluded": True}), 200)
+    check(await alice.patch(personal + "/learned", json={"is_learned": True}), 200)
+    async with app.state.db.sessions() as db:
+        await db.execute(delete(WordProgress).where(WordProgress.word_id == word_id))
+        await db.commit()
+    view = (await operator.get(path)).json()
+    assert view["schedule"] is None
+    assert view["progress"] == 0
+    updated = await operator.patch(path, json={"reset_token": view["reset_token"], "progress": 100})
+    check(updated, 200)
+    assert updated.json()["progress"] == 100
+    assert updated.json()["schedule"] is None
+    check(
+        await operator.patch(
+            path, json={"reset_token": updated.json()["reset_token"], "progress": 0}
+        ),
+        200,
+    )
+    projection = (await alice.get(personal)).json()
+    assert projection["is_excluded"] and projection["is_learned"]
+    assert projection["progress"] == 0
+    assert (await operator.get(path)).json()["schedule"] is None
+
+
 @pytest.mark.parametrize("failure", ["audit", "commit", None])
 async def test_reset_transaction_preserves_word_content_and_flags(
     app: FastAPI, operator: Client, alice: Client, failure: str | None
@@ -346,6 +503,43 @@ async def test_reset_transaction_preserves_word_content_and_flags(
         assert await audit(app) == [
             (await account(operator), await account(alice), word_id, "reset")
         ]
+
+
+def test_manual_score_revision_migration_preserves_existing_word_data(tmp_path: Path) -> None:
+    path = tmp_path / "manual-score.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    prior = "25e8a3512afa"
+    command.upgrade(config, prior)
+    insert = (
+        "INSERT INTO words (id, owner_id, headword, normalized_headword, progress, "
+        "training_version, content_version, edit_revision, created_at, updated_at) "
+        "VALUES (?, 'u', ?, ?, 36, 3, 4, 5, '2026-01-01', '2026-01-01')"
+    )
+    existing_columns = (
+        "SELECT progress, training_version, content_version, edit_revision FROM words ORDER BY id"
+    )
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES ('u', 'alice', 'hash', 0, 'medium', '2026-01-01')"
+        )
+        db.execute(insert, ("w", "cat", "cat"))
+    command.upgrade(config, "13b2b760d06f")
+    with sqlite3.connect(path) as db:
+        assert db.execute(existing_columns).fetchall() == [(36, 3, 4, 5)]
+        assert db.execute("SELECT manual_score_revision FROM words").fetchall() == [(0,)]
+        db.execute(insert, ("x", "dog", "dog"))
+        assert db.execute("SELECT manual_score_revision FROM words ORDER BY id").fetchall() == [
+            (0,),
+            (0,),
+        ]
+        db.execute("UPDATE words SET manual_score_revision = 2 WHERE id = 'w'")
+    command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute(existing_columns).fetchall() == [(36, 3, 4, 5), (36, 3, 4, 5)]
+        assert "manual_score_revision" not in {
+            column[1] for column in db.execute("PRAGMA table_info(words)")
+        }
 
 
 def test_progress_audit_migration_is_additive_and_guards_downgrade(tmp_path: Path) -> None:

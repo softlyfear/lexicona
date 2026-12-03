@@ -158,6 +158,60 @@ describe('api', () => {
     )
   })
 
+  it('updates the score by PATCH with the reviewed progress token and no reset', async () => {
+    setCsrfToken('session-csrf')
+    const snapshot = { progress: 13, schedule: null, reset_token: 'known-score' }
+    const saved = { ...snapshot, progress: 100, reset_token: 'new-score' }
+    const fetchMock = mockFetch(200, saved)
+    await expect(
+      api.updateAdminWordProgress('target/id', 'word/id', snapshot, 100),
+    ).resolves.toEqual(saved)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/api/admin/users/target%2Fid/words/word%2Fid/progress',
+      expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: { 'X-CSRF-Token': 'session-csrf', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress: 100, reset_token: 'known-score' }),
+      }),
+    )
+  })
+
+  it('searches and changes an exact tag link without sending search terms or names in the URL', async () => {
+    setCsrfToken('session-csrf')
+    const tag = { id: 'tag/id', name: 'Тег' }
+    const other = { id: 'second', name: 'Другой тег' }
+    const word = { ...stateSnapshot, tags: [other] }
+    const saved = { ...word, tags: [tag, other], edit_token: '"word/id:5"' }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ items: [word], next_offset: null }))
+      .mockResolvedValueOnce(Response.json(saved))
+    vi.stubGlobal('fetch', fetchMock)
+    const search = { q: 'реестр', offset: 50, tag: { id: tag.id, linked: false } }
+    await api.searchAdminWords('target/id', search, new AbortController().signal)
+    await api.updateAdminWordTag('target/id', word, tag, true)
+    const base = '/api/admin/users/target%2Fid/words'
+    const headers = { 'X-CSRF-Token': 'session-csrf', 'Content-Type': 'application/json' }
+    expect(fetchMock.mock.calls).toEqual([
+      [
+        `${base}/search`,
+        expect.objectContaining({ method: 'POST', headers, body: JSON.stringify(search) }),
+      ],
+      [
+        `${base}/word%2Fid/tags/tag%2Fid`,
+        expect.objectContaining({
+          method: 'PATCH',
+          credentials: 'same-origin',
+          redirect: 'error',
+          headers: { ...headers, 'If-Match': word.edit_token },
+          body: JSON.stringify({ expected_name: tag.name, linked: true }),
+        }),
+      ],
+    ])
+  })
+
   it('sends admin tag names and exact preconditions only in CSRF-protected bodies', async () => {
     setCsrfToken('session-csrf')
     const snapshot = { id: 'tag/id', name: 'Исходный Тег' }

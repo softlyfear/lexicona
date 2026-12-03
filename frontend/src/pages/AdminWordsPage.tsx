@@ -12,6 +12,7 @@ import {
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { AdminAccountSelection } from './AdminAccountSelection'
+import dictionary from './AdminDictionary.module.css'
 import { AdminWordProgressPanel } from './AdminWordProgressPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
@@ -77,7 +78,7 @@ function AccountWords({ account }: { account: AdminUser }) {
   ) : (
     <>
       <form
-        className={css.actions}
+        className={dictionary.toolbar}
         autoComplete="off"
         spellCheck={false}
         onSubmit={(event) => {
@@ -88,7 +89,7 @@ function AccountWords({ account }: { account: AdminUser }) {
           setOffsets([0])
         }}
       >
-        <label className={ui.field}>
+        <label className={`${ui.field} ${dictionary.search}`}>
           <span className={ui.label}>Поиск по словам и переводам</span>
           <input
             type="search"
@@ -173,44 +174,48 @@ function WordResults({
   return (
     <>
       {items.length ? (
-        <ul className={rows.users} role="list">
+        <ul className={dictionary.list} role="list">
           {items.map((word) => (
-            <li key={word.id} className={`${ui.card} ${rows.user}`}>
-              <div>
+            <li key={word.id} className={`${ui.card} ${dictionary.row}`}>
+              <div className={dictionary.description}>
                 <h2 lang="en">{word.headword}</h2>
                 <p>{word.translations.join(', ')}</p>
-                <p className={ui.muted}>
-                  {[
-                    ...(word.is_excluded ? ['Исключено'] : []),
-                    ...(word.is_learned ? ['Выучено'] : []),
-                    ...word.tags.map(({ name }) => name),
-                  ].join(' · ')}
-                </p>
+                {(word.is_excluded || word.is_learned || word.tags.length > 0) && (
+                  <p className={ui.muted}>
+                    {[
+                      ...(word.is_excluded ? ['Исключено'] : []),
+                      ...(word.is_learned ? ['Выучено'] : []),
+                      ...word.tags.map(({ name }) => name),
+                    ].join(' · ')}
+                  </p>
+                )}
               </div>
-              <button
-                type="button"
-                className={ui.button}
-                aria-label={`Прогресс: ${word.headword}`}
-                onClick={() => open('progress', word.id)}
-              >
-                Прогресс
-              </button>
-              <button
-                type="button"
-                className={ui.button}
-                aria-label={`Изменить: ${word.headword}`}
-                onClick={() => open('edit', word.id)}
-              >
-                Изменить
-              </button>
-              <button
-                type="button"
-                className={ui.danger}
-                aria-label={`Удалить: ${word.headword}`}
-                onClick={() => open('delete', word.id)}
-              >
-                Удалить
-              </button>
+              <div className={dictionary.actions}>
+                <button
+                  type="button"
+                  className={ui.button}
+                  aria-label={`Прогресс: ${word.headword}`}
+                  onClick={() => open('progress', word.id)}
+                >
+                  Прогресс
+                </button>
+                <button
+                  type="button"
+                  className={ui.button}
+                  aria-label={`Изменить: ${word.headword}`}
+                  onClick={() => open('edit', word.id)}
+                >
+                  Изменить
+                </button>
+                <button
+                  type="button"
+                  className={ui.danger}
+                  aria-label={`Удалить: ${word.headword}`}
+                  onClick={() => open('delete', word.id)}
+                >
+                  Удалить
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -218,7 +223,7 @@ function WordResults({
         <p>Нет подходящих слов.</p>
       )}
       {(pageNumber > 1 || nextOffset !== null) && (
-        <nav className={css.actions} aria-label="Страницы словаря">
+        <nav className={dictionary.actions} aria-label="Страницы словаря">
           <button
             type="button"
             className={ui.button}

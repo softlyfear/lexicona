@@ -1,0 +1,95 @@
+.toolbar,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.toolbar {
+  align-items: end;
+}
+
+.actions {
+  align-items: center;
+}
+
+.search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 28rem;
+}
+
+.list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.description {
+  flex: 1 1 13rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.description h2,
+.description h3,
+.description p,
+.panel h3,
+.panel p {
+  margin: 0;
+}
+
+.description h2,
+.description h3 {
+  font-size: 1rem;
+}
+
+.actions button,
+.toolbar button {
+  max-width: 100%;
+  padding-inline: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.list .actions button {
+  min-height: 2rem;
+  padding-block: 0.2rem;
+}
+
+.panel {
+  display: grid;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.score {
+  flex: 0 1 10rem;
+  min-width: 0;
+}
+
+.schedule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+}
+
+.schedule dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.actions button[aria-pressed='true'] {
+  border-color: var(--accent);
+  font-weight: 600;
+}

@@ -99,6 +99,8 @@ class Word(Base):
     example_ru: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
     progress: Mapped[int] = mapped_column(default=0)
+    # Keeps admin progress snapshots stale even if a manual score is restored.
+    manual_score_revision: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     is_excluded: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Explicit mark. Independent of progress and of exclusion from training.
     is_learned: Mapped[bool] = mapped_column(default=False, server_default=false())
