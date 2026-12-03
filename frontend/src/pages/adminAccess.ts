@@ -39,7 +39,7 @@ export function useAdminActor() {
 
 // Reads are abortable; a sent write may still commit after this view has been discarded.
 export function useAdminScope(
-  area: 'admin-users' | 'admin-words' | 'admin-preferences' | 'admin-tags',
+  area: 'admin-users' | 'admin-words' | 'admin-preferences' | 'admin-tags' | 'admin-training',
 ) {
   const actor = useAdminActor()
   const { revision, userId, sessionGeneration } = actor

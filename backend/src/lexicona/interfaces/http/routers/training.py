@@ -17,6 +17,13 @@ from sqlalchemy import Select, case, func, or_, select, true, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.sql.selectable import Exists
 
+from lexicona.application.training_sessions import (
+    SessionSummaryOut,
+    find_session,
+    finish_active_session,
+    item_unavailable,
+    summarize_session,
+)
 from lexicona.domain import distractors, progress, srs
 from lexicona.domain.normalize import hinted_steps, hinted_text, normalize, normalize_answer
 from lexicona.domain.progress import AnswerKind
@@ -162,31 +169,6 @@ class OfflinePackV2Out(OfflineTracksPackOut):
 
 class OfflinePackV3Out(OfflineTracksPackOut):
     version: Literal[3] = 3
-
-
-class CompletionCounts(BaseModel):
-    answered: int = 0
-    assisted: int = 0
-    skipped: int = 0
-    unavailable: int = 0
-    pending: int = 0
-
-
-class FirstAttemptCounts(BaseModel):
-    correct: int = 0
-    incorrect: int = 0
-    assisted: int = 0
-    unknown: int = 0
-    not_attempted: int = 0
-    not_applicable: int = 0
-    accuracy_percent: float | None = None
-
-
-class SessionSummaryOut(BaseModel):
-    id: str
-    total: int
-    completion: CompletionCounts
-    first_attempt: FirstAttemptCounts
 
 
 class AnswerIn(BaseModel):
@@ -909,16 +891,6 @@ async def _session_words(session: TrainingSession, auth: CurrentAuth, db: Db) ->
     }
 
 
-def _item_unavailable(session: TrainingSession, item: TrainingItem, word: Word | None) -> bool:
-    return (
-        word is None
-        or word.is_excluded
-        or (word.is_learned and not session.include_learned)
-        or word.training_version != item.word_training_version
-        or (session.is_offline and word.content_version != item.word_content_version)
-    )
-
-
 async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db) -> dict[str, Any]:
     items = session.items
     if session.mode == "matching":
@@ -954,7 +926,7 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
         elif item.outcome is not None:
             state = "done"
             result = _answer_out(item, word.progress).model_dump()
-        elif _item_unavailable(session, item, word):
+        elif item_unavailable(session, item, word):
             state = "done"
             result = UnavailableOut(progress=word.progress).model_dump()
         elif item.answered_at is not None:
@@ -1045,21 +1017,9 @@ async def get_session(session_id: str, auth: CurrentAuth, db: Db) -> dict[str, A
 
 @router.post("/sessions/{session_id}/finish")
 async def finish_session(session_id: str, auth: CurrentAuth, db: Db) -> dict[str, Any]:
-    await db.execute(
-        update(TrainingSession)
-        .where(
-            TrainingSession.id == session_id,
-            TrainingSession.owner_id == auth.user.id,
-            TrainingSession.status == "active",
-        )
-        .values(status="finished", finished_at=utcnow())
-    )
+    await finish_active_session(db, auth.user.id, session_id)
     await db.commit()
-    session = await db.scalar(
-        select(TrainingSession).where(
-            TrainingSession.id == session_id, TrainingSession.owner_id == auth.user.id
-        )
-    )
+    session = await find_session(db, auth.user.id, session_id)
     if session is None:
         raise HTTPException(404, "session_not_found")
     return {"id": session.id, "status": session.status, "finished_at": session.finished_at}
@@ -1067,59 +1027,10 @@ async def finish_session(session_id: str, auth: CurrentAuth, db: Db) -> dict[str
 
 @router.get("/sessions/{session_id}/summary")
 async def session_summary(session_id: str, auth: CurrentAuth, db: Db) -> SessionSummaryOut:
-    session = await db.scalar(
-        select(TrainingSession).where(
-            TrainingSession.id == session_id, TrainingSession.owner_id == auth.user.id
-        )
-    )
+    session = await find_session(db, auth.user.id, session_id)
     if session is None:
         raise HTTPException(404, "session_not_found")
-    words = await _session_words(session, auth, db)
-    events = {
-        event.item_id: event.correct
-        for event in await db.scalars(
-            select(AnswerEvent).where(
-                AnswerEvent.owner_id == auth.user.id, AnswerEvent.session_id == session.id
-            )
-        )
-    }
-    completion = CompletionCounts()
-    first = FirstAttemptCounts()
-    for item in session.items:
-        word = words.get(item.word_id) if item.word_id else None
-        # A corrupt matching snapshot cannot be resumed, but its outcomes still count.
-        category = item.outcome or (
-            "unavailable" if _item_unavailable(session, item, word) else "pending"
-        )
-        setattr(completion, category, getattr(completion, category) + 1)
-        if session.mode == "cards":
-            first.not_applicable += 1
-        elif item.id in events:
-            # Events record first submissions, including those made with letter hints.
-            if events[item.id]:
-                first.correct += 1
-            else:
-                first.incorrect += 1
-        elif (
-            item.is_correct is not None
-            or item.outcome == "answered"
-            or (
-                session.created_at < auth.user.statistics_started_at
-                and item.answered_at is not None
-            )
-        ):
-            # Mutable terminal answers cannot reconstruct a missing first attempt.
-            first.unknown += 1
-        elif category == "assisted":
-            first.assisted += 1
-        else:
-            first.not_attempted += 1
-    known = first.correct + first.incorrect
-    if known and not first.unknown:
-        first.accuracy_percent = round(first.correct * 100 / known, 1)
-    return SessionSummaryOut(
-        id=session.id, total=len(session.items), completion=completion, first_attempt=first
-    )
+    return await summarize_session(db, session)
 
 
 def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
