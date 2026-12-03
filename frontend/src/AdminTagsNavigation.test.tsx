@@ -3,7 +3,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ApiError, api, setCsrfToken, type AdminUser, type Session, type Tag } from './api'
+import {
+  ApiError,
+  api,
+  setCsrfToken,
+  type AdminUser,
+  type AdminWord,
+  type Session,
+  type Tag,
+} from './api'
 import { App } from './App'
 import { queryClient, rememberSession } from './session'
 
@@ -185,7 +193,7 @@ it('loads tags explicitly, retries reads and explains duplicate names and in-use
   fireEvent.click(button(`Удалить: ${tag.name}`))
   fireEvent.click(button('Подтвердить удаление'))
   const error = await screen.findByRole('alert')
-  expect(error).toHaveTextContent('Снимите его со слов во вкладке «Слова»')
+  expect(error).toHaveTextContent('Снимите его со слов в панели «Слова тега»')
   expect(error).toHaveTextContent('уберите из сохранённых настроек аккаунта')
   expect(remove).toHaveBeenCalledExactlyOnceWith('one', tag)
   expect(screen.queryByText('Тег удалён.')).not.toBeInTheDocument()
@@ -293,3 +301,296 @@ it.each(['target', 'session', 'offline', 'role loss'])(
     }
   },
 )
+
+const member: AdminWord = {
+  id: 'word-a',
+  headword: 'ledger',
+  translations: ['реестр'],
+  transcription: null,
+  example_en: null,
+  example_ru: null,
+  note: null,
+  tags: [tag],
+  progress: 13,
+  is_learned: true,
+  is_excluded: false,
+  created_at: '2026-03-01T10:00:00',
+  updated_at: '2026-03-01T10:00:00',
+  edit_token: '"word-a:4"',
+}
+const candidate = {
+  ...member,
+  id: 'word-b',
+  headword: 'harbor',
+  translations: ['гавань'],
+  tags: [second],
+  edit_token: '"word-b:1"',
+}
+const wordPage = (items: AdminWord[] = [], next_offset: number | null = null) => ({
+  items,
+  next_offset,
+})
+
+async function openMembership() {
+  fireEvent.click(await screen.findByRole('button', { name: `Слова тега: ${tag.name}` }))
+}
+
+it('pages and searches both sides of one tag and refreshes the current page after an explicit link change', async () => {
+  rememberSession(actor)
+  let memberLinked = true
+  let candidateLinked = false
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockImplementation(async (_, { q, offset, tag: filter }) => {
+      if (filter?.linked) return wordPage(memberLinked && (!q || q === 'реестр') ? [member] : [])
+      if (q !== 'гавань') return wordPage()
+      if (offset === 0) return wordPage([], 50)
+      return wordPage(candidateLinked ? [] : [candidate])
+    })
+  const change = vi
+    .spyOn(api, 'updateAdminWordTag')
+    .mockImplementation(async (_owner, word, _tag, linked) => {
+      if (word.id === member.id) memberLinked = linked
+      else candidateLinked = linked
+    })
+  const detail = vi
+    .spyOn(api, 'getAdminWord')
+    .mockImplementation(async (_, id) =>
+      id === member.id
+        ? { ...member, tags: memberLinked ? [tag] : [] }
+        : { ...candidate, tags: candidateLinked ? [second, tag] : [second] },
+    )
+  const deleteWord = vi.spyOn(api, 'deleteAdminWord')
+  const user = userEvent.setup()
+  mountApp()
+  await selectTarget()
+  const open = await screen.findByRole('button', { name: `Слова тега: ${tag.name}` })
+  open.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('heading', { name: /Слова тега.*owner-one/ })).toHaveFocus()
+  const field = screen.getByRole('searchbox', { name: 'Поиск по словам и переводам' })
+  await user.type(field, 'реестр{Enter}')
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      'one',
+      { q: 'реестр', offset: 0, tag: { id: tag.id, linked: true } },
+      expect.any(AbortSignal),
+    ),
+  )
+  expect(change).not.toHaveBeenCalled()
+  const remove = await screen.findByRole('button', { name: 'Снять тег: ledger' })
+  remove.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText('Тег снят со слова.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Снять тег: ledger' })).not.toBeInTheDocument()
+  expect(change).toHaveBeenCalledExactlyOnceWith('one', member, tag, false)
+
+  await user.click(button('Без тега'))
+  await user.clear(field)
+  await user.type(field, 'гавань{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Далее' }))
+  const add = await screen.findByRole('button', { name: 'Добавить тег: harbor' })
+  expect(screen.getByText('Страница 2')).toBeVisible()
+  await user.click(add)
+  expect(await screen.findByText('Тег добавлен к слову.')).toBeVisible()
+  expect(search).toHaveBeenLastCalledWith(
+    'one',
+    { q: 'гавань', offset: 50, tag: { id: tag.id, linked: false } },
+    expect.any(AbortSignal),
+  )
+  expect(screen.queryByRole('button', { name: 'Добавить тег: harbor' })).not.toBeInTheDocument()
+  expect(change).toHaveBeenCalledTimes(2)
+  expect(change).toHaveBeenLastCalledWith('one', candidate, tag, true)
+  expect(detail.mock.calls).toEqual([
+    ['one', member.id, expect.any(AbortSignal)],
+    ['one', candidate.id, expect.any(AbortSignal)],
+  ])
+  expect(window.location.search).toBe('')
+  expect(deleteWord).not.toHaveBeenCalled()
+})
+
+it('keeps focus at the results through delayed keyboard paging, including the last page', async () => {
+  rememberSession(actor)
+  const secondPage = deferred<ReturnType<typeof wordPage>>()
+  const lastPage = deferred<ReturnType<typeof wordPage>>()
+  const secondWord = { ...member, id: 'word-b', headword: 'harbor' }
+  const lastWord = { ...member, id: 'word-c', headword: 'coast' }
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockResolvedValueOnce(wordPage([member], 50))
+    .mockReturnValueOnce(secondPage.promise)
+    .mockReturnValueOnce(lastPage.promise)
+    .mockResolvedValueOnce(wordPage([secondWord], 100))
+  const user = userEvent.setup()
+  mountApp()
+  await selectTarget()
+  await openMembership()
+
+  const next = await screen.findByRole('button', { name: 'Далее' })
+  next.focus()
+  await user.keyboard('{Enter}')
+  const pageStatus = await screen.findByText('Загружаем слова…')
+  expect(pageStatus).toHaveFocus()
+  expect(screen.queryByRole('button', { name: 'Снять тег: ledger' })).not.toBeInTheDocument()
+  expect(button('Назад')).toBeDisabled()
+  expect(button('Далее')).toBeDisabled()
+  await user.keyboard('{Enter}')
+  expect(search).toHaveBeenCalledTimes(2)
+
+  await act(async () => secondPage.resolve(wordPage([secondWord], 100)))
+  expect(await screen.findByText('Страница 2')).toBe(pageStatus)
+  expect(pageStatus).toHaveFocus()
+  await user.tab()
+  expect(button('Снять тег: harbor')).toHaveFocus()
+  await user.tab()
+  expect(button('Назад')).toHaveFocus()
+  await user.tab()
+  expect(button('Далее')).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText('Загружаем слова…')).toHaveFocus()
+
+  await act(async () => lastPage.resolve(wordPage([lastWord])))
+  expect(await screen.findByText('Страница 3')).toBe(pageStatus)
+  expect(pageStatus).toHaveFocus()
+  expect(button('Далее')).toBeDisabled()
+  await user.tab()
+  expect(button('Снять тег: coast')).toHaveFocus()
+  await user.tab()
+  expect(button('Назад')).toHaveFocus()
+  await user.tab()
+  expect(button('К списку тегов')).toHaveFocus()
+  expect(search).toHaveBeenCalledTimes(3)
+  await user.tab({ shift: true })
+  expect(button('Назад')).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText('Страница 2')).toHaveFocus()
+  expect(search).toHaveBeenLastCalledWith(
+    'one',
+    { q: '', offset: 50, tag: { id: tag.id, linked: true } },
+    expect.any(AbortSignal),
+  )
+})
+
+it('requires a new row and tag snapshot after a stale membership write and disables actions after a failed refresh', async () => {
+  rememberSession(actor)
+  const fresh = { ...member, tags: [renamed], edit_token: '"word-a:5"' }
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockResolvedValueOnce(wordPage([member]))
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(wordPage([fresh]))
+    .mockResolvedValue(wordPage())
+  vi.mocked(api.listAdminTags).mockResolvedValueOnce([tag]).mockResolvedValue([renamed])
+  const change = vi
+    .spyOn(api, 'updateAdminWordTag')
+    .mockRejectedValueOnce(new ApiError(412, 'tag_changed'))
+    .mockResolvedValue(undefined)
+  vi.spyOn(api, 'getAdminWord').mockResolvedValue({ ...fresh, tags: [] })
+  mountApp()
+  await selectTarget()
+  await openMembership()
+  fireEvent.click(await screen.findByRole('button', { name: 'Снять тег: ledger' }))
+  expect(
+    await screen.findByText('Слово или тег изменились. Проверьте обновлённый список.'),
+  ).toBeVisible()
+  expect(await screen.findByRole('heading', { name: /Новое имя/ })).toBeVisible()
+  await screen.findByRole('button', { name: 'Повторить загрузку слов' })
+  expect(screen.queryByRole('button', { name: 'Снять тег: ledger' })).not.toBeInTheDocument()
+  expect(change).toHaveBeenCalledExactlyOnceWith('one', member, tag, false)
+  expect(search).toHaveBeenCalledTimes(2)
+
+  await userEvent.click(button('Повторить загрузку слов'))
+  await userEvent.click(await screen.findByRole('button', { name: 'Снять тег: ledger' }))
+  expect(await screen.findByText('Тег снят со слова.')).toBeVisible()
+  expect(change).toHaveBeenLastCalledWith('one', fresh, renamed, false)
+})
+
+it('refetches after a materially mismatched membership response without replaying or claiming success', async () => {
+  rememberSession(actor)
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockResolvedValueOnce(wordPage([member]))
+    .mockResolvedValue(wordPage())
+  // The requested removal may have committed even if the response still shows the link.
+  noFetch.mockResolvedValueOnce(Response.json(member))
+  mountApp()
+  await selectTarget()
+  await openMembership()
+  fireEvent.click(await screen.findByRole('button', { name: 'Снять тег: ledger' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Не удалось подтвердить изменение связи',
+  )
+  expect(await screen.findByText('Нет подходящих слов.')).toBeVisible()
+  expect(screen.queryByText('Тег снят со слова.')).not.toBeInTheDocument()
+  expect(search).toHaveBeenCalledTimes(2)
+  expect(noFetch).toHaveBeenCalledOnce()
+})
+
+it('explains the server tag limit and refreshes the unchanged nonmember results', async () => {
+  rememberSession(actor)
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockResolvedValueOnce(wordPage())
+    .mockResolvedValue(wordPage([candidate]))
+  const change = vi
+    .spyOn(api, 'updateAdminWordTag')
+    .mockRejectedValueOnce(new ApiError(409, 'word_tag_limit'))
+  mountApp()
+  await selectTarget()
+  await openMembership()
+  fireEvent.click(button('Без тега'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Добавить тег: harbor' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('У слова уже 20 тегов.')
+  expect(await screen.findByRole('button', { name: 'Добавить тег: harbor' })).toBeVisible()
+  expect(change).toHaveBeenCalledExactlyOnceWith('one', candidate, tag, true)
+  expect(search).toHaveBeenCalledTimes(3)
+})
+
+it.each(['unchanged word', 'detail read failed', 'list refresh failed'])(
+  'does not confirm a seemingly valid membership write when %s',
+  async (failure) => {
+    rememberSession(actor)
+    const search = vi.spyOn(api, 'searchAdminWords').mockResolvedValueOnce(wordPage([member]))
+    if (failure === 'list refresh failed')
+      search.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    else search.mockResolvedValueOnce(wordPage())
+    const detail = vi.spyOn(api, 'getAdminWord')
+    if (failure === 'detail read failed')
+      detail.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    else
+      detail.mockResolvedValueOnce(failure === 'unchanged word' ? member : { ...member, tags: [] })
+    noFetch.mockResolvedValueOnce(Response.json({ ...member, tags: [], edit_token: '"word-a:5"' }))
+    mountApp()
+    await selectTarget()
+    await openMembership()
+    fireEvent.click(await screen.findByRole('button', { name: 'Снять тег: ledger' }))
+    expect(await screen.findByText(/Не удалось подтвердить изменение связи/)).toBeVisible()
+    expect(screen.queryByText('Тег снят со слова.')).not.toBeInTheDocument()
+    expect(detail).toHaveBeenCalledExactlyOnceWith('one', member.id, expect.any(AbortSignal))
+    expect(search).toHaveBeenCalledTimes(2)
+    expect(noFetch).toHaveBeenCalledOnce()
+  },
+)
+
+it('ignores a pending membership write after switching accounts', async () => {
+  rememberSession(actor)
+  vi.mocked(api.listAdminTags).mockImplementation(async (id) => (id === 'one' ? [tag] : [second]))
+  const search = vi.spyOn(api, 'searchAdminWords').mockResolvedValue(wordPage([member]))
+  const write = deferred<void>()
+  const change = vi.spyOn(api, 'updateAdminWordTag').mockReturnValue(write.promise)
+  mountApp(true)
+  await selectTarget()
+  await openMembership()
+  const remove = await screen.findByRole('button', { name: 'Снять тег: ledger' })
+  fireEvent.click(remove)
+  expect(remove).toBeDisabled()
+  fireEvent.click(remove)
+  await selectTarget('two')
+  expect(await screen.findByText(second.name)).toBeVisible()
+  const reads = search.mock.calls.length
+  await act(async () => write.resolve())
+  expect(screen.queryByText('ledger')).not.toBeInTheDocument()
+  expect(screen.queryByText('Тег снят со слова.')).not.toBeInTheDocument()
+  expect(change).toHaveBeenCalledExactlyOnceWith('one', member, tag, false)
+  expect(search).toHaveBeenCalledTimes(reads)
+})

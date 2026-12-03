@@ -4,8 +4,9 @@ import { ApiError, api, errorMessage, type AdminUser, type Tag } from '../api'
 import ui from '../components/ui.module.css'
 import { normalizeTagName } from '../words'
 import { AdminAccountSelection } from './AdminAccountSelection'
+import dictionary from './AdminDictionary.module.css'
+import { AdminTagMembershipPanel } from './AdminTagMembershipPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
-import rows from './AdminUsersPage.module.css'
 import css from './pages.module.css'
 
 type Editor = { kind: 'create' } | { kind: 'rename' | 'delete'; snapshot: Tag }
@@ -34,6 +35,7 @@ function AccountTags({ account }: { account: AdminUser }) {
   const editorHeadingId = useId()
   const locked = useRef(false)
   const [editor, setEditor] = useState<Editor>()
+  const [membershipId, setMembershipId] = useState<string>()
   const [pending, setPending] = useState(false)
   const [errorText, setErrorText] = useState('')
   const [notice, setNotice] = useState('')
@@ -51,6 +53,11 @@ function AccountTags({ account }: { account: AdminUser }) {
   function close() {
     setErrorText('')
     setEditor(undefined)
+    listHeading.current?.focus()
+  }
+
+  function closeMembership() {
+    setMembershipId(undefined)
     listHeading.current?.focus()
   }
 
@@ -109,6 +116,8 @@ function AccountTags({ account }: { account: AdminUser }) {
     }
   }
 
+  const membershipTag = tags.data?.find(({ id }) => id === membershipId)
+
   return (
     <>
       <h2 ref={listHeading} tabIndex={-1}>
@@ -120,7 +129,28 @@ function AccountTags({ account }: { account: AdminUser }) {
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      {editor ? (
+      {membershipId ? (
+        membershipTag ? (
+          <AdminTagMembershipPanel
+            account={account}
+            tag={membershipTag}
+            tagsError={tags.isError}
+            refreshTags={() => tags.refetch()}
+            close={closeMembership}
+          />
+        ) : (
+          <>
+            <p role="alert" className={ui.error}>
+              Тег больше недоступен.
+            </p>
+            <div>
+              <button type="button" className={ui.button} onClick={closeMembership}>
+                К списку тегов
+              </button>
+            </div>
+          </>
+        )
+      ) : editor ? (
         <form
           aria-labelledby={editorHeadingId}
           className={`${ui.card} ${css.stack}`}
@@ -198,28 +228,43 @@ function AccountTags({ account }: { account: AdminUser }) {
             </button>
           </div>
           {tags.data.length ? (
-            <ul className={rows.users} role="list">
+            <ul className={dictionary.list} role="list">
               {tags.data.map((tag) => (
-                <li key={tag.id} className={`${ui.card} ${rows.user}`}>
-                  <div>{tag.name}</div>
-                  <button
-                    type="button"
-                    className={ui.button}
-                    aria-label={`Переименовать: ${tag.name}`}
-                    disabled={pending}
-                    onClick={() => open({ kind: 'rename', snapshot: tag })}
-                  >
-                    Переименовать
-                  </button>
-                  <button
-                    type="button"
-                    className={ui.danger}
-                    aria-label={`Удалить: ${tag.name}`}
-                    disabled={pending}
-                    onClick={() => open({ kind: 'delete', snapshot: tag })}
-                  >
-                    Удалить
-                  </button>
+                <li key={tag.id} className={`${ui.card} ${dictionary.row}`}>
+                  <div className={dictionary.description}>{tag.name}</div>
+                  <div className={dictionary.actions}>
+                    <button
+                      type="button"
+                      className={ui.button}
+                      aria-label={`Слова тега: ${tag.name}`}
+                      disabled={pending}
+                      onClick={() => {
+                        setErrorText('')
+                        setNotice('')
+                        setMembershipId(tag.id)
+                      }}
+                    >
+                      Слова
+                    </button>
+                    <button
+                      type="button"
+                      className={ui.button}
+                      aria-label={`Переименовать: ${tag.name}`}
+                      disabled={pending}
+                      onClick={() => open({ kind: 'rename', snapshot: tag })}
+                    >
+                      Переименовать
+                    </button>
+                    <button
+                      type="button"
+                      className={ui.danger}
+                      aria-label={`Удалить: ${tag.name}`}
+                      disabled={pending}
+                      onClick={() => open({ kind: 'delete', snapshot: tag })}
+                    >
+                      Удалить
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>

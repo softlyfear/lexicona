@@ -202,12 +202,25 @@ IDs and advances the edit revision of linked words. Delete requires that the
 tag is not linked to any word or selected in saved training preferences.
 Rename and delete compare the original name in the request body; writes and
 content-free tag audit events commit together.
+The tag's words and candidates use the owner-scoped word search with an
+optional `tag: {id, linked}` filter. `PATCH /words/{word_id}/tags/{tag_id}`
+compares the reviewed tag name and word `If-Match` token under the write lock.
+It updates only that link; a change advances the word edit revision and
+appends a word update audit event. It does not change training state.
 
 The admin word progress panel shows the current score and SRS schedule.
 A confirmed reset with its snapshot token zeros score and SRS atomically,
 advances the SRS and eligibility versions, and records a content-free audit
 event. It preserves learned/excluded flags, word content, and completed
 answers; older open online/offline items cannot restore the reset progress.
+Separately, `PATCH /words/{word_id}/progress` uses the same snapshot token to
+set the visible score to a strict integer from 0 to 100. A changed score
+advances a private manual-score revision used by the snapshot token and
+appends a word update audit event. This invalidates earlier score and reset
+snapshots even when the score is changed back. It does not change SRS, answer
+history, content, flags, or item eligibility versions. Eligible attempts
+still apply their normal deltas; new sessions use the new score for any
+selected score filters.
 
 The admin word editor saves learned/excluded flags separately from content.
 `PATCH /api/admin/users/{user_id}/words/{word_id}/state` compares both expected
@@ -270,10 +283,10 @@ for an admin. An admin is the actor, never the target's impersonated session.
      account's password are implemented; no credential reads, auth-session,
      role or raw preferences JSON editing. Add owner-scoped tag actions only after specifying
      normalized uniqueness and the effects on linked words/settings.
-  3. **Word progress:** project progress and SRS state. Design deliberate
-     operations such as a confirmed reset through the canonical SRS rules
+  3. **Word progress:** project progress and SRS state. Allow explicit
+     score-only edits and a confirmed reset through the canonical SRS rules
      with current state/version checks; no raw counter/stage/due-date overrides
-     or fabricated attempts. Establish effects on open training before shipping.
+     or fabricated attempts.
   4. **Training sessions/results:** owner-scoped bounded session and result
      projections; allow only reviewed lifecycle actions such as finishing an
      eligible active session via the existing finish rules. Verified outcomes

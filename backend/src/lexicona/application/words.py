@@ -12,12 +12,19 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import ColumnElement, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lexicona.application.tags import TagOut, replace_tags, tag_key, tag_name, tags_for_words
+from lexicona.application.tags import (
+    TagOut,
+    owns_tags,
+    replace_tags,
+    tag_key,
+    tag_name,
+    tags_for_words,
+)
 from lexicona.domain.normalize import normalize
-from lexicona.infrastructure.models import Tag, Word, WordProgress, WordTag, WordTranslation
+from lexicona.infrastructure.models import Word, WordProgress, WordTag, WordTranslation
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -33,6 +40,7 @@ WordSort = Literal[
     "created_desc", "created_asc", "headword_asc", "headword_desc", "progress_asc", "progress_desc"
 ]
 WordState = Literal["active", "excluded", "learned", "all"]
+MAX_WORD_TAGS = 20
 
 
 class WordError(Exception):
@@ -44,6 +52,7 @@ class WordError(Exception):
             "word_exists",
             "confirm_word_reset",
             "idempotency_key_conflict",
+            "word_tag_limit",
         ],
     ) -> None:
         super().__init__(detail)
@@ -70,7 +79,7 @@ class WordIn(BaseModel):
     example_en: Annotated[Text2000 | None, Blank] = None
     example_ru: Annotated[Text2000 | None, Blank] = None
     note: Annotated[Text4000 | None, Blank] = None
-    tags: list[str] = Field(default_factory=list, max_length=20)
+    tags: list[str] = Field(default_factory=list, max_length=MAX_WORD_TAGS)
     source_refs: list[SourceRef] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
@@ -242,28 +251,24 @@ async def list_words(
     sort: WordSort = "created_desc",
     training: WordState = "active",
     tag_ids: list[str] | None = None,
+    tag_linked: bool = True,
     offset: int = 0,
     limit: int | None = None,
 ) -> list[Word]:
     query = select(Word).where(Word.owner_id == owner_id)
-    ids = set(tag_ids or [])
-    if ids:
-        count = len(
-            (
-                await db.scalars(select(Tag.id).where(Tag.owner_id == owner_id, Tag.id.in_(ids)))
-            ).all()
-        )
-        if count != len(ids):
+    if tag_ids:
+        if not await owns_tags(db, owner_id, tag_ids):
             raise WordError("tag_not_found")
-        query = query.where(
+        membership = (
             select(WordTag.word_id)
             .where(
                 WordTag.owner_id == owner_id,
                 WordTag.word_id == Word.id,
-                WordTag.tag_id.in_(ids),
+                WordTag.tag_id.in_(tag_ids),
             )
             .exists()
         )
+        query = query.where(membership if tag_linked else ~membership)
     # Learned is an explicit mark at any progress. It leaves the active list.
     if training == "learned":
         query = query.where(Word.is_learned.is_(True))
@@ -311,6 +316,29 @@ async def create_word(db: AsyncSession, owner_id: str, body: WordIn) -> Word:
 
 async def word_out(db: AsyncSession, owner_id: str, word: Word) -> WordOut:
     return (await project_words(db, owner_id, [word]))[0]
+
+
+async def set_tag_membership(db: AsyncSession, word: Word, tag_id: str, linked: bool) -> bool:
+    """Set one link for an already validated word/tag pair under the caller's write lock."""
+    key = {"owner_id": word.owner_id, "word_id": word.id, "tag_id": tag_id}
+    existing = await db.get(WordTag, key)
+    if linked:
+        if existing is not None:
+            return False
+        count = await db.scalar(
+            select(func.count())
+            .select_from(WordTag)
+            .where(WordTag.owner_id == word.owner_id, WordTag.word_id == word.id)
+        )
+        if count is not None and count >= MAX_WORD_TAGS:
+            raise WordError("word_tag_limit")
+        db.add(WordTag(**key))
+    else:
+        if existing is None:
+            return False
+        await db.delete(existing)
+    word.edit_revision += 1
+    return True
 
 
 async def word_schedule(db: AsyncSession, word: Word) -> WordProgress | None:
