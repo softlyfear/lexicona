@@ -11,6 +11,7 @@ from lexicona.infrastructure import dictionary, translation
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import Base
 from tests.conftest import Client, add_word
+from tests.test_ai_translation_access import set_grant
 
 URL = "/api/dictionary/transcription"
 
@@ -43,6 +44,7 @@ async def test_transcription_is_input_only_threaded_and_does_not_mutate_accounts
     field: str,
     accent: str,
 ) -> None:
+    await set_grant(app, "alice", "bob")
     await add_word(alice, "cut to the chase", "перевод владельца", transcription="/old/")
     await add_word(bob, "cut to the chase", "другой перевод", transcription="/different/")
     before = await stored_data(app.state.db)
@@ -97,6 +99,7 @@ async def test_transcription_requires_auth_and_csrf(
 async def test_missing_key_is_safe_unavailable(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, key: str | None
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr(key) if key is not None else None
     monkeypatch.setattr(translation, "_post", unexpected)
     response = await alice.post(URL, json={"headword": "phrase"})
@@ -120,6 +123,7 @@ async def test_missing_key_is_safe_unavailable(
 async def test_empty_or_invalid_provider_ipa_is_safe_unavailable(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, generated: dict[str, Any]
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
     monkeypatch.setattr(translation, "_openrouter_request", lambda *args: generated)
     response = await alice.post(URL, json={"headword": "phrase"})
@@ -147,6 +151,7 @@ async def test_provider_errors_are_classified_without_disclosure(
     status: int,
     detail: str,
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
 
     def failed(*args: Any) -> Any:
@@ -185,6 +190,7 @@ async def test_transcription_input_bounds_prevent_provider_calls(
 async def test_exact_input_and_output_maximum(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
 
     def generated(*args: Any) -> dict[str, str]:

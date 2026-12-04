@@ -179,8 +179,8 @@ export function AdminUsersPage() {
               ? 'профиль сохранён'
               : operation === 'ai-translation'
                 ? updated && updated.ai_translation_enabled
-                  ? 'переводы ИИ включены'
-                  : 'переводы ИИ отключены'
+                  ? 'ИИ-подсказки включены'
+                  : 'ИИ-подсказки отключены'
                 : updated && updated.is_blocked
                   ? 'аккаунт заблокирован'
                   : 'вход снова доступен'
@@ -245,12 +245,12 @@ export function AdminUsersPage() {
           <button
             type="button"
             className={ui.button}
-            aria-label="Переводы ИИ по умолчанию"
+            aria-label="ИИ-подсказки по умолчанию"
             aria-pressed={defaults.data.ai_translation_enabled}
             aria-disabled={busy || defaults.isFetching}
             onClick={() => void setDefault(!defaults.data.ai_translation_enabled)}
           >
-            Переводы ИИ по умолчанию: {defaults.data.ai_translation_enabled ? 'вкл.' : 'выкл.'}
+            ИИ-подсказки по умолчанию: {defaults.data.ai_translation_enabled ? 'вкл.' : 'выкл.'}
           </button>
         </div>
       )}
@@ -309,10 +309,10 @@ export function AdminUsersPage() {
                     Настройки
                   </button>
                   <label className={ui.field}>
-                    <span className={ui.label}>Переводы ИИ</span>
+                    <span className={ui.label}>ИИ-подсказки</span>
                     <select
                       className={ui.input}
-                      aria-label={`Переводы ИИ: ${user.login}`}
+                      aria-label={`ИИ-подсказки: ${user.login}`}
                       aria-describedby={
                         user.ai_translation_override === null
                           ? `ai-effective-${user.id}`
