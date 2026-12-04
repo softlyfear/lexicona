@@ -37,36 +37,8 @@ import {
   recordOfflineAnswer,
   syncOffline,
 } from './offlineSync'
+import { registerShell } from './serviceWorker'
 import { refreshServerVoices } from './speech'
-
-let shellRegistration: Promise<boolean> | undefined
-
-function registerOfflineShell() {
-  shellRegistration ??= navigator.serviceWorker
-    .register('/service-worker.js')
-    .then(
-      (registration) => {
-        if (registration.active) return true
-        const worker = registration.installing ?? registration.waiting
-        if (!worker) return false
-        return new Promise<boolean>((resolve) => {
-          const changed = () => {
-            if (worker.state !== 'activated' && worker.state !== 'redundant') return
-            worker.removeEventListener('statechange', changed)
-            resolve(worker.state === 'activated')
-          }
-          worker.addEventListener('statechange', changed)
-          changed()
-        })
-      },
-      () => false,
-    )
-    .then((ready) => {
-      if (!ready) shellRegistration = undefined
-      return ready
-    })
-  return shellRegistration
-}
 
 export function useOfflinePractice(
   session: Pick<
@@ -143,7 +115,7 @@ export function useOfflinePractice(
       let ready: boolean
       do {
         retryRequested = false
-        ready = await registerOfflineShell()
+        ready = await registerShell()
       } while (active && !ready && retryRequested)
       running = false
       if (active) setShellState(ready ? 'ready' : 'unavailable')
