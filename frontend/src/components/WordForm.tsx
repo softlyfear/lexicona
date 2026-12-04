@@ -215,23 +215,9 @@ function WordFields({
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([])
   const [aiDeniedMessage, setAiDeniedMessage] = useState('')
   const [aiEnabled, setAiEnabled] = useState(aiAccess.enabled)
-  if (aiEnabled !== aiAccess.enabled) {
-    setAiEnabled(aiAccess.enabled)
-    if (aiAccess.enabled) setAiDeniedMessage('')
-    setTranslationsState('idle')
-    setTranslationsMessage('')
-    setAiSuggestions([])
-  }
   const showAi = !manualOnly && aiAccess.enabled && !aiDeniedMessage
   const aiButton = useRef<HTMLButtonElement>(null)
   const translationsInput = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(
-    () => () => {
-      translationsRequestId.current++
-      translationsLocked.current = false
-    },
-    [aiEnabled],
-  )
   const translationsHelpId = useId()
   const [{ value: transcription, savedDialect }, setTranscriptionDraft] = useState<{
     value: string
@@ -282,6 +268,30 @@ function WordFields({
   const transcriptionId = useId()
   const transcriptionMessageId = useId()
   const revision = useRef(getSessionRevision())
+  const aiRequestRevision = useRef(0)
+  if (aiEnabled !== aiAccess.enabled) {
+    setAiEnabled(aiAccess.enabled)
+    if (aiAccess.enabled) setAiDeniedMessage('')
+    setTranslationsState('idle')
+    setTranslationsMessage('')
+    setAiSuggestions([])
+    setExampleState('idle')
+    setExampleError(null)
+    setTranscriptionState('idle')
+    setTranscriptionError('')
+    if (!aiAccess.enabled && lookup?.machine_translation?.provider === 'openrouter')
+      setLookup({ ...lookup, machine_translation: null, machine_transcription: null })
+  }
+  useLayoutEffect(
+    () => () => {
+      aiRequestRevision.current++
+      translationsRequestId.current++
+      translationsLocked.current = false
+      transcriptionLocked.current = false
+      exampleRequestId.current++
+    },
+    [showAi],
+  )
   useEffect(
     () => () => {
       lookupRequestId.current++
@@ -315,6 +325,26 @@ function WordFields({
     transcriptionLocked.current = false
     setTranscriptionState('idle')
     setTranscriptionError('')
+  }
+
+  function handleAiDenial(error: unknown) {
+    if (
+      !(error instanceof ApiError) ||
+      error.status !== 403 ||
+      error.message !== 'ai_translation_disabled'
+    )
+      return false
+    if (document.activeElement === aiButton.current) translationsInput.current?.focus()
+    // Invalidate sibling requests before React commits the permission change.
+    aiRequestRevision.current++
+    translationsRequestId.current++
+    exampleRequestId.current++
+    setAiDeniedMessage(errorMessage(error))
+    setTranslationsState('idle')
+    setExampleState('idle')
+    setTranscriptionState('idle')
+    aiAccess.onDenied?.()
+    return true
   }
 
   function applyTranscription(value: string, source: TranscriptionDialect | number) {
@@ -378,6 +408,7 @@ function WordFields({
     lookupLocked.current = true
     invalidateTranscription()
     const lookupTranscriptionRequestId = transcriptionRequestId.current
+    const lookupAiRevision = aiRequestRevision.current
     void checkEarlyDuplicate(value)
     const id = ++lookupRequestId.current
     const currentRevision = getSessionRevision()
@@ -398,7 +429,11 @@ function WordFields({
           ...new Set(match.translations.map((value) => value.replaceAll('\u0301', ''))),
         ],
       }))
-      let machineTranslation = result.machine_translation
+      const aiAllowed = showAi && lookupAiRevision === aiRequestRevision.current
+      let machineTranslation =
+        !aiAllowed && result.machine_translation?.provider === 'openrouter'
+          ? null
+          : result.machine_translation
       if (machineTranslation) {
         const values = [
           ...new Set(
@@ -411,13 +446,20 @@ function WordFields({
           ...machineTranslation,
           text: values[0],
           alternatives: values.slice(1),
+          transcription: aiAllowed ? machineTranslation.transcription : null,
         }
       }
-      setLookup({ ...result, matches, machine_translation: machineTranslation })
+      const machineTranscription = aiAllowed ? result.machine_transcription : null
+      setLookup({
+        ...result,
+        matches,
+        machine_translation: machineTranslation,
+        machine_transcription: machineTranscription,
+      })
       if (lookupTranscriptionRequestId === transcriptionRequestId.current) {
         const preferred = preferredTranscription(matches, value, defaultDialect)
         const generated =
-          machineTranslation?.transcription?.trim() || result.machine_transcription?.trim() || ''
+          machineTranslation?.transcription?.trim() || machineTranscription?.trim() || ''
         if (preferred) {
           applyTranscription(preferred.value, preferred.entryId)
         } else if (generated) {
@@ -441,6 +483,7 @@ function WordFields({
 
   async function generateTranscription() {
     if (
+      !showAi ||
       transcriptionLocked.current ||
       translationsLocked.current ||
       !headword.trim() ||
@@ -452,7 +495,12 @@ function WordFields({
       return
     transcriptionLocked.current = true
     const id = ++transcriptionRequestId.current
+    const requestAiRevision = aiRequestRevision.current
     const currentRevision = getSessionRevision()
+    const isCurrent = () =>
+      id === transcriptionRequestId.current &&
+      currentRevision === getSessionRevision() &&
+      requestAiRevision === aiRequestRevision.current
     setTranscriptionState('loading')
     setTranscriptionError('')
     try {
@@ -460,15 +508,16 @@ function WordFields({
         defaultDialect === 'US'
           ? await api.generateTranscription(headword.trim())
           : await api.generateTranscription(headword.trim(), 'UK')
-      if (id !== transcriptionRequestId.current || currentRevision !== getSessionRevision()) return
+      if (!isCurrent()) return
       applyTranscription(result.transcription, defaultDialect)
       setTranscriptionState('ready')
     } catch (error) {
-      if (id !== transcriptionRequestId.current || currentRevision !== getSessionRevision()) return
+      if (!isCurrent()) return
       if (error instanceof ApiError && error.status === 401) {
         forgetSession()
         return
       }
+      if (handleAiDenial(error)) return
       setTranscriptionError(errorMessage(error))
       setTranscriptionState('error')
     } finally {
@@ -542,17 +591,7 @@ function WordFields({
         forgetSession()
         return
       }
-      if (
-        error instanceof ApiError &&
-        error.status === 403 &&
-        error.message === 'ai_translation_disabled'
-      ) {
-        if (document.activeElement === aiButton.current) translationsInput.current?.focus()
-        setAiDeniedMessage(errorMessage(error))
-        setTranslationsState('idle')
-        aiAccess.onDenied?.()
-        return
-      }
+      if (handleAiDenial(error)) return
       setTranslationsMessage(errorMessage(error))
       setTranslationsState('error')
     } finally {
@@ -561,6 +600,7 @@ function WordFields({
   }
 
   async function addExample(mode: 'append' | 'replace' = 'replace') {
+    if (!showAi || !headword.trim() || exampleState === 'loading') return
     const id = ++exampleRequestId.current
     const currentRevision = getSessionRevision()
     revision.current = currentRevision
@@ -612,7 +652,11 @@ function WordFields({
         forgetSession()
         return
       }
-      if (error instanceof ApiError && error.message === 'examples_timeout')
+      if (handleAiDenial(error)) return
+      if (
+        error instanceof ApiError &&
+        ['examples_timeout', 'provider_rate_limited', 'ai_access_changed'].includes(error.message)
+      )
         setExampleError(errorMessage(error))
       setExampleState('error')
     }
@@ -795,7 +839,10 @@ function WordFields({
       ? currentDialectLabel
       : defaultDialect
   const transcriptionAction = transcriptionActions[defaultDialect]
-  const machine = lookup?.machine_translation
+  const machine =
+    lookup?.machine_translation?.provider === 'openrouter' && !showAi
+      ? null
+      : lookup?.machine_translation
   const machineChoices = machine ? [machine.text, ...(machine.alternatives ?? [])] : []
   function translationChoice(value: string, entryId: number | null, generated = false) {
     const added = selectedTranslations.has(normalizedAnswer(value))
@@ -881,7 +928,7 @@ function WordFields({
                 }}
                 maxLength={300}
               />
-              {!manualOnly && (
+              {showAi && (
                 <button
                   type="button"
                   className={`${ui.button} ${formCss.transcriptionButton}`}
@@ -908,6 +955,9 @@ function WordFields({
                 >
                   {trimmedTranscription ? currentDialectLabel : defaultDialect}
                 </button>
+              )}
+              {!manualOnly && !showAi && trimmedTranscription && (
+                <span title={transcriptionDialectNames[currentDialect]}>{currentDialectLabel}</span>
               )}
               {!manualOnly && trimmedTranscription && headword.trim() && (
                 <SpeakButton
@@ -1028,7 +1078,7 @@ function WordFields({
           {lookup &&
             lookup.matches.length === 0 &&
             !lookup.spelling_suggestions?.length &&
-            (lookup.machine_translation ? (
+            (machine ? (
               <p role="status">
                 Слова нет в локальном словаре. Проверьте написание или используйте машинный перевод.
               </p>
@@ -1217,7 +1267,7 @@ function WordFields({
             ))}
           </div>
         </fieldset>
-        {!manualOnly && (
+        {showAi && (
           <div>
             <div className={css.actions}>
               {exampleGenerated ? (

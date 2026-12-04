@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { AiTranslationAccess } from '../aiTranslationAccess'
 import { ApiError, api, type DictionaryLookup, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
 import * as speech from '../speech'
@@ -47,17 +48,19 @@ const word: Word = {
 function form(initial = word, onDirtyChange?: (dirty: boolean) => void) {
   const submit = vi.fn()
   const view = render(
-    <WordForm
-      word={initial}
-      pending={false}
-      error={null}
-      onSubmit={submit}
-      onCancel={() => {}}
-      onDirtyChange={onDirtyChange}
-      availableTags={[]}
-      tagsLoading={false}
-      tagsError={null}
-    />,
+    <AiTranslationAccess.Provider value={{ enabled: true }}>
+      <WordForm
+        word={initial}
+        pending={false}
+        error={null}
+        onSubmit={submit}
+        onCancel={() => {}}
+        onDirtyChange={onDirtyChange}
+        availableTags={[]}
+        tagsLoading={false}
+        tagsError={null}
+      />
+    </AiTranslationAccess.Provider>,
   )
   return { submit, ...view }
 }
@@ -74,16 +77,18 @@ function newForm(initial?: Word) {
   const submit = vi.fn()
   const cancel = vi.fn()
   const view = render(
-    <WordForm
-      word={initial}
-      pending={false}
-      error={null}
-      onSubmit={submit}
-      onCancel={cancel}
-      availableTags={[]}
-      tagsLoading={false}
-      tagsError={null}
-    />,
+    <AiTranslationAccess.Provider value={{ enabled: true }}>
+      <WordForm
+        word={initial}
+        pending={false}
+        error={null}
+        onSubmit={submit}
+        onCancel={cancel}
+        availableTags={[]}
+        tagsLoading={false}
+        tagsError={null}
+      />
+    </AiTranslationAccess.Provider>,
   )
   return { submit, cancel, ...view }
 }
