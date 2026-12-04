@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy import delete, insert, literal, select, text, update
 from sqlalchemy.exc import OperationalError
 
-from lexicona.application.accounts import create_account, lookup_login
+from lexicona.application.accounts import ai_translation_enabled, create_account, lookup_login
 from lexicona.application.tags import owns_tags
 from lexicona.domain.progress import Difficulty
 from lexicona.infrastructure.db import utcnow
@@ -69,6 +69,7 @@ class UserOut(BaseModel):
     id: str
     login: str
     is_admin: bool
+    ai_translation_enabled: bool
     difficulty: Difficulty
     preferences: AccountPreferences
 
@@ -90,18 +91,19 @@ class SettingsIn(PreferenceChanges):
         return self
 
 
-def _user_out(user: User) -> UserOut:
+async def _user_out(db: Db, user: User) -> UserOut:
     return UserOut(
         id=user.id,
         login=user.login,
         is_admin=user.is_admin,
+        ai_translation_enabled=await ai_translation_enabled(db, user.id),
         difficulty=user.difficulty,
         preferences=public_preferences(user.preferences),
     )
 
 
-def _session_out(user: User, csrf_token: str) -> SessionOut:
-    return SessionOut(user=_user_out(user), csrf_token=csrf_token)
+async def _session_out(db: Db, user: User, csrf_token: str) -> SessionOut:
+    return SessionOut(user=await _user_out(db, user), csrf_token=csrf_token)
 
 
 def _set_session_cookie(response: Response, token: str, settings: AppSettings) -> None:
@@ -173,7 +175,7 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     throttle.reset(key)
     _set_session_cookie(response, token, settings)
-    return _session_out(user, csrf_token)
+    return await _session_out(db, user, csrf_token)
 
 
 @router.get("/csrf")
@@ -260,7 +262,7 @@ async def change_password(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not_authenticated")
     password_throttle.reset(user_id)
     _set_session_cookie(response, token, settings)
-    return _session_out(user, csrf_token)
+    return await _session_out(db, user, csrf_token)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -271,8 +273,8 @@ async def logout(auth: CurrentAuth, response: Response, db: Db, settings: AppSet
 
 
 @router.get("/me")
-async def me(auth: CurrentAuth) -> SessionOut:
-    return _session_out(auth.user, auth.session.csrf_token)
+async def me(auth: CurrentAuth, db: Db) -> SessionOut:
+    return await _session_out(db, auth.user, auth.session.csrf_token)
 
 
 @router.put("/settings")
@@ -314,6 +316,6 @@ async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOu
         if result.rowcount == 1:  # type: ignore[attr-defined]
             await db.commit()
             await db.refresh(auth.user)
-            return _user_out(auth.user)
+            return await _user_out(db, auth.user)
         await db.rollback()
     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "preference_conflict")

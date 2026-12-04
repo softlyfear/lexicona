@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { AiTranslationAccess } from '../aiTranslationAccess'
 import { api, ApiError, type GeneratedTranslations, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
 import { WordForm } from './WordForm'
@@ -8,6 +9,7 @@ import { WordForm } from './WordForm'
 const source = 'freedict-wikdict-eng-rus-2025.11.23' as const
 const word: Word = {
   id: 'word',
+  edit_revision: 1,
   headword: 'book',
   translations: ['ручной'],
   transcription: '/manual/',
@@ -31,22 +33,33 @@ const result: GeneratedTranslations = {
 }
 const ai = () => screen.getByRole('button', { name: 'Заполнить с помощью ИИ' })
 const draft = () => screen.getByLabelText('Переводы — по одному в строке, первый основной')
-function form(initial: Word | null = word) {
+function form(initial: Word | null = word, enabled = true, manualOnly = false) {
   const submit = vi.fn()
   const cancel = vi.fn()
-  const view = render(
-    <WordForm
-      word={initial ?? undefined}
-      pending={false}
-      error={null}
-      onSubmit={submit}
-      onCancel={cancel}
-      availableTags={[]}
-      tagsLoading={false}
-      tagsError={null}
-    />,
+  const onDenied = vi.fn()
+  const tree = (enabled: boolean) => (
+    <AiTranslationAccess.Provider value={{ enabled, onDenied }}>
+      <WordForm
+        word={initial ?? undefined}
+        manualOnly={manualOnly}
+        pending={false}
+        error={null}
+        onSubmit={submit}
+        onCancel={cancel}
+        availableTags={[]}
+        tagsLoading={false}
+        tagsError={null}
+      />
+    </AiTranslationAccess.Provider>
   )
-  return { ...view, submit, cancel }
+  const view = render(tree(enabled))
+  return {
+    ...view,
+    submit,
+    cancel,
+    onDenied,
+    setEnabled: (enabled: boolean) => view.rerender(tree(enabled)),
+  }
 }
 beforeEach(() => {
   vi.restoreAllMocks()
@@ -55,9 +68,61 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   sessionStorage.clear()
   rememberSession({
-    user: { id: 'a', login: 'alice', difficulty: 'medium', is_admin: false },
+    user: {
+      id: 'a',
+      login: 'alice',
+      difficulty: 'medium',
+      is_admin: false,
+      ai_translation_enabled: true,
+    },
     csrf_token: 'test',
   })
+})
+
+it('hides the explicit AI control without a grant and keeps the other assistance controls', () => {
+  form(word, false)
+  expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Добавить пример' })).toBeVisible()
+  expect(api.generateTranslations).not.toHaveBeenCalled()
+})
+
+it('keeps the admin editor manual even if the actor can generate AI translations', () => {
+  form(word, true, true)
+  expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
+  expect(draft()).toBeEnabled()
+  expect(api.generateTranslations).not.toHaveBeenCalled()
+})
+
+it('hides a denied AI control and refreshes access without dropping the editable draft', async () => {
+  vi.mocked(api.generateTranslations).mockRejectedValue(
+    new ApiError(403, 'ai_translation_disabled'),
+  )
+  const user = userEvent.setup()
+  const { onDenied } = form()
+  await user.type(screen.getByLabelText('Заметка'), ' + правка')
+  await user.click(ai())
+  expect(await screen.findByRole('alert')).toHaveTextContent('недоступны для этого аккаунта')
+  expect(onDenied).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
+  expect(draft()).toHaveValue('ручной')
+  expect(screen.getByLabelText('Заметка')).toHaveValue('keep note + правка')
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled()
+})
+
+it('does not attach a late AI response after live permission revocation', async () => {
+  let resolve!: (value: GeneratedTranslations) => void
+  vi.mocked(api.generateTranslations).mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
+  const { setEnabled } = form()
+  await userEvent.click(ai())
+  setEnabled(false)
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled()
+  await act(async () => resolve(result))
+  expect(draft()).toHaveValue('ручной')
 })
 
 it.each(['add', 'edit'] as const)(
@@ -296,6 +361,7 @@ it.each(['headword', 'cancel', 'unmount', 'owner', 'revision'] as const)(
           login: 'user',
           difficulty: 'medium',
           is_admin: false,
+          ai_translation_enabled: true,
         },
         csrf_token: 'new',
       })
@@ -308,6 +374,7 @@ it.each(['headword', 'cancel', 'unmount', 'owner', 'revision'] as const)(
 it.each([
   new ApiError(503, 'translations_unavailable'),
   new ApiError(504, 'translations_timeout'),
+  new ApiError(429, 'provider_rate_limited'),
   new TypeError('offline'),
 ])('keeps the draft on AI failure and permits retry: %s', async (error) => {
   vi.mocked(api.generateTranslations).mockRejectedValueOnce(error).mockResolvedValueOnce(result)

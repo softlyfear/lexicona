@@ -121,7 +121,13 @@ it.each(['disabled', 'signed out'])(
 )
 
 const alice: Session = {
-  user: { id: ownerId, login: 'Alice', difficulty: 'medium', is_admin: false },
+  user: {
+    id: ownerId,
+    login: 'Alice',
+    difficulty: 'medium',
+    is_admin: false,
+    ai_translation_enabled: false,
+  },
   csrf_token: 'alice-csrf',
 }
 

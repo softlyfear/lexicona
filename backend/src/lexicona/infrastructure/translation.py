@@ -169,7 +169,7 @@ def _openrouter_request(
     return _openrouter_json(data)
 
 
-def _openrouter(key: str, model: str, text: str, dialect: Dialect) -> MachineTranslation:
+def translate_openrouter(key: str, model: str, text: str, dialect: Dialect) -> MachineTranslation:
     field = f"transcription_{dialect.lower()}"
     translated = _openrouter_request(
         key,
@@ -318,24 +318,5 @@ def generate_example(
     return _text(result.get("example_en")), _text(result.get("example_ru"))
 
 
-def _with_openrouter(settings: Settings, text: str, dialect: Dialect) -> MachineTranslation | None:
-    key = settings.openrouter_api_key
-    if key is None or not key.get_secret_value():
-        return None
-    return _openrouter(key.get_secret_value(), settings.openrouter_model, text, dialect)
-
-
-def translate(settings: Settings, text: str, dialect: Dialect = "US") -> MachineTranslation | None:
-    if settings.translation_provider == "openrouter":
-        return _with_openrouter(settings, text, dialect)
-    key = settings.deepl_api_key
-    if key is not None and key.get_secret_value():
-        try:
-            return MachineTranslation("deepl", _deepl(key.get_secret_value(), text))
-        except TranslationError:
-            if (
-                settings.openrouter_api_key is None
-                or not settings.openrouter_api_key.get_secret_value()
-            ):
-                raise
-    return _with_openrouter(settings, text, dialect)
+def translate_deepl(key: str, text: str) -> MachineTranslation:
+    return MachineTranslation("deepl", _deepl(key, text))

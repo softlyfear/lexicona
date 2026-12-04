@@ -47,8 +47,10 @@ function SessionInfo({ session }: { session: AdminTrainingSession }) {
         {purposes.get(session.purpose) ?? 'Неизвестная цель'}
       </p>
       <p>
-        {statuses.get(session.status) ?? 'Неизвестный статус'} ·{' '}
-        {session.is_offline ? 'Офлайн' : 'Онлайн'}
+        {session.status === 'active' && session.is_offline && session.offline_retired
+          ? 'Заменена на устройстве'
+          : (statuses.get(session.status) ?? 'Неизвестный статус')}{' '}
+        · {session.is_offline ? 'Офлайн' : 'Онлайн'}
       </p>
       <p>Сессия: {session.id}</p>
       <p>

@@ -59,7 +59,13 @@ afterEach(() => {
 
 it('registers a Unicode password unchanged, then returns to an explicit sign-in', async () => {
   const session: Session = {
-    user: { id: 'new-user', login: 'new_user', is_admin: false, difficulty: 'medium' },
+    user: {
+      id: 'new-user',
+      login: 'new_user',
+      is_admin: false,
+      difficulty: 'medium',
+      ai_translation_enabled: false,
+    },
     csrf_token: 'session-csrf',
   }
   const fetchMock = mockFetch()

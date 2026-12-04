@@ -259,7 +259,13 @@ describe('серверная речь', () => {
           MemoryRouter,
           null,
           createElement(Layout, {
-            user: { id: 'a', login: 'a', is_admin: false, difficulty: 'medium' },
+            user: {
+              id: 'a',
+              login: 'a',
+              is_admin: false,
+              difficulty: 'medium',
+              ai_translation_enabled: false,
+            },
           }),
         ),
       )

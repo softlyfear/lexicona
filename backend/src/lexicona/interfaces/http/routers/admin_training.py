@@ -34,6 +34,7 @@ class AdminTrainingRow(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     is_offline: bool
+    offline_retired: bool
 
 
 class AdminTrainingPage(BaseModel):
@@ -68,6 +69,7 @@ def _session_row(session: TrainingSession) -> AdminTrainingRow:
         created_at=session.created_at.replace(tzinfo=UTC),
         finished_at=session.finished_at.replace(tzinfo=UTC) if session.finished_at else None,
         is_offline=session.is_offline,
+        offline_retired=session.offline_retired_at is not None,
     )
 
 

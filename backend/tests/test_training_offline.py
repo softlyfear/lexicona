@@ -16,6 +16,62 @@ KEY = {"key": "a" * 32}
 VERSIONED_KEY = {**KEY, "version": 2}
 
 
+async def test_retire_offline_tracks_is_owner_scoped_and_preserves_late_replay(
+    app: FastAPI, alice: Client, bob: Client, anon: Client
+) -> None:
+    await add_word(alice, "cat", "кот")
+    await add_word(alice, "dog", "пёс")
+    await add_word(alice, "bird", "птица")
+    body = {**KEY, "version": 3}
+    old = (await alice.post(PACK, json=body)).json()
+    latest = (await alice.post(PACK, json={**body, "key": "b" * 32})).json()
+    old_ids = {exercise["id"] for exercise in old["exercises"]}
+    new_ids = {exercise["id"] for exercise in latest["exercises"]}
+    assert len(old_ids) == len(new_ids) == 3 and not old_ids & new_ids
+    endpoint = f"{PACK}/retire"
+    assert (await anon.post(endpoint, json=body)).status_code == 401
+    assert (
+        await alice.post(endpoint, json=body, headers={"X-CSRF-Token": "bad"})
+    ).status_code == 403
+    assert (await bob.post(endpoint, json=body)).status_code == 204
+    database: Database = app.state.db
+    async with database.sessions() as db:
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(TrainingSession)
+                .where(TrainingSession.offline_retired_at.is_not(None))
+            )
+            == 0
+        )
+
+    for _ in range(2):
+        response = await alice.post(endpoint, json=body)
+        assert response.status_code == 204 and not response.content
+    async with database.sessions() as db:
+        retired = list(
+            await db.scalars(
+                select(TrainingSession).where(TrainingSession.offline_retired_at.is_not(None))
+            )
+        )
+        assert {session.id for session in retired} == old_ids
+        assert all(
+            session.status == "active" and session.finished_at is None for session in retired
+        )
+
+    assert (await alice.post(PACK, json=body)).json() == old
+    written = old["exercises"][0]["items"][0]
+    answer_url = f"/api/training/items/{written['id']}/answer"
+    text = {"кот": "cat", "пёс": "dog", "птица": "bird"}[written["prompt"]]
+    first = await alice.post(answer_url, json={"text": text})
+    replay = await alice.post(answer_url, json={"text": text})
+    assert first.status_code == replay.status_code == 200
+    assert first.json() == replay.json() and first.json()["correct"] is True
+    async with database.sessions() as db:
+        count = await db.scalar(select(func.count()).select_from(AnswerEvent))
+        assert count == 1
+
+
 async def test_offline_pack_is_bounded_isolated_and_kept_out_of_online_resume(
     app: FastAPI, anon: Client, alice: Client, bob: Client
 ) -> None:

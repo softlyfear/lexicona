@@ -1,9 +1,4 @@
-import {
-  type OfflinePack,
-  type OfflinePackVersion,
-  type TrainingSize,
-  type VersionedOfflinePack,
-} from './api'
+import type { OfflinePack, OfflinePackVersion, TrainingSize, VersionedOfflinePack } from './api'
 
 export type AttemptResult = 'pending' | 'correct' | 'incorrect' | 'skipped' | 'conflict'
 
@@ -34,9 +29,15 @@ export interface OfflineRecord {
   attempts: OfflineAttempt[]
   finishedExerciseIds?: string[]
   report: OfflineReport | null
+  retirements?: OfflineRetirement[]
 }
 
-const KEY = 'current'
+export interface OfflineRetirement {
+  key: string
+  version: 1 | OfflinePackVersion
+}
+
+const LEGACY_KEY = 'current'
 const EVENT = 'change'
 const LOGOUT_KEY = 'lexicona-offline-signed-out'
 const OWNER_KEY = 'lexicona-offline-owner'
@@ -173,38 +174,68 @@ function open(): Promise<IDBDatabase> {
   })
 }
 
-export async function readOffline(): Promise<OfflineRecord | undefined> {
+function readOwned(
+  store: IDBObjectStore,
+  ownerId: string,
+  read: (record: OfflineRecord | undefined, legacy: boolean) => void,
+) {
+  const owned = store.get(`owner:${ownerId}`)
+  owned.onsuccess = () => {
+    const record = owned.result as OfflineRecord | undefined
+    if (record !== undefined) {
+      read(record.ownerId === ownerId ? record : undefined, false)
+      return
+    }
+    // Older builds stored one record. Keep it in place until its own account
+    // writes or explicitly deletes it, so switching accounts never drops it.
+    const legacy = store.get(LEGACY_KEY)
+    legacy.onsuccess = () => {
+      const previous = legacy.result as OfflineRecord | undefined
+      read(previous?.ownerId === ownerId ? previous : undefined, previous?.ownerId === ownerId)
+    }
+  }
+}
+
+export async function readOffline(ownerId: string | null): Promise<OfflineRecord | undefined> {
+  if (!ownerId) return
   const db = await open()
   return new Promise<OfflineRecord | undefined>((resolve, reject) => {
     const transaction = db.transaction('practice')
-    const request = transaction.objectStore('practice').get(KEY)
-    transaction.oncomplete = () => resolve(request.result as OfflineRecord | undefined)
+    let record: OfflineRecord | undefined
+    readOwned(transaction.objectStore('practice'), ownerId, (value) => {
+      record = value
+    })
+    transaction.oncomplete = () => resolve(record)
     transaction.onabort = () => reject(transaction.error)
   }).finally(() => db.close())
 }
 
 export async function updateOffline(
   update: (record: OfflineRecord | undefined) => OfflineRecord | null | undefined,
+  ownerId: string | null,
 ): Promise<void> {
+  if (!ownerId) return
   const db = await open()
   let updated = false
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('practice', 'readwrite')
     const store = transaction.objectStore('practice')
-    const request = store.get(KEY)
-    request.onsuccess = () => {
+    readOwned(store, ownerId, (record, legacy) => {
       try {
-        const record = request.result as OfflineRecord | undefined
         const next = update(record)
         if (next === undefined || next === record) return
-        if (next === null) store.delete(KEY)
-        else store.put(next, KEY)
+        if (next === null) store.delete(`owner:${ownerId}`)
+        else {
+          if (next.ownerId !== ownerId) throw new Error('offline_owner_changed')
+          store.put(next, `owner:${ownerId}`)
+        }
+        if (legacy) store.delete(LEGACY_KEY)
         updated = true
       } catch (error) {
         transaction.abort()
         reject(error)
       }
-    }
+    })
     transaction.oncomplete = () => resolve()
     transaction.onabort = () => reject(transaction.error)
   }).finally(() => db.close())

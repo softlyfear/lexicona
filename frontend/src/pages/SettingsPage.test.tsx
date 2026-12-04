@@ -26,7 +26,13 @@ import { useSpeech } from '../speech'
 import { renderHook } from '@testing-library/react'
 
 const initial: Session = {
-  user: { id: 'a', login: 'alice', is_admin: false, difficulty: 'medium' },
+  user: {
+    id: 'a',
+    login: 'alice',
+    is_admin: false,
+    difficulty: 'medium',
+    ai_translation_enabled: false,
+  },
   csrf_token: 'old',
 }
 const rotated: Session = { ...initial, csrf_token: 'new' }

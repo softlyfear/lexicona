@@ -403,6 +403,7 @@ describe('сопоставление пар', () => {
   it('правит английское слово отдельной кнопкой и не раскрывает пару', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getWord).mockResolvedValue({
+      edit_revision: 1,
       id: 'w-cat',
       headword: 'cat',
       translations: ['кот'],

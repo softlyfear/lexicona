@@ -63,7 +63,15 @@ function renderPage() {
           <Routes>
             <Route
               element={
-                <Layout user={{ id: 'a', login: 'alice', is_admin: false, difficulty: 'medium' }} />
+                <Layout
+                  user={{
+                    id: 'a',
+                    login: 'alice',
+                    is_admin: false,
+                    difficulty: 'medium',
+                    ai_translation_enabled: false,
+                  }}
+                />
               }
             >
               <Route path="training" element={<TrainingPage />} />

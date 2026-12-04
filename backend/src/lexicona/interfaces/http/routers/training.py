@@ -649,7 +649,7 @@ async def prepare_offline_pack(
     if body.version != 1:
         return await _prepare_offline_tracks(body.key, body.version, configured_size, auth, db)
 
-    session_id = sha256(f"offline-training/{owner_id}/{body.key}".encode()).hexdigest()[:32]
+    session_id = _legacy_offline_session_id(owner_id, body.key)
     created_id = await db.scalar(
         sqlite_insert(TrainingSession)
         .values(
@@ -720,6 +720,54 @@ async def prepare_offline_pack(
     )
 
 
+def _legacy_offline_session_id(owner_id: str, key: str) -> str:
+    return sha256(f"offline-training/{owner_id}/{key}".encode()).hexdigest()[:32]
+
+
+def _offline_track_specs(
+    owner_id: str, key: str, version: OfflineTrackVersion
+) -> list[tuple[str, OfflineMode, OfflineDirection]]:
+    written_direction: OfflineDirection = "en_ru" if version == 2 else "ru_en"
+    track_types: tuple[tuple[OfflineMode, OfflineDirection], ...] = (
+        ("input", written_direction),
+        *_OFFLINE_CHOICE_TRACKS,
+    )
+    return [
+        (
+            sha256(
+                f"offline-training-v{version}/{owner_id}/{key}/{mode}/{direction}".encode()
+            ).hexdigest()[:32],
+            mode,
+            direction,
+        )
+        for mode, direction in track_types
+    ]
+
+
+@router.post("/offline-pack/retire", status_code=status.HTTP_204_NO_CONTENT)
+async def retire_offline_pack(body: OfflinePackIn, auth: CurrentAuth, db: Db) -> None:
+    owner_id = auth.user.id
+    ids = (
+        [_legacy_offline_session_id(owner_id, body.key)]
+        if body.version == 1
+        else [track_id for track_id, _, _ in _offline_track_specs(owner_id, body.key, body.version)]
+    )
+    # A client has discarded this package, but a delayed replay must remain
+    # possible. Do not mutate session status, items, or existing outcomes.
+    await db.execute(
+        update(TrainingSession)
+        .where(
+            TrainingSession.owner_id == owner_id,
+            TrainingSession.id.in_(ids),
+            TrainingSession.is_offline.is_(True),
+            TrainingSession.status == "active",
+            TrainingSession.offline_retired_at.is_(None),
+        )
+        .values(offline_retired_at=utcnow())
+    )
+    await db.commit()
+
+
 def _offline_words(owner_id: str) -> Select[Word]:
     return (
         select(Word)
@@ -743,15 +791,9 @@ async def _prepare_offline_tracks(
     db: Db,
 ) -> OfflinePackV2Out | OfflinePackV3Out | None:
     owner_id = auth.user.id
-    written_direction: OfflineDirection = "en_ru" if version == 2 else "ru_en"
-    track_types = (("input", written_direction), *_OFFLINE_CHOICE_TRACKS)
-    track_ids = [
-        sha256(
-            f"offline-training-v{version}/{owner_id}/{key}/{mode}/{direction}".encode()
-        ).hexdigest()[:32]
-        for mode, direction in track_types
-    ]
-    pack_id = track_ids[0]
+    specs = _offline_track_specs(owner_id, key, version)
+    pack_id, _, written_direction = specs[0]
+    track_ids = [track_id for track_id, _, _ in specs]
     defaults = {
         "owner_id": owner_id,
         "purpose": "free",
@@ -786,7 +828,7 @@ async def _prepare_offline_tracks(
     )
     if created_id:
         tracks = [written]
-        for track_id, (mode, direction) in zip(track_ids[1:], track_types[1:], strict=True):
+        for track_id, mode, direction in specs[1:]:
             tracks.append(TrainingSession(id=track_id, mode=mode, direction=direction, **defaults))
         study_words = await _populate_offline_tracks(tracks, size, owner_id, db)
         if not written.items:
@@ -824,7 +866,7 @@ async def _prepare_offline_tracks(
                     for item in sessions[track_id].items
                 ],
             )
-            for track_id, (mode, direction) in zip(track_ids, track_types, strict=True)
+            for track_id, mode, direction in specs
             if track_id in sessions
         ],
     )

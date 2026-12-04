@@ -6,10 +6,12 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 
 from lexicona.config import Settings
 from lexicona.infrastructure import dictionary, translation
 from tests.conftest import Client
+from tests.test_ai_translation_access import set_grant
 from tests.test_dictionary import archive, build_fixture
 
 
@@ -84,10 +86,7 @@ def test_deepl_request_and_response(monkeypatch: pytest.MonkeyPatch) -> None:
         return {"translations": [{"text": " притворяйся, пока не получится "}]}
 
     monkeypatch.setattr(translation, "_post", post)
-    result = translation.translate(
-        Settings(_env_file=None, translation_provider="deepl", deepl_api_key="test-secret"),
-        "fake it till you make it",
-    )
+    result = translation.translate_deepl("test-secret", "fake it till you make it")
     assert result == translation.MachineTranslation("deepl", "притворяйся, пока не получится")
     url, headers, payload = calls[0]
     assert url == "https://api-free.deepl.com/v2/translate"
@@ -122,11 +121,8 @@ def test_openrouter_request_and_response(monkeypatch: pytest.MonkeyPatch) -> Non
         }
 
     monkeypatch.setattr(translation, "_post", post)
-    result = translation.translate(
-        Settings(
-            _env_file=None, translation_provider="openrouter", openrouter_api_key="test-secret"
-        ),
-        "phrase",
+    result = translation.translate_openrouter(
+        "test-secret", Settings(_env_file=None).openrouter_model, "phrase", "US"
     )
     assert result == translation.MachineTranslation(
         "openrouter", "первый перевод", ("второй перевод",), "/ˈfɹeɪz/"
@@ -144,50 +140,58 @@ def test_openrouter_request_and_response(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "transcription_us" in schema["required"]
 
 
-def test_deepl_failure_falls_back_to_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = Settings(
-        _env_file=None,
-        deepl_api_key="deepl-secret",
-        openrouter_api_key="openrouter-secret",
-    )
+async def test_deepl_failure_falls_back_to_openrouter_only_for_granted_account(
+    app: FastAPI, alice: Client, bob: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
+    app.state.settings.deepl_api_key = SecretStr("fake")
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    await set_grant(app, "alice")
+    calls = []
 
     def deepl_failure(key: str, text: str) -> str:
+        calls.append("deepl")
         raise translation.TranslationError
 
-    monkeypatch.setattr(translation, "_deepl", deepl_failure)
-    monkeypatch.setattr(
-        translation,
-        "_openrouter",
-        lambda key, model, text, dialect: translation.MachineTranslation(
+    def fallback(*_: object) -> translation.MachineTranslation:
+        calls.append("openrouter")
+        return translation.MachineTranslation(
             "openrouter", "основной", ("альтернатива",), "/ˈfɹeɪz/"
-        ),
-    )
-    assert translation.translate(settings, "phrase") == translation.MachineTranslation(
-        "openrouter", "основной", ("альтернатива",), "/ˈfɹeɪz/"
-    )
+        )
+
+    monkeypatch.setattr(translation, "_deepl", deepl_failure)
+    monkeypatch.setattr(translation, "translate_openrouter", fallback)
+    result = await bob.post("/api/dictionary/lookup", json={"headword": "phrase"})
+    assert result.status_code == 503
+    assert calls == ["deepl"]
+    result = await alice.post("/api/dictionary/lookup", json={"headword": "phrase"})
+    assert result.status_code == 200
+    assert result.json()["machine_translation"]["text"] == "основной"
+    assert calls == ["deepl", "deepl", "openrouter"]
 
 
-def test_missing_or_empty_key_disables_external_call(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("provider", ["deepl", "openrouter"])
+@pytest.mark.parametrize("key", [None, ""])
+async def test_missing_or_empty_key_disables_external_call(
+    app: FastAPI,
+    alice: Client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    key: str | None,
+) -> None:
     def unexpected(url: str, headers: dict[str, str], payload: dict[str, Any]) -> None:
         raise AssertionError("external API must not be called")
 
     monkeypatch.setattr(translation, "_post", unexpected)
-    assert (
-        translation.translate(Settings(_env_file=None, translation_provider="deepl"), "phrase")
-        is None
-    )
-    assert (
-        translation.translate(Settings(_env_file=None, translation_provider="openrouter"), "phrase")
-        is None
-    )
-    assert translation.translate(Settings(_env_file=None, deepl_api_key=""), "phrase") is None
-    assert (
-        translation.translate(
-            Settings(_env_file=None, translation_provider="openrouter", openrouter_api_key=""),
-            "phrase",
-        )
-        is None
-    )
+    await set_grant(app, "alice")
+    app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
+    app.state.settings.translation_provider = provider
+    app.state.settings.deepl_api_key = None if key is None else SecretStr(key)
+    app.state.settings.openrouter_api_key = None if key is None else SecretStr(key)
+    result = await alice.post("/api/dictionary/lookup", json={"headword": "phrase"})
+    assert result.status_code == 503
+    assert result.json() == {"detail": "dictionary_unavailable"}
 
 
 @pytest.mark.parametrize(
@@ -202,7 +206,7 @@ def test_missing_or_empty_key_disables_external_call(monkeypatch: pytest.MonkeyP
 def test_invalid_deepl_response(response: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(translation, "_post", lambda *args: response)
     with pytest.raises(translation.TranslationError):
-        translation.translate(Settings(_env_file=None, deepl_api_key="test-secret"), "phrase")
+        translation.translate_deepl("test-secret", "phrase")
 
 
 @pytest.mark.parametrize(
@@ -228,12 +232,7 @@ def test_invalid_deepl_response(response: Any, monkeypatch: pytest.MonkeyPatch) 
 def test_invalid_openrouter_response(response: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(translation, "_post", lambda *args: response)
     with pytest.raises(translation.TranslationError):
-        translation.translate(
-            Settings(
-                _env_file=None, translation_provider="openrouter", openrouter_api_key="test-secret"
-            ),
-            "phrase",
-        )
+        translation.translate_openrouter("test-secret", "test-model", "phrase", "US")
 
 
 async def test_external_used_only_after_empty_local_lookup(
@@ -245,15 +244,14 @@ async def test_external_used_only_after_empty_local_lookup(
     path = tmp_path / "index.sqlite3"
     build_fixture(monkeypatch, path, archive())
     app.state.settings.dictionary_path = path
+    app.state.settings.deepl_api_key = SecretStr("fake")
     calls = []
 
-    def external(
-        settings: Settings, text: str, dialect: translation.Dialect
-    ) -> translation.MachineTranslation:
+    def external(key: str, text: str) -> translation.MachineTranslation:
         calls.append(text)
         return translation.MachineTranslation("deepl", "внешний перевод")
 
-    monkeypatch.setattr(translation, "translate", external)
+    monkeypatch.setattr(translation, "translate_deepl", external)
     local = await alice.post("/api/dictionary/lookup", json={"headword": "apple"})
     assert local.status_code == 200
     assert local.json()["machine_translation"] is None
@@ -276,10 +274,12 @@ async def test_external_can_cover_missing_local_index(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    await set_grant(app, "alice")
     monkeypatch.setattr(
         translation,
-        "translate",
-        lambda settings, text, dialect: translation.MachineTranslation(
+        "translate_openrouter",
+        lambda key, model, text, dialect: translation.MachineTranslation(
             "openrouter", "перевод", ("вариант",), "/ˈfɹeɪz/"
         ),
     )
@@ -305,8 +305,7 @@ async def test_uk_lookup_requests_combined_translation_and_ipa_once(
 ) -> None:
     app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
     app.state.settings.translation_provider = "openrouter"
-    from pydantic import SecretStr
-
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
     calls = []
 
@@ -338,6 +337,8 @@ async def test_dictionary_phrase_without_ipa_gets_generated_transcription(
     payload: dict[str, str],
     dialect: str,
 ) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+
     def lookup(path: Path, headword: str) -> dict[str, Any]:
         return {
             "source": dictionary.SOURCE,
@@ -361,7 +362,7 @@ async def test_dictionary_phrase_without_ipa_gets_generated_transcription(
     ) -> translation.MachineTranslation:
         raise AssertionError("dictionary hit")
 
-    monkeypatch.setattr(translation, "translate", unexpected)
+    monkeypatch.setattr(translation, "translate_openrouter", unexpected)
     seen: list[tuple[str, str]] = []
 
     def transcribe(settings: Settings, text: str, accent: translation.Dialect) -> str:
@@ -383,6 +384,7 @@ async def test_dictionary_phrase_without_ipa_gets_generated_transcription(
 async def test_dictionary_ipa_skips_generation(
     app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
     path = tmp_path / "index.sqlite3"
     build_fixture(monkeypatch, path, archive())
     app.state.settings.dictionary_path = path
@@ -402,6 +404,7 @@ async def test_dictionary_ipa_skips_generation(
 async def test_transcription_failure_keeps_dictionary_phrase(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
     monkeypatch.setattr(
         dictionary,
         "lookup",
@@ -436,10 +439,12 @@ async def test_deepl_translation_receives_generated_ipa(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
+    app.state.settings.deepl_api_key = SecretStr("fake")
+    app.state.settings.openrouter_api_key = SecretStr("fake")
     monkeypatch.setattr(
         translation,
-        "translate",
-        lambda settings, text, dialect: translation.MachineTranslation("deepl", "перейти к делу"),
+        "translate_deepl",
+        lambda key, text: translation.MachineTranslation("deepl", "перейти к делу"),
     )
     monkeypatch.setattr(
         translation, "transcribe", lambda settings, text, dialect: "/ˌkʌt tə ðə ˈtʃeɪs/"
@@ -572,6 +577,7 @@ def test_openrouter_example_request_and_response(monkeypatch: pytest.MonkeyPatch
 async def test_example_auth_csrf_and_errors(
     app: FastAPI, anon: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
     assert (
         await anon.post("/api/dictionary/example", json={"headword": "phrase"})
     ).status_code == 401
@@ -618,7 +624,7 @@ async def test_example_auth_csrf_and_errors(
 @pytest.mark.parametrize(
     "endpoint,method,detail",
     [
-        ("lookup", "translate", "dictionary_timeout"),
+        ("lookup", "translate_deepl", "dictionary_timeout"),
         ("example", "generate_example", "examples_timeout"),
     ],
 )
@@ -631,6 +637,9 @@ async def test_provider_timeout_is_safe_504(
     detail: str,
 ) -> None:
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
+    app.state.settings.deepl_api_key = SecretStr("fake")
+    if endpoint == "example":
+        app.state.settings.openrouter_api_key = SecretStr("fake")
 
     def fail(*args: Any) -> None:
         raise translation.TranslationTimeout("secret")
@@ -644,7 +653,7 @@ async def test_provider_timeout_is_safe_504(
 @pytest.mark.parametrize(
     "endpoint,method,detail",
     [
-        ("lookup", "translate", "dictionary_unavailable"),
+        ("lookup", "translate_deepl", "dictionary_unavailable"),
         ("example", "generate_example", "examples_unavailable"),
     ],
 )
@@ -657,6 +666,9 @@ async def test_provider_failure_is_safe_503(
     detail: str,
 ) -> None:
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
+    app.state.settings.deepl_api_key = SecretStr("fake")
+    if endpoint == "example":
+        app.state.settings.openrouter_api_key = SecretStr("fake")
 
     def fail(*args: Any) -> None:
         raise translation.TranslationError("secret")
@@ -691,6 +703,7 @@ async def test_provider_text_must_be_valid_unicode(
         translation_provider="openrouter",
         openrouter_api_key="test-secret",
     )
+    await set_grant(app, "alice")
     monkeypatch.setattr(
         translation,
         "_post",

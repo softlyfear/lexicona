@@ -166,6 +166,7 @@ async def test_membership_mutates_only_one_link_and_keeps_learning_state(
     assert with_link == {
         **before,
         "tags": [tag, *original["tags"]],
+        "edit_revision": 2,
         "edit_token": f'"{word_id}:2"',
         "updated_at": with_link["updated_at"],
     }
@@ -178,6 +179,7 @@ async def test_membership_mutates_only_one_link_and_keeps_learning_state(
     without_link = removed.json()
     assert without_link == {
         **before,
+        "edit_revision": 3,
         "edit_token": f'"{word_id}:3"',
         "updated_at": without_link["updated_at"],
     }

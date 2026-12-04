@@ -1,8 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
+import { AiTranslationAccess } from '../aiTranslationAccess'
 import {
   api,
   ApiError,
   errorMessage,
+  getApiSessionGeneration,
   type DictionaryLookup,
   type SourceRef,
   type Tag,
@@ -147,9 +157,10 @@ function pronunciationOptions(headword: string, matches: DictionaryLookup['match
 }
 
 interface Props {
-  word?: Word
+  word?: Omit<Word, 'edit_revision'>
   manualOnly?: boolean
   pending: boolean
+  saveBlocked?: boolean
   error: string | null
   onSubmit: (input: WordInput) => void
   onCancel: () => void
@@ -182,6 +193,7 @@ function WordFields({
   manualOnly,
   defaultDialect,
   pending,
+  saveBlocked,
   error,
   onSubmit,
   onCancel,
@@ -190,6 +202,7 @@ function WordFields({
   tagsLoading,
   tagsError,
 }: Props & { defaultDialect: TranscriptionDialect }) {
+  const aiAccess = useContext(AiTranslationAccess)
   const [headword, setHeadword] = useState(word?.headword ?? '')
   const [translations, setTranslations] = useState(word?.translations.join('\n') ?? '')
   const translationsDraft = useRef(translations)
@@ -200,6 +213,25 @@ function WordFields({
   >('idle')
   const [translationsMessage, setTranslationsMessage] = useState('')
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([])
+  const [aiDeniedMessage, setAiDeniedMessage] = useState('')
+  const [aiEnabled, setAiEnabled] = useState(aiAccess.enabled)
+  if (aiEnabled !== aiAccess.enabled) {
+    setAiEnabled(aiAccess.enabled)
+    if (aiAccess.enabled) setAiDeniedMessage('')
+    setTranslationsState('idle')
+    setTranslationsMessage('')
+    setAiSuggestions([])
+  }
+  const showAi = !manualOnly && aiAccess.enabled && !aiDeniedMessage
+  const aiButton = useRef<HTMLButtonElement>(null)
+  const translationsInput = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(
+    () => () => {
+      translationsRequestId.current++
+      translationsLocked.current = false
+    },
+    [aiEnabled],
+  )
   const translationsHelpId = useId()
   const [{ value: transcription, savedDialect }, setTranscriptionDraft] = useState<{
     value: string
@@ -451,6 +483,7 @@ function WordFields({
 
   async function generateTranslations() {
     if (
+      !showAi ||
       translationsLocked.current ||
       lookupLocked.current ||
       transcriptionLocked.current ||
@@ -463,13 +496,18 @@ function WordFields({
     translationsLocked.current = true
     const id = ++translationsRequestId.current
     const currentRevision = getSessionRevision()
+    const generation = getApiSessionGeneration()
+    const isCurrent = () =>
+      id === translationsRequestId.current &&
+      currentRevision === getSessionRevision() &&
+      generation === getApiSessionGeneration()
     revision.current = currentRevision
     setTranslationsState('loading')
     setTranslationsMessage('')
     setAiSuggestions([])
     try {
       const result = await api.generateTranslations(headword.trim())
-      if (id !== translationsRequestId.current || currentRevision !== getSessionRevision()) return
+      if (!isCurrent()) return
       const latest = translationsDraft.current
       const current = parseTranslations(latest)
       const seen = new Set(current.map(normalizedAnswer))
@@ -495,12 +533,24 @@ function WordFields({
         changeTranslations(
           `${latest}${latest && !latest.endsWith('\n') ? '\n' : ''}${additions.join('\n')}`,
         )
+        onDirtyChange?.(true)
       }
       setTranslationsState('ready')
     } catch (error) {
-      if (id !== translationsRequestId.current || currentRevision !== getSessionRevision()) return
+      if (!isCurrent()) return
       if (error instanceof ApiError && error.status === 401) {
         forgetSession()
+        return
+      }
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        error.message === 'ai_translation_disabled'
+      ) {
+        if (document.activeElement === aiButton.current) translationsInput.current?.focus()
+        setAiDeniedMessage(errorMessage(error))
+        setTranslationsState('idle')
+        aiAccess.onDenied?.()
         return
       }
       setTranslationsMessage(errorMessage(error))
@@ -633,7 +683,13 @@ function WordFields({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (submitLock.current || pending || transcriptionLocked.current || translationsLocked.current)
+    if (
+      submitLock.current ||
+      pending ||
+      saveBlocked ||
+      transcriptionLocked.current ||
+      translationsLocked.current
+    )
       return
     submitLock.current = true
     const requestId = ++submitGeneration.current
@@ -770,7 +826,7 @@ function WordFields({
       </button>
     )
   }
-  const message = localError ?? error
+  const message = saveBlocked ? error : (localError ?? error)
   return (
     <form
       className={`${ui.card} ${css.form}`}
@@ -1029,6 +1085,7 @@ function WordFields({
         <label className={ui.field}>
           <span className={ui.label}>Переводы — по одному в строке, первый основной</span>
           <textarea
+            ref={translationsInput}
             className={ui.input}
             value={translations}
             onChange={(e) => {
@@ -1043,9 +1100,10 @@ function WordFields({
             required
           />
         </label>
-        {!manualOnly && (
+        {showAi && (
           <div className={formCss.aiTranslations}>
             <button
+              ref={aiButton}
               type="button"
               className={`${ui.button} ${formCss.dictionaryButton}`}
               disabled={
@@ -1078,6 +1136,11 @@ function WordFields({
               </section>
             )}
           </div>
+        )}
+        {aiDeniedMessage && (
+          <p role="alert" className={ui.error}>
+            {aiDeniedMessage}
+          </p>
         )}
         <fieldset className={css.tagField}>
           <legend className={ui.label}>Теги</legend>
@@ -1241,6 +1304,7 @@ function WordFields({
           className={ui.primary}
           disabled={
             pending ||
+            saveBlocked ||
             checkingDuplicate ||
             transcriptionState === 'loading' ||
             translationsState === 'loading'

@@ -1,5 +1,9 @@
-import type { Word } from './api'
+import { ApiError, type Word } from './api'
 import { normalizedAnswer } from './words'
+
+export function isWordEditConflict(error: unknown) {
+  return error instanceof ApiError && error.status === 412 && error.message === 'word_changed'
+}
 
 export function wordEditOutcome(
   session: { mode: string; direction: string },

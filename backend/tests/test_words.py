@@ -2,10 +2,14 @@ import asyncio
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import update
+from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from lexicona.application import words as word_application
+from lexicona.application.tags import TagOut, tags_for_words
 from lexicona.infrastructure.db import Database
-from lexicona.infrastructure.models import Word, WordTranslation
+from lexicona.infrastructure.models import AuthSession, Word, WordTranslation
+from lexicona.interfaces.http.routers import words as words_router
 from tests.conftest import Client, add_word
 
 
@@ -26,6 +30,45 @@ async def test_create_and_list(alice: Client) -> None:
     assert word["progress"] == 0
     listed = (await alice.get("/api/words")).json()
     assert [w["id"] for w in listed] == [word["id"]]
+
+
+@pytest.mark.parametrize("detail", [False, True])
+async def test_word_revision_and_tags_share_a_snapshot(
+    alice: Client, monkeypatch: pytest.MonkeyPatch, detail: bool
+) -> None:
+    word = await add_word(alice, "cat", "кот", tags=["Before"])
+    url = f"/api/words/{word['id']}"
+    started = asyncio.Event()
+    release = asyncio.Event()
+    delayed = False
+
+    async def pause_projection(
+        db: AsyncSession, owner_id: str, word_ids: list[str]
+    ) -> dict[str, list[TagOut]]:
+        nonlocal delayed
+        if not delayed:
+            delayed = True
+            started.set()
+            await asyncio.wait_for(release.wait(), 3)
+        return await tags_for_words(db, owner_id, word_ids)
+
+    monkeypatch.setattr(word_application, "tags_for_words", pause_projection)
+    reading = asyncio.create_task(alice.get(url if detail else "/api/words"))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        update_result = await alice.put(
+            url, json={"headword": "cat", "translations": ["кот"], "tags": ["After"]}
+        )
+        assert (
+            update_result.status_code == 200 and update_result.json()["tags"][0]["name"] == "After"
+        )
+    finally:
+        release.set()
+    result = await reading
+    assert result.status_code == 200
+    snapshot = result.json() if detail else result.json()[0]
+    assert snapshot["edit_revision"] == word["edit_revision"]
+    assert snapshot["tags"] == word["tags"]
 
 
 async def test_validation(alice: Client) -> None:
@@ -74,6 +117,76 @@ async def test_cosmetic_edit_keeps_progress(app: FastAPI, alice: Client) -> None
     )
     assert response.json()["progress"] == 40
     assert response.json()["note"] == "pet"
+
+
+@pytest.mark.parametrize(
+    "change", [{"translations": ["кошка"]}, {"tags": ["new tag"]}, {"note": "new note"}]
+)
+async def test_personal_edit_rejects_stale_content_or_tags(
+    alice: Client, bob: Client, change: dict[str, object]
+) -> None:
+    word = await add_word(alice, "cat", "кот", tags=["original"])
+    path = f"/api/words/{word['id']}"
+    assert (await alice.get(path)).json()["edit_revision"] == word["edit_revision"]
+    assert (await alice.get("/api/words")).json()[0]["edit_revision"] == word["edit_revision"]
+    original = {"headword": "cat", "translations": ["кот"], "tags": ["original"]}
+    headers = {"If-Match": f'"{word["id"]}:{word["edit_revision"]}"'}
+    foreign = await bob.put(path, headers=headers, json=original)
+    assert foreign.status_code == 404 and foreign.json() == {"detail": "word_not_found"}
+    first = await alice.put(path, headers=headers, json={**original, **change})
+    assert first.status_code == 200 and first.json()["edit_revision"] > word["edit_revision"]
+    stale = await alice.put(path, headers=headers, json={**original, "note": "stale note"})
+    assert stale.status_code == 412 and stale.json() == {"detail": "word_changed"}
+    assert stale.headers["cache-control"] == "no-store"
+    assert (await alice.get(path)).json() == first.json()
+
+
+async def test_word_edit_precondition_accepts_progress_only_updates_and_rejects_wrong_tokens(
+    app: FastAPI, alice: Client
+) -> None:
+    word = await add_word(alice, "cat", "кот", tags=["original"])
+    await set_progress(app, word["id"], 51)
+    path = f"/api/words/{word['id']}"
+    payload = {"headword": "cat", "translations": ["кот"], "tags": ["original"]}
+    token = f'"{word["id"]}:{word["edit_revision"]}"'
+    for if_match in ("", "*", f"W/{token}", f"{token}, {token}", '"other:1"'):
+        invalid = await alice.put(path, headers={"If-Match": if_match}, json=payload)
+        assert invalid.status_code == 412
+    duplicate = await alice.put(path, headers=[("If-Match", token)] * 2, json=payload)
+    assert duplicate.status_code == 412
+    saved = await alice.put(path, headers={"If-Match": token}, json=payload)
+    assert saved.status_code == 200
+    assert saved.json()["progress"] == 51 and saved.json()["tags"] == word["tags"]
+    assert saved.json()["edit_revision"] > word["edit_revision"]
+    async with app.state.db.sessions() as db:
+        row = await db.get(Word, word["id"])
+        assert row is not None and row.content_version == 1
+
+
+async def test_personal_edit_rechecks_live_session_under_lock(
+    app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    word = await add_word(alice, "cat", "кот")
+    owner_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    original_lock = words_router.lock_write
+
+    async def lock_after_logout(db: AsyncSession) -> None:
+        async with app.state.db.sessions() as other:
+            await other.execute(delete(AuthSession).where(AuthSession.user_id == owner_id))
+            await other.commit()
+        await original_lock(db)
+
+    monkeypatch.setattr(words_router, "lock_write", lock_after_logout)
+    result = await alice.put(
+        f"/api/words/{word['id']}",
+        headers={"If-Match": f'"{word["id"]}:{word["edit_revision"]}"'},
+        json={"headword": "cat", "translations": ["кошка"]},
+    )
+    assert result.status_code == 401
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and saved.edit_revision == word["edit_revision"]
+        assert saved.translations[0].text == "кот"
 
 
 @pytest.mark.parametrize("dialect", ["US", "UK"])

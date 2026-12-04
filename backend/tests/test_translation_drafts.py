@@ -9,6 +9,7 @@ from pydantic import SecretStr
 from lexicona.config import Settings
 from lexicona.infrastructure import dictionary, translation
 from tests.conftest import Client, add_word
+from tests.test_ai_translation_access import set_grant
 from tests.test_transcription_endpoint import stored_data, unexpected
 
 URL = "/api/dictionary/translations"
@@ -115,6 +116,7 @@ def test_output_bounds_and_storage_normalized_deduplication(
 async def test_malformed_provider_output_fails_safely(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, content: str
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
     monkeypatch.setattr(translation, "_post", lambda *args: response(content))
     result = await alice.post(URL, json={"headword": "phrase"})
@@ -126,6 +128,7 @@ async def test_malformed_provider_output_fails_safely(
 async def test_drafts_bypass_lookup_deepl_ipa_and_do_not_read_or_mutate_words(
     app: FastAPI, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice", "bob")
     await add_word(alice, "cut to the chase", "личный перевод", transcription="/old/")
     await add_word(bob, "cut to the chase", "другой перевод")
     before = await stored_data(app.state.db)
@@ -134,7 +137,7 @@ async def test_drafts_bypass_lookup_deepl_ipa_and_do_not_read_or_mutate_words(
     app.state.settings.deepl_api_key = SecretStr("unused")
     monkeypatch.setattr(dictionary, "lookup", unexpected)
     monkeypatch.setattr(translation, "_deepl", unexpected)
-    monkeypatch.setattr(translation, "translate", unexpected)
+    monkeypatch.setattr(translation, "translate_openrouter", unexpected)
     monkeypatch.setattr(translation, "transcribe", unexpected)
     calls = []
     caller = threading.get_ident()
@@ -173,9 +176,10 @@ async def test_drafts_auth_and_csrf(
 async def test_no_key_never_falls_back(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, key: str | None
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = None if key is None else SecretStr(key)
     app.state.settings.deepl_api_key = SecretStr("unused")
-    for name in ("_post", "_deepl", "translate", "transcribe"):
+    for name in ("_post", "_deepl", "translate_openrouter", "transcribe"):
         monkeypatch.setattr(translation, name, unexpected)
     monkeypatch.setattr(dictionary, "lookup", unexpected)
     result = await alice.post(URL, json={"headword": "phrase"})
@@ -198,6 +202,7 @@ async def test_safe_provider_failures(
     status: int,
     detail: str,
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
 
     def fail(*args: Any) -> Any:
@@ -235,6 +240,7 @@ async def test_invalid_input_never_calls_provider(
 async def test_input_maximum_and_truncated_output(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
 
     def post(*args: Any) -> Any:

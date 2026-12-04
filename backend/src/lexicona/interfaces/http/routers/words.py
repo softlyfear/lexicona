@@ -2,7 +2,7 @@ import sqlite3
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -39,6 +39,9 @@ async def list_words(
         list[Annotated[str, Query(min_length=1, max_length=32)]] | None, Query(max_length=20)
     ] = None,
 ) -> list[WordOut]:
+    # SQLite's legacy transaction mode does not start a snapshot on SELECT.
+    # Keep the word revision and the separately loaded tags in one snapshot.
+    await db.execute(text("BEGIN DEFERRED"))
     with word_errors():
         rows = await words.list_words(
             db, auth.user.id, q=q, sort=sort, training=training, tag_ids=tag_id
@@ -51,8 +54,9 @@ async def create_word(body: WordIn, auth: CurrentAuth, db: Db) -> WordOut:
     await lock_write(db)
     with word_errors():
         word = await words.create_word(db, auth.user.id, body)
+        result = await words.word_out(db, auth.user.id, word)
         await db.commit()
-        return await words.word_out(db, auth.user.id, word)
+        return result
 
 
 @router.post("/bulk", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,6 +96,7 @@ async def bulk_words(
 
 @router.get("/{word_id}")
 async def get_word(word_id: str, auth: CurrentAuth, db: Db) -> WordOut:
+    await db.execute(text("BEGIN DEFERRED"))
     with word_errors():
         return await words.word_out(
             db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
@@ -134,14 +139,27 @@ async def set_learned_state(
     return result
 
 
-@router.put("/{word_id}")
-async def update_word(word_id: str, body: WordIn, auth: CurrentAuth, db: Db) -> WordOut:
+@router.put("/{word_id}", dependencies=[Depends(current_auth)])
+async def update_word(
+    word_id: str,
+    body: WordIn,
+    request: Request,
+    db: Db,
+    if_match: Annotated[list[str] | None, Header(alias="If-Match")] = None,
+) -> WordOut:
+    await db.rollback()
     await lock_write(db)
+    auth = await current_auth(request, db)
     with word_errors():
         word = await words.owned_word(db, auth.user.id, word_id)
+        if if_match is not None and (
+            len(if_match) != 1 or if_match[0].strip(" \t") != f'"{word.id}:{word.edit_revision}"'
+        ):
+            raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "word_changed")
         await words.replace_word(db, word, body, confirm_reset=True)
+        result = await words.word_out(db, auth.user.id, word)
         await db.commit()
-        return await words.word_out(db, auth.user.id, word)
+        return result
 
 
 @router.delete("/{word_id}", status_code=status.HTTP_204_NO_CONTENT)
