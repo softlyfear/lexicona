@@ -334,7 +334,8 @@ function WordFields({
       error.message !== 'ai_translation_disabled'
     )
       return false
-    if (document.activeElement === aiButton.current) translationsInput.current?.focus()
+    if (aiButton.current && document.activeElement === aiButton.current)
+      translationsInput.current?.focus()
     // Invalidate sibling requests before React commits the permission change.
     aiRequestRevision.current++
     translationsRequestId.current++
@@ -834,6 +835,7 @@ function WordFields({
   const currentDialect =
     savedDialect ?? dictionaryDialect(trimmedTranscription) ?? manualDialect ?? '?'
   const currentDialectLabel = displayDialect(currentDialect)
+  const showTranscriptionDialect = currentDialect !== '?'
   const spokenDialect =
     currentDialectLabel === 'US' || currentDialectLabel === 'UK'
       ? currentDialectLabel
@@ -928,7 +930,7 @@ function WordFields({
                 }}
                 maxLength={300}
               />
-              {showAi && (
+              {showAi && (showTranscriptionDialect || !trimmedTranscription) && (
                 <button
                   type="button"
                   className={`${ui.button} ${formCss.transcriptionButton}`}
@@ -956,7 +958,7 @@ function WordFields({
                   {trimmedTranscription ? currentDialectLabel : defaultDialect}
                 </button>
               )}
-              {!manualOnly && !showAi && trimmedTranscription && (
+              {!manualOnly && !showAi && trimmedTranscription && showTranscriptionDialect && (
                 <span title={transcriptionDialectNames[currentDialect]}>{currentDialectLabel}</span>
               )}
               {!manualOnly && trimmedTranscription && headword.trim() && (
@@ -1008,7 +1010,7 @@ function WordFields({
                     </option>
                     {Array.from(dictionaryTranscriptions.keys(), (value) => {
                       const dialect = dictionaryDialect(value)
-                      const label = `${displayDialect(dialect ?? 'Без метки')} · ${value}`
+                      const label = dialect ? `${displayDialect(dialect)} · ${value}` : value
                       return (
                         <option
                           key={value}
@@ -1296,7 +1298,7 @@ function WordFields({
                   disabled={!headword.trim() || exampleState === 'loading'}
                   onClick={() => addExample()}
                 >
-                  Добавить пример
+                  Добавить пример с помощью ИИ
                 </button>
               )}
             </div>

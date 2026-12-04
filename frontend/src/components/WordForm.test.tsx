@@ -231,7 +231,10 @@ it.each(['manual', 'headword', 'dictionary'] as const)(
       const picker = await screen.findByRole('combobox', { name: 'Варианты транскрипции' })
       await user.selectOptions(picker, '/bʊk/')
     }
-    expect(badge).toHaveAccessibleName(/диалект транскрипции неизвестен/)
+    expect(badge).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'диалект транскрипции неизвестен' }),
+    ).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     expect(submit).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ transcription: '/bʊk/', transcription_dialect: null }),
@@ -245,17 +248,18 @@ it('requires a headword and protects nonempty manual IPA until explicitly cleare
     .mockResolvedValue({ transcription: '/bʊk/' })
   const user = userEvent.setup()
   newForm()
-  const button = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
-  expect(button).toBeDisabled()
+  const initial = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
+  expect(initial).toBeDisabled()
   await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
+  expect(initial).toBeEnabled()
   await user.type(screen.getByLabelText('Транскрипция'), '/manual/')
-  expect(button).toBeDisabled()
-  expect(button).toHaveTextContent(/^\?$/)
-  expect(button).toHaveAccessibleName(/диалект транскрипции неизвестен/)
-  await user.click(button)
+  expect(initial).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'диалект транскрипции неизвестен' }),
+  ).not.toBeInTheDocument()
   expect(generate).not.toHaveBeenCalled()
-  expect(button).toHaveAttribute('title', expect.stringContaining('очистите поле'))
   await user.clear(screen.getByLabelText('Транскрипция'))
+  const button = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
   expect(button).toBeEnabled()
   expect(button).toHaveTextContent(/^US$/)
   await user.click(button)
@@ -435,7 +439,9 @@ it('does not run IPA generation alongside lookup and ignores invalidated IPA aft
   expect(await screen.findByRole('button', { name: 'книга' })).toBeInTheDocument()
   await act(async () => finishIpa({ transcription: '/stale/' }))
   expect(screen.getByLabelText('Транскрипция')).toHaveValue('/bʊk/')
-  expect(ipa).toHaveTextContent(/^\?$/)
+  expect(
+    screen.queryByRole('button', { name: 'диалект транскрипции неизвестен' }),
+  ).not.toBeInTheDocument()
   expect(screen.getByLabelText(/Переводы —/)).toHaveValue('ручной')
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
   expect(submit).toHaveBeenCalledWith(
@@ -459,13 +465,18 @@ it('retains the generated US badge through a failed lookup and clears its origin
   expect(button).toHaveAccessibleName('US — американская транскрипция')
 
   fireEvent.change(ipa, { target: { value: '/bʊks/' } })
-  expect(button).toHaveTextContent(/^\?$/)
+  expect(button).not.toBeInTheDocument()
   await user.clear(ipa)
-  await user.click(button)
-  expect(button).toHaveAccessibleName('US — американская транскрипция')
+  const restored = screen.getByRole('button', {
+    name: 'Получить американскую транскрипцию (US)',
+  })
+  await user.click(restored)
+  expect(restored).toHaveAccessibleName('US — американская транскрипция')
   await user.type(screen.getByLabelText(/Слово или выражение/), 's')
   expect(ipa).toHaveValue('/bʊk/')
-  expect(button).toHaveTextContent(/^\?$/)
+  expect(
+    screen.queryByRole('button', { name: 'диалект транскрипции неизвестен' }),
+  ).not.toBeInTheDocument()
 })
 
 it('keeps a newer manual IPA when a lookup later returns generated IPA', async () => {
@@ -473,7 +484,6 @@ it('keeps a newer manual IPA when a lookup later returns generated IPA', async (
   vi.spyOn(api, 'lookupDictionary').mockReturnValue(new Promise((done) => (finishLookup = done)))
   const user = userEvent.setup()
   newForm({ ...word, transcription: null })
-  const button = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
   const ipa = screen.getByLabelText('Транскрипция')
   await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
   await user.type(ipa, '/manual/')
@@ -486,7 +496,9 @@ it('keeps a newer manual IPA when a lookup later returns generated IPA', async (
   )
   expect(await screen.findByRole('button', { name: 'книга' })).toBeInTheDocument()
   expect(ipa).toHaveValue('/manual/')
-  expect(button).toHaveTextContent(/^\?$/)
+  expect(
+    screen.queryByRole('button', { name: 'диалект транскрипции неизвестен' }),
+  ).not.toBeInTheDocument()
   expect(screen.queryByText(/показана американская/)).not.toBeInTheDocument()
 })
 
@@ -506,10 +518,10 @@ it('an obsolete IPA response does not unlock or replace a newer in-flight reques
     )
   const user = userEvent.setup()
   newForm({ ...word, transcription: null })
-  const button = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
-  await user.click(button)
+  await user.click(screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' }))
   await user.type(screen.getByLabelText('Транскрипция'), 'manual')
   await user.clear(screen.getByLabelText('Транскрипция'))
+  const button = screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' })
   await user.click(button)
   await act(async () => old({ transcription: '/old/' }))
   expect(screen.getByLabelText('Транскрипция')).toHaveValue('')
@@ -803,12 +815,12 @@ it('сообщает о тайм-ауте примера и позволяет �
     .mockResolvedValueOnce({ example_en: 'A book.', example_ru: 'Книга.' })
   const user = userEvent.setup()
   form({ ...word, example_en: 'Old example.', example_ru: 'Старый пример.' })
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Составление примера заняло слишком много времени',
   )
   expect(screen.getByLabelText('Пример (EN)')).toHaveValue('Old example.')
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(await screen.findByDisplayValue('A book.')).toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
@@ -846,7 +858,7 @@ it.each([
   {
     headword: 'hello',
     transcriptions: ['/həˈləʊ/', '/hæˈlaʊ/', '/həˈloʊ/'],
-    labels: ['UK · /həˈləʊ/', 'Без метки · /hæˈlaʊ/', 'US · /həˈloʊ/'],
+    labels: ['UK · /həˈləʊ/', '/hæˈlaʊ/', 'US · /həˈloʊ/'],
     expected: '/həˈloʊ/',
   },
   {
@@ -885,18 +897,18 @@ it('помечает различимые IPA и оставляет спорны
     ['/kɑr/', 'US · /kɑr/'],
     ['/kɑː/', 'UK · /kɑː/'],
     ['/ɡoʊ kɑr/', 'US · /ɡoʊ kɑr/'],
-    ['/ɡoʊ kɑː/', 'Без метки · /ɡoʊ kɑː/'],
-    ['/ɒn kɑr/', 'Без метки · /ɒn kɑr/'],
+    ['/ɡoʊ kɑː/', '/ɡoʊ kɑː/'],
+    ['/ɒn kɑr/', '/ɒn kɑr/'],
     ['/ɒn kɑː/', 'UK · /ɒn kɑː/'],
-    ['/oʊ sɒk/', 'Без метки · /oʊ sɒk/'],
-    ['/rʌn/', 'Без метки · /rʌn/'],
-    ['/kɑrd/', 'Без метки · /kɑrd/'],
-    ['/fɔːr ˈæp.əlz/', 'Без метки · /fɔːr ˈæp.əlz/'],
-    ['/fɔː ˈæp.əlz/', 'Без метки · /fɔː ˈæp.əlz/'],
-    ['[oʊ]', 'Без метки · [oʊ]'],
-    ['/əʊ/ (UK)', 'Без метки · /əʊ/ (UK)'],
-    ['/oʊ (US)/', 'Без метки · /oʊ (US)/'],
-    ['/əʊ/ /oʊ/', 'Без метки · /əʊ/ /oʊ/'],
+    ['/oʊ sɒk/', '/oʊ sɒk/'],
+    ['/rʌn/', '/rʌn/'],
+    ['/kɑrd/', '/kɑrd/'],
+    ['/fɔːr ˈæp.əlz/', '/fɔːr ˈæp.əlz/'],
+    ['/fɔː ˈæp.əlz/', '/fɔː ˈæp.əlz/'],
+    ['[oʊ]', '[oʊ]'],
+    ['/əʊ/ (UK)', '/əʊ/ (UK)'],
+    ['/oʊ (US)/', '/oʊ (US)/'],
+    ['/əʊ/ /oʊ/', '/əʊ/ /oʊ/'],
   ]
   vi.spyOn(api, 'lookupDictionary').mockResolvedValue({
     ...result,
@@ -912,6 +924,7 @@ it('помечает различимые IPA и оставляет спорны
       .slice(1)
       .map((option) => [option.value, option.textContent]),
   ).toEqual(options)
+  expect(picker).not.toHaveTextContent('Без метки')
 })
 
 it('показывает проверенные диалекты coverage и сохраняет исходную IPA', async () => {
@@ -956,7 +969,7 @@ it('показывает проверенные диалекты coverage и с�
   expect(button).toHaveTextContent(/^AU$/)
   await user.type(screen.getByLabelText(/Слово или выражение/), 's')
   expect(ipa).toHaveValue(transcriptions[1])
-  expect(button).toHaveTextContent(/^\?$/)
+  expect(button).not.toBeInTheDocument()
 })
 
 it('выбирает IPA из другого совпадения, сохраняя его источник и прежние переводы', async () => {
@@ -1262,7 +1275,7 @@ it('показывает полную часть речи, озвучку и д�
   expect(screen.getByRole('button', { name: 'Произнести EN «book»' })).toBeEnabled()
   await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
   expect(await screen.findByRole('region', { name: 'book, существительное' })).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(screen.getByLabelText('Пример (EN)')).toHaveValue('I read a book.')
   expect(screen.getByLabelText('Перевод примера')).toHaveValue('Я читаю книгу.')
 })
@@ -1294,11 +1307,11 @@ it('сбрасывает загрузку примера при изменени
   )
   const user = userEvent.setup()
   form()
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(screen.getByRole('status')).toHaveTextContent('DeepSeek составляет пример')
   await user.type(screen.getByLabelText(/Слово или выражение/), 's')
   expect(screen.queryByText('DeepSeek составляет пример…')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Добавить пример' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' })).toBeEnabled()
   await act(async () => resolve({ example_en: 'A book.', example_ru: 'Книга.' }))
   expect(screen.getByLabelText('Пример (EN)')).toHaveValue('')
   expect(screen.getByLabelText('Перевод примера')).toHaveValue('')
@@ -1342,10 +1355,12 @@ it('добавляет ещё один пример через пустую ст
     .mockResolvedValueOnce({ example_en: 'Replacement.', example_ru: 'Замена.' })
   const user = userEvent.setup()
   form()
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(await screen.findByRole('button', { name: 'Добавить ещё 1 пример' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Заменить все примеры' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Добавить пример с помощью ИИ' }),
+  ).not.toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: 'Добавить ещё 1 пример' }))
   expect(screen.getByLabelText('Пример (EN)')).toHaveValue('First example.\n\nSecond example.')
@@ -1365,7 +1380,7 @@ it('не теряет примеры, если дополнение превыш
     .mockResolvedValueOnce({ example_en: 'Second example.', example_ru: 'Второй пример.' })
   const user = userEvent.setup()
   form()
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   const english = screen.getByLabelText('Пример (EN)')
   const russian = screen.getByLabelText('Перевод примера')
   await user.clear(english)
@@ -1385,7 +1400,7 @@ it('не добавляет и не подставляет точный повт
     .mockResolvedValueOnce({ example_en: 'first example.', example_ru: 'Другой перевод.' })
   const user = userEvent.setup()
   form()
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   await user.click(await screen.findByRole('button', { name: 'Добавить ещё 1 пример' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent('DeepSeek повторил прежний пример')
@@ -1430,7 +1445,7 @@ it('не затирает примеры, изменённые во время �
   )
   const user = userEvent.setup()
   form({ ...word, example_en: 'Old example.', example_ru: 'Старый пример.' })
-  await user.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await user.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   const input = screen.getByLabelText('Пример (EN)')
   await user.clear(input)
   await user.type(input, 'Manual edit.')
