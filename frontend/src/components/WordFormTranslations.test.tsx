@@ -83,13 +83,20 @@ it('hides every AI generation control without a grant and keeps manual fields an
   form({ ...word, transcription: null }, false)
   expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Добавить пример с помощью ИИ' }),
+  ).not.toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: 'Получить американскую транскрипцию (US)' }),
   ).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
   expect(screen.getByRole('textbox', { name: 'Транскрипция' })).toBeEnabled()
   expect(api.generateTranslations).not.toHaveBeenCalled()
+})
+
+it('hides the dialect indicator for an unknown manual dialect without AI', () => {
+  form(word, false)
+  expect(screen.queryByTitle('диалект транскрипции неизвестен')).not.toBeInTheDocument()
 })
 
 it('discards a pending example after revocation and preserves the existing example', async () => {
@@ -100,12 +107,14 @@ it('discards a pending example after revocation and preserves the existing examp
     }),
   )
   const { setEnabled } = form()
-  await userEvent.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Добавить пример с помощью ИИ' }))
   expect(generate).toHaveBeenCalledOnce()
   setEnabled(false)
   await act(async () => resolve({ example_en: 'Late example.', example_ru: 'Поздний пример.' }))
   expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
-  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Добавить пример с помощью ИИ' }),
+  ).not.toBeInTheDocument()
 })
 
 it('a direct IPA access denial hides all AI controls without losing the draft', async () => {
@@ -118,7 +127,9 @@ it('a direct IPA access denial hides all AI controls without losing the draft', 
   )
   expect(await screen.findByRole('alert')).toHaveTextContent('ИИ-подсказки недоступны')
   expect(onDenied).toHaveBeenCalledOnce()
-  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Добавить пример с помощью ИИ' }),
+  ).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
 })
 
