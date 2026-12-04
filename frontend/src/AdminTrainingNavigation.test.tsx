@@ -11,7 +11,13 @@ import { queryClient, rememberSession } from './session'
 vi.mock('./pages/WordsPage', () => ({ WordsPage: () => <h1>Словарь</h1> }))
 
 const actor: Session = {
-  user: { id: 'manager', login: 'manager', difficulty: 'medium', is_admin: true },
+  user: {
+    id: 'manager',
+    login: 'manager',
+    difficulty: 'medium',
+    is_admin: true,
+    ai_translation_enabled: false,
+  },
   csrf_token: 'manager-csrf',
 }
 const accounts: AdminUser[] = ['one', 'two'].map((id) => ({
@@ -21,6 +27,8 @@ const accounts: AdminUser[] = ['one', 'two'].map((id) => ({
   difficulty: 'medium',
   is_admin: false,
   is_blocked: id === 'one',
+  ai_translation_enabled: false,
+  ai_translation_override: null,
 }))
 const active: AdminTrainingSession = {
   id: 'online-one',
@@ -117,6 +125,23 @@ it('keeps the training tab and API unavailable to a regular user', async () => {
   expect(screen.queryByRole('link', { name: 'Тренировки' })).not.toBeInTheDocument()
   expect(api.listAdminUsers).not.toHaveBeenCalled()
   expect(paths()).toEqual([])
+})
+
+it('shows a retired offline track as replaced without marking it finished', async () => {
+  const retired = { ...offline, offline_retired: true }
+  rememberSession(actor)
+  request.mockImplementation(async (url) => {
+    if (url === list()) return page([retired])
+    if (url === detail(retired)) return results(retired)
+    throw new Error('Unexpected request')
+  })
+  mountApp()
+  await selectTarget()
+  expect(await screen.findByText('Заменена на устройстве · Офлайн')).toBeVisible()
+  await openSession(retired)
+  expect(screen.getAllByText('Заменена на устройстве · Офлайн').length).toBeGreaterThan(0)
+  expect(screen.queryByText('Завершена · Офлайн')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Завершить тренировку' })).not.toBeInTheDocument()
 })
 
 it('paginates only after explicit selection and displays server aggregates without scoring missing events', async () => {

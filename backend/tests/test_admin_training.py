@@ -40,6 +40,7 @@ ROW_FIELDS = {
     "created_at",
     "finished_at",
     "is_offline",
+    "offline_retired",
 }
 
 

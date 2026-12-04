@@ -33,6 +33,7 @@ vi.mock('../api', async (original) => {
 })
 
 const relevant: Word = {
+  edit_revision: 1,
   id: 'w1',
   headword: 'relevant',
   translations: ['соответствующий'],
@@ -67,11 +68,12 @@ const relevantSession = {
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['training', 'latest'], null)
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <TrainingPage />
     </QueryClientProvider>,
   )
+  return { ...view, client }
 }
 
 describe('TrainingPage', () => {
@@ -363,9 +365,39 @@ describe('TrainingPage', () => {
     expect(api.updateWord).toHaveBeenCalledWith(
       'w1',
       expect.objectContaining({ headword: 'relevant', transcription: 'rel' }),
+      relevant.edit_revision,
     )
     expect(api.answer).not.toHaveBeenCalled()
     expect(api.revealAnswer).not.toHaveBeenCalled()
+  })
+
+  it('sends the original training edit revision even after refreshing the word and keeps the draft on conflict', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getWord).mockResolvedValue(relevant)
+    vi.mocked(api.updateWord).mockClear().mockRejectedValueOnce(new ApiError(412, 'word_changed'))
+    vi.mocked(api.startTraining).mockResolvedValue(relevantSession)
+    const { client } = renderPage()
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    await user.click(await screen.findByRole('button', { name: 'Редактировать слово «relevant»' }))
+    await user.type(await screen.findByLabelText('Заметка'), 'Моя правка')
+
+    const current = { ...relevant, edit_revision: 2, note: 'Другая правка' }
+    vi.mocked(api.getWord).mockResolvedValue(current)
+    await act(async () => client.invalidateQueries({ queryKey: ['word', relevant.id] }))
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Слово изменилось')
+    expect(screen.getByLabelText('Заметка')).toHaveValue('Моя правка')
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+    expect(api.updateWord).toHaveBeenCalledExactlyOnceWith(
+      relevant.id,
+      expect.objectContaining({ note: 'Моя правка' }),
+      relevant.edit_revision,
+    )
+    expect(api.answer).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    await user.click(screen.getByRole('button', { name: 'Редактировать слово «relevant»' }))
+    expect(await screen.findByLabelText('Заметка')).toHaveValue('Другая правка')
   })
 
   it('после смены перевода оставляет выданное задание', async () => {

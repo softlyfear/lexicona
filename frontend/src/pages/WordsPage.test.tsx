@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Profiler, type ProfilerProps } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type Word } from '../api'
+import { ApiError, api, type Word } from '../api'
 import { Layout } from '../components/Layout'
 import { WordsPage } from './WordsPage'
 
@@ -26,6 +26,7 @@ vi.mock('../api', async (original) => {
 })
 
 const word = (id: string, headword: string): Word => ({
+  edit_revision: 1,
   id,
   headword,
   translations: ['перевод'],
@@ -85,7 +86,13 @@ function renderDictionary(url = '/') {
           <Route
             element={
               <Layout
-                user={{ id: 'alice', login: 'alice', is_admin: false, difficulty: 'medium' }}
+                user={{
+                  id: 'alice',
+                  login: 'alice',
+                  is_admin: false,
+                  difficulty: 'medium',
+                  ai_translation_enabled: false,
+                }}
               />
             }
           >
@@ -406,8 +413,41 @@ describe('сортировка словаря', () => {
         transcription_dialect: 'US',
         note: 'Новая заметка',
       }),
+      saved.edit_revision,
     )
     expect(await screen.findByText('US · /bʊk/')).toBeInTheDocument()
+  })
+
+  it('uses the original dictionary revision after a list refresh and preserves the rejected draft', async () => {
+    const user = userEvent.setup()
+    const original = { ...word('1', 'book'), edit_revision: 7 }
+    const current = {
+      ...original,
+      edit_revision: 8,
+      tags: [{ id: 'new-tag', name: 'Новый тег' }],
+    }
+    vi.mocked(api.listWords).mockResolvedValue([original])
+    vi.mocked(api.updateWord).mockRejectedValue(new ApiError(412, 'word_changed'))
+    const { client } = renderPage()
+    await user.click(await screen.findByLabelText('Действия со словом «book»'))
+    await user.click(screen.getByRole('button', { name: 'Изменить «book»' }))
+    await user.type(screen.getByLabelText('Заметка'), 'Несохранённая заметка')
+    vi.mocked(api.listWords).mockResolvedValue([current])
+    await act(async () => client.invalidateQueries({ queryKey: ['words'] }))
+
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Слово изменилось')
+    expect(screen.getByLabelText('Заметка')).toHaveValue('Несохранённая заметка')
+    expect(screen.getByLabelText('Заметка')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+    fireEvent.submit(screen.getByRole('form', { name: 'Слово' }))
+    expect(api.updateWord).toHaveBeenCalledExactlyOnceWith(
+      '1',
+      expect.objectContaining({ tags: [], note: 'Несохранённая заметка' }),
+      7,
+    )
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(await screen.findByText('Новый тег')).toBeVisible()
   })
 
   it.each(['active', 'excluded', 'learned', 'all'] as const)(
@@ -654,7 +694,7 @@ describe('сортировка словаря', () => {
       await act(async () => {
         onlineManager.setOnline(true)
       })
-      await waitFor(() => expect(api.updateWord).toHaveBeenCalledWith('1', expect.any(Object)))
+      await waitFor(() => expect(api.updateWord).toHaveBeenCalledWith('1', expect.any(Object), 1))
       expect(api.createWord).not.toHaveBeenCalled()
     } finally {
       act(() => onlineManager.setOnline(true))
@@ -1375,7 +1415,7 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('button', { name: 'Снять тег «Дом»' }))
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     await waitFor(() =>
-      expect(api.updateWord).toHaveBeenCalledWith('1', expect.objectContaining({ tags: [] })),
+      expect(api.updateWord).toHaveBeenCalledWith('1', expect.objectContaining({ tags: [] }), 1),
     )
   })
 

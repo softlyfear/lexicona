@@ -29,6 +29,7 @@ const result: DictionaryLookup = {
   ],
 }
 const word: Word = {
+  edit_revision: 1,
   id: '1',
   headword: 'book',
   translations: ['ручной'],
@@ -323,7 +324,13 @@ it.each(['success', '401'] as const)(
   async (ending) => {
     sessionStorage.clear()
     rememberSession({
-      user: { id: 'a', login: 'alice', difficulty: 'medium', is_admin: false },
+      user: {
+        id: 'a',
+        login: 'alice',
+        difficulty: 'medium',
+        is_admin: false,
+        ai_translation_enabled: false,
+      },
       csrf_token: 'old',
     })
     let resolve!: (value: { transcription: string }) => void
@@ -340,7 +347,13 @@ it.each(['success', '401'] as const)(
       screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' }),
     )
     const other = {
-      user: { id: 'b', login: 'bob', difficulty: 'medium' as const, is_admin: false },
+      user: {
+        id: 'b',
+        login: 'bob',
+        difficulty: 'medium' as const,
+        is_admin: false,
+        ai_translation_enabled: false,
+      },
       csrf_token: 'new',
     }
     rememberSession(other)

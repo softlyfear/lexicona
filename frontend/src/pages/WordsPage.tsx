@@ -16,6 +16,7 @@ import { setDraftDirty } from '../drafts'
 import { ProgressBar, SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
+import { isWordEditConflict } from '../wordEdit'
 import { readWordFilters, writeWordFilters } from '../wordFilters'
 import css from './pages.module.css'
 
@@ -156,15 +157,19 @@ export function WordsPage({ userId }: { userId: string }) {
   const singlePending = useIsMutating(singleMutations) > 0
   const save = useMutation({
     ...singleMutations,
-    // Capture the id before dispatch because closing the editor clears `editing`.
+    // Send the revision paired with the draft, never one from a refreshed list.
     mutationFn: ({
       input,
-      wordId,
+      snapshot,
     }: {
       input: WordInput
       generation: number
-      wordId: string | null
-    }) => (wordId ? api.updateWord(wordId, input) : api.createWord(input)),
+      snapshot: Word | null
+    }) =>
+      snapshot ? api.updateWord(snapshot.id, input, snapshot.edit_revision) : api.createWord(input),
+    onError: (error) => {
+      if (isWordEditConflict(error)) void queryClient.invalidateQueries({ queryKey: ownerWordsKey })
+    },
     onSuccess: (_data, { generation }) => {
       if (generation === editGeneration.current) setEditing(null)
       return Promise.all([
@@ -368,12 +373,13 @@ export function WordsPage({ userId }: { userId: string }) {
           key={editing.kind === 'edit' ? editing.word.id : 'new'}
           word={editing.kind === 'edit' ? editing.word : undefined}
           pending={save.isPending}
+          saveBlocked={isWordEditConflict(save.error)}
           error={save.isError ? errorMessage(save.error) : null}
           onSubmit={(input) =>
             save.mutate({
               input,
               generation: editGeneration.current,
-              wordId: editing.kind === 'edit' ? editing.word.id : null,
+              snapshot: editing.kind === 'edit' ? editing.word : null,
             })
           }
           onCancel={() => setEditing(null)}

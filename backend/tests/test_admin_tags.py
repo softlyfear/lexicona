@@ -188,6 +188,7 @@ async def test_tag_use_and_linked_word_revision_leave_learning_state_unchanged(
     assert (await operator.get(word_path)).json() == {
         **before,
         "tags": [renamed],
+        "edit_revision": 2,
         "edit_token": f'"{word["id"]}:2"',
     }
     for entry, revision in ((second, 2), (unlinked, 1)):

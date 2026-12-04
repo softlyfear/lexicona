@@ -11,15 +11,29 @@ import {
   queryClient,
   rememberSession,
   useSession,
+  updateSessionAiAccess,
+  verifyOfflineSession,
 } from './session'
 
 const alice: Session = {
-  user: { id: 'a', login: 'alice', is_admin: false, difficulty: 'medium' },
+  user: {
+    id: 'a',
+    login: 'alice',
+    is_admin: false,
+    difficulty: 'medium',
+    ai_translation_enabled: false,
+  },
   csrf_token: 'alice-old-csrf',
 }
 const rotated: Session = { ...alice, csrf_token: 'alice-new-csrf' }
 const bob: Session = {
-  user: { id: 'b', login: 'bob', is_admin: false, difficulty: 'medium' },
+  user: {
+    id: 'b',
+    login: 'bob',
+    is_admin: false,
+    difficulty: 'medium',
+    ai_translation_enabled: false,
+  },
   csrf_token: 'bob-csrf',
 }
 
@@ -52,6 +66,7 @@ const response = (status: number, data?: unknown) =>
 describe('последовательность auth и cookie', () => {
   beforeEach(() => {
     sessionStorage.clear()
+    localStorage.clear()
     queryClient.clear()
     rememberSession(alice)
   })
@@ -60,6 +75,7 @@ describe('последовательность auth и cookie', () => {
     forgetSession()
     queryClient.clear()
     sessionStorage.clear()
+    localStorage.clear()
   })
 
   it('late Alice cookie отзывается до входа Bob и reload восстанавливает Bob', async () => {
@@ -124,6 +140,54 @@ describe('последовательность auth и cookie', () => {
     const view = mountProbe()
     expect(await screen.findByText('bob')).toBeInTheDocument()
     view.unmount()
+  })
+
+  it('switching and restoring accounts does not open or delete an offline queue', async () => {
+    const open = vi.fn(() => {
+      throw new Error('auth must not touch the offline database')
+    })
+    vi.stubGlobal('indexedDB', { open })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response(200, bob)),
+    )
+    expect(await loginSession('bob', 'password')).toEqual({ kind: 'success' })
+    queryClient.clear()
+    const view = mountProbe()
+    expect(await screen.findByText('bob')).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('updates AI translation access for a signed-in account on focus', async () => {
+    const granted = { ...alice, user: { ...alice.user, ai_translation_enabled: true } }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response(200, granted)),
+    )
+    const view = mountProbe()
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(queryClient.getQueryData(['session'])).toEqual(granted))
+    view.unmount()
+  })
+
+  it('does not restore a revoked AI grant from an older background session read', async () => {
+    const granted = { ...alice, user: { ...alice.user, ai_translation_enabled: true } }
+    rememberSession(granted)
+    const gate = deferred()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await gate.promise
+        return response(200, granted)
+      }),
+    )
+    const revision = getSessionRevision()
+    const older = verifyOfflineSession(revision, alice.user.id)
+    updateSessionAiAccess(revision, alice.user.id, false)
+    gate.release()
+    await older
+    expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
   })
 
   it.each(['cleanup failure', 'lost response body'] as const)(

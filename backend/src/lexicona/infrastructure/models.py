@@ -37,6 +37,7 @@ class User(Base):
     login_case_insensitive: Mapped[bool] = mapped_column(default=False, server_default=false())
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(default=False)
+    ai_translation_override: Mapped[bool | None]
     is_blocked: Mapped[bool] = mapped_column(default=False, server_default=false())
     difficulty: Mapped[Difficulty] = mapped_column(String(16), default=Difficulty.MEDIUM)
     # Training setup and speech. Null means the account still uses defaults.
@@ -47,6 +48,14 @@ class User(Base):
     statistics_started_at: Mapped[datetime] = mapped_column(
         default=utcnow, server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class ApplicationSettings(Base):
+    __tablename__ = "application_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="application_settings_singleton"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ai_translation_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class AuthSession(Base):
@@ -66,8 +75,15 @@ class AdminAccountAudit(Base):
     __tablename__ = "admin_account_audit"
     __table_args__ = (
         CheckConstraint(
-            "action IN ('profile_update', 'password_reset', 'preferences_update')",
+            "action IN ('profile_update', 'password_reset', 'preferences_update', "
+            "'ai_translation_grant', 'ai_translation_revoke', 'ai_translation_inherit', "
+            "'ai_translation_default_on', 'ai_translation_default_off')",
             name="admin_account_audit_action",
+        ),
+        CheckConstraint(
+            "(target_id IS NULL) = "
+            "(action IN ('ai_translation_default_on', 'ai_translation_default_off'))",
+            name="admin_account_audit_global_target",
         ),
     )
 
@@ -75,10 +91,19 @@ class AdminAccountAudit(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     # Keep historical actor/target IDs independently of account lifetimes.
     actor_id: Mapped[str] = mapped_column(String(32))
-    target_id: Mapped[str] = mapped_column(String(32))
-    action: Mapped[Literal["profile_update", "password_reset", "preferences_update"]] = (
-        mapped_column(String(18))
-    )
+    target_id: Mapped[str | None] = mapped_column(String(32))
+    action: Mapped[
+        Literal[
+            "profile_update",
+            "password_reset",
+            "preferences_update",
+            "ai_translation_grant",
+            "ai_translation_revoke",
+            "ai_translation_inherit",
+            "ai_translation_default_on",
+            "ai_translation_default_off",
+        ]
+    ] = mapped_column(String(26))
 
 
 class Word(Base):
@@ -268,6 +293,7 @@ class TrainingSession(Base):
     # Frozen at start. Only this session may train words marked learned.
     include_learned: Mapped[bool] = mapped_column(default=False, server_default=false())
     is_offline: Mapped[bool] = mapped_column(default=False, server_default=false())
+    offline_retired_at: Mapped[datetime | None]
 
     items: Mapped[list[TrainingItem]] = relationship(
         back_populates="session",

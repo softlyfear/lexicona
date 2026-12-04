@@ -18,7 +18,13 @@ import { queryClient, rememberSession } from './session'
 vi.mock('./pages/WordsPage', () => ({ WordsPage: () => <h1>Словарь</h1> }))
 
 const actor: Session = {
-  user: { id: 'manager', login: 'manager', difficulty: 'medium', is_admin: true },
+  user: {
+    id: 'manager',
+    login: 'manager',
+    difficulty: 'medium',
+    is_admin: true,
+    ai_translation_enabled: false,
+  },
   csrf_token: 'manager-csrf',
 }
 const accounts: AdminUser[] = ['one', 'two'].map((id) => ({
@@ -28,6 +34,8 @@ const accounts: AdminUser[] = ['one', 'two'].map((id) => ({
   difficulty: 'medium',
   is_admin: false,
   is_blocked: id === 'one',
+  ai_translation_enabled: false,
+  ai_translation_override: null,
 }))
 const tag = { id: 'tag-one', name: 'Исходный тег' }
 const renamed = { ...tag, name: 'Новое имя' }
@@ -106,6 +114,7 @@ it('reconciles an unconfirmed 202 deletion without showing success or repeating 
 
 it('uses the keyboard and selected owner to create, rename and confirm delete without other I/O', async () => {
   window.history.replaceState(null, '', '/admin/users')
+  vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
   rememberSession(actor)
   const user = userEvent.setup()
   let data: Tag[] = []

@@ -583,6 +583,8 @@ describe('api', () => {
       difficulty: 'medium',
       is_admin: false,
       is_blocked: false,
+      ai_translation_enabled: false,
+      ai_translation_override: null,
     }
     const blocked = { ...user, is_blocked: true }
     const fetchMock = vi
@@ -618,6 +620,8 @@ describe('api', () => {
       difficulty: 'hard',
       is_admin: false,
       is_blocked: false,
+      ai_translation_enabled: false,
+      ai_translation_override: null,
     }
     const fetchMock = vi
       .fn<(url: string, init: RequestInit) => Promise<Response>>()
@@ -664,6 +668,123 @@ describe('api', () => {
     mockFetch(200, { id: 'target', login: 'member' })
     await expect(api.updateAdminUserProfile('target', { difficulty: 'hard' })).rejects.toThrow(
       'invalid_admin_account_response',
+    )
+  })
+
+  it('reads and patches the global AI default and sends a nullable account override separately', async () => {
+    setCsrfToken('session-csrf')
+    const account = {
+      id: 'test/id',
+      login: 'member',
+      display_name: null,
+      difficulty: 'medium',
+      is_admin: false,
+      is_blocked: false,
+      ai_translation_enabled: true,
+      ai_translation_override: null,
+    }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ai_translation_enabled: false }))
+      .mockResolvedValueOnce(Response.json({ ai_translation_enabled: true }))
+      .mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(Response.json(account))
+    vi.stubGlobal('fetch', fetchMock)
+    const signal = new AbortController().signal
+    await expect(api.getAdminAiTranslationDefault(signal)).resolves.toEqual({
+      ai_translation_enabled: false,
+    })
+    await expect(api.setAdminAiTranslationDefault(true)).resolves.toEqual({
+      ai_translation_enabled: true,
+    })
+    await expect(api.setAdminUserAiTranslation(account.id, null)).resolves.toEqual(account)
+    await expect(api.setAdminUserAiTranslation(account.id, false)).rejects.toThrow(
+      'invalid_admin_account_response',
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/admin/users/defaults/ai-translation',
+      expect.objectContaining({ method: 'GET', headers: {} }),
+    )
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' }
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/admin/users/defaults/ai-translation',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ ai_translation_enabled: true }),
+      }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/admin/users/test%2Fid/ai-translation',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ ai_translation_override: null }),
+      }),
+    )
+  })
+
+  it('sends the personal snapshot revision as If-Match, leaving the legacy argument optional', async () => {
+    setCsrfToken('session-csrf')
+    const input = {
+      headword: 'book',
+      translations: ['книга'],
+      transcription: null,
+      example_en: null,
+      example_ru: null,
+      note: null,
+    }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ detail: 'word_changed' }, { status: 412 }))
+      .mockResolvedValueOnce(Response.json({ edit_revision: 10 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(api.updateWord('w', input, 8)).rejects.toMatchObject({
+      status: 412,
+      message: 'word_changed',
+    })
+    await expect(api.updateWord('w', input)).resolves.toEqual({ edit_revision: 10 })
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/words/w',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': 'session-csrf',
+          'If-Match': '"w:8"',
+        },
+        body: JSON.stringify(input),
+      }),
+    )
+    const headers = fetchMock.mock.calls[1][1]?.headers
+    expect(headers).not.toHaveProperty('If-Match')
+  })
+
+  it('sends an offline pack retirement for the stated version and requires a 204 confirmation', async () => {
+    setCsrfToken('session-csrf')
+    const key = 'b'.repeat(32)
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({}))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(api.retireOfflinePack(key, 1)).resolves.toBeUndefined()
+    await expect(api.retireOfflinePack(key, 3)).rejects.toMatchObject({
+      status: 200,
+      message: 'offline_retire_unconfirmed',
+    })
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/training/offline-pack/retire',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' },
+        body: JSON.stringify({ key, version: 1 }),
+      }),
     )
   })
 
@@ -752,7 +873,13 @@ describe('api', () => {
   it('sends untrimmed passwords with CSRF and accepts a rotated session', async () => {
     setCsrfToken('old-csrf')
     const session = {
-      user: { id: 'u', login: 'alice', is_admin: false, difficulty: 'medium' },
+      user: {
+        id: 'u',
+        login: 'alice',
+        is_admin: false,
+        difficulty: 'medium',
+        ai_translation_enabled: false,
+      },
       csrf_token: 'new-csrf',
     }
     const fetchMock = mockFetch(200, session)

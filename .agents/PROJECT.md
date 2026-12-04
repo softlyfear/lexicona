@@ -30,11 +30,18 @@
   Запрос без версии и версия 2 сохраняют прежнее направление письменных заданий.
   Изменение размера или версии обновляет неначатый пакет. В карточках для повторения
   используется список слов с переводами без записи попыток.
-  IndexedDB хранит пакет, срок локального доступа и очередь текущего аккаунта.
+  IndexedDB хранит отдельный пакет, срок локального доступа и очередь для каждого
+  аккаунта. Единственная запись старой версии мигрирует при первой записи её владельцем.
+  Вход в другой аккаунт не читает и не удаляет очередь предыдущего. Явный выход
+  удаляет только очередь выходящего аккаунта после подтверждения несинхронизированных попыток.
   Офлайн-сессии не подменяют обычную последнюю тренировку. Один терминальный ответ
   или пропуск на задание повторно отправляется по ID задания. Сервер проверяет
   ответ, версии слова и прогресса. После восстановления связи клиент отправляет
-  очередь и при включённом режиме обновляет пакет. Выключение закрывает доступ к
+  очередь и при включённом режиме обновляет пакет. После атомарной локальной замены
+  или удаления ненужного пакета клиент отмечает точные старые треки через
+  `POST /training/offline-pack/retire`. Это идемпотентная метка админки, а не
+  закрытие сессии: отложенные ответы по-прежнему проверяются, история не очищается.
+  Выключение закрывает доступ к
   упражнениям и очищает пакет после отправки накопленных ответов. В офлайне озвучка
   использует локальные браузерные голоса, сохранённый выбор применяется при подключении.
   Без сети офлайн-экран открывается до ответа API. При проверке соединения после
@@ -445,6 +452,9 @@ replay for 24 hours. Mixed-owner or missing IDs apply no changes. The UI
 does not automatically retry or queue bulk writes offline.
 Создание и редактирование слова открывают отдельный редактор внутри страницы, скрывая
 выдачу/фильтры; отмена или успешное сохранение возвращают прежние q/sort/training/tag_id из URL.
+Личный редактор (в словаре и тренировке) отправляет `If-Match` исходной ревизии
+`edit_revision`. Несовпадение даёт `412 word_changed` и не стирает черновик.
+Начисление прогресса не меняет эту ревизию. Старые API-клиенты могут опустить заголовок.
 
 SQLite-миграции выполняются в одной BEGIN IMMEDIATE-транзакции с foreign_keys=OFF
 только на отдельном соединении миграции; foreign_key_check выполняется до commit,
@@ -671,3 +681,12 @@ It asks for 3–5 common distinct senses but accepts fewer rather than inventing
 meanings; output is deduplicated and bounded to five strings of 200 characters.
 Ordering is an AI estimate, not verified frequency data. Neither draft operation
 saves the word.
+The global AI translation default starts off. Admins can read and change it through
+`/api/admin/users/defaults/ai-translation`; each account has an independent
+inherit/on/off override through `/api/admin/users/{id}/ai-translation`. The effective
+permission controls the explicit translation `drafts` endpoint and OpenRouter
+translation fallback, not the local dictionary, DeepL, or example and IPA drafts.
+Provider calls share process-local limits: 4 concurrent (1 per account),
+60 per rolling minute (12 per account), and 300 per rolling 24 hours.
+A 65-second server-side lookup deadline stays within the client timeout;
+optional IPA cannot discard a translation already obtained.

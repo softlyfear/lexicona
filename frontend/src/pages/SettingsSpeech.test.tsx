@@ -31,7 +31,13 @@ it('shows the local EN and RU voice availability when offline practice is enable
   render(
     <QueryClientProvider client={new QueryClient()}>
       <SettingsPage
-        user={{ id: 'a', login: 'a', is_admin: false, difficulty: 'medium' }}
+        user={{
+          id: 'a',
+          login: 'a',
+          is_admin: false,
+          difficulty: 'medium',
+          ai_translation_enabled: false,
+        }}
         offline={{
           supported: true,
           optedIn: true,
@@ -70,7 +76,15 @@ it('показывает установленные голоса по акцен
   const client = new QueryClient()
   render(
     <QueryClientProvider client={client}>
-      <SettingsPage user={{ id: 'a', login: 'a', is_admin: false, difficulty: 'medium' }} />
+      <SettingsPage
+        user={{
+          id: 'a',
+          login: 'a',
+          is_admin: false,
+          difficulty: 'medium',
+          ai_translation_enabled: false,
+        }}
+      />
     </QueryClientProvider>,
   )
   const user = userEvent.setup()
@@ -149,7 +163,15 @@ it('сохраняет два браузерных голоса при смен�
   const client = new QueryClient()
   render(
     <QueryClientProvider client={client}>
-      <SettingsPage user={{ id: 'a', login: 'a', is_admin: false, difficulty: 'medium' }} />
+      <SettingsPage
+        user={{
+          id: 'a',
+          login: 'a',
+          is_admin: false,
+          difficulty: 'medium',
+          ai_translation_enabled: false,
+        }}
+      />
     </QueryClientProvider>,
   )
   const user = userEvent.setup()
@@ -207,7 +229,15 @@ it('показывает браузерный en-AU и серверный RU д�
   const client = new QueryClient()
   render(
     <QueryClientProvider client={client}>
-      <SettingsPage user={{ id: 'a', login: 'a', is_admin: false, difficulty: 'medium' }} />
+      <SettingsPage
+        user={{
+          id: 'a',
+          login: 'a',
+          is_admin: false,
+          difficulty: 'medium',
+          ai_translation_enabled: false,
+        }}
+      />
     </QueryClientProvider>,
   )
   expect(screen.getByLabelText('Вариант английского')).toHaveValue('en-AU')

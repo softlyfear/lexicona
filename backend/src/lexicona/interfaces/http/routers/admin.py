@@ -8,9 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
+from lexicona.application.accounts import AI_TRANSLATION_DEFAULT, AI_TRANSLATION_ENABLED
 from lexicona.application.tags import owns_tags
 from lexicona.domain.progress import Difficulty
-from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, User
+from lexicona.infrastructure.models import AdminAccountAudit, ApplicationSettings, AuthSession, User
 from lexicona.infrastructure.security import (
     LoginThrottle,
     hash_password_limited,
@@ -35,6 +36,8 @@ _ACCOUNT_COLUMNS = (
     User.display_name,
     User.is_admin,
     User.is_blocked,
+    AI_TRANSLATION_ENABLED,
+    User.ai_translation_override,
     User.difficulty,
 )
 
@@ -45,12 +48,28 @@ class AccountOut(BaseModel):
     display_name: str | None
     is_admin: bool
     is_blocked: bool
+    ai_translation_enabled: bool
+    ai_translation_override: bool | None
     difficulty: Difficulty
 
 
 class BlockIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     is_blocked: StrictBool
+
+
+class AiTranslationDefaultIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ai_translation_enabled: StrictBool
+
+
+class AiTranslationDefaultOut(BaseModel):
+    ai_translation_enabled: bool
+
+
+class AiTranslationOverrideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ai_translation_override: StrictBool | None
 
 
 class ProfileIn(BaseModel):
@@ -192,6 +211,66 @@ async def update_profile(
             values["difficulty"] = body.difficulty
         await db.execute(update(User).where(User.id == user_id).values(**values))
         db.add(AdminAccountAudit(actor_id=auth.user.id, target_id=user_id, action="profile_update"))
+    return account
+
+
+@router.get("/defaults/ai-translation")
+async def read_ai_translation_default(request: Request, db: Db) -> AiTranslationDefaultOut:
+    await db.execute(text("BEGIN DEFERRED"))
+    await require_admin(await current_auth(request, db))
+    return AiTranslationDefaultOut(
+        ai_translation_enabled=bool(await db.scalar(AI_TRANSLATION_DEFAULT))
+    )
+
+
+@router.patch("/defaults/ai-translation", dependencies=[Depends(require_admin)])
+async def set_ai_translation_default(
+    body: AiTranslationDefaultIn, request: Request, settings: AppSettings, db: Db
+) -> AiTranslationDefaultOut:
+    check_origin(request, settings)
+    async with _account_write(request, db) as auth:
+        defaults = await db.get(ApplicationSettings, 1)
+        enabled = body.ai_translation_enabled
+        current = defaults.ai_translation_enabled if defaults is not None else False
+        if current != enabled:
+            if defaults is None:
+                db.add(ApplicationSettings(id=1, ai_translation_enabled=enabled))
+            else:
+                defaults.ai_translation_enabled = enabled
+            db.add(
+                AdminAccountAudit(
+                    actor_id=auth.user.id,
+                    target_id=None,
+                    action="ai_translation_default_on" if enabled else "ai_translation_default_off",
+                )
+            )
+    return AiTranslationDefaultOut(ai_translation_enabled=enabled)
+
+
+@router.patch("/{user_id}/ai-translation", dependencies=[Depends(require_admin)])
+async def set_ai_translation_override(
+    user_id: str, body: AiTranslationOverrideIn, request: Request, settings: AppSettings, db: Db
+) -> AccountOut:
+    check_origin(request, settings)
+    async with _account_write(request, db) as auth:
+        account = await _account(db, user_id)
+        override = body.ai_translation_override
+        if account.ai_translation_override != override:
+            await db.execute(
+                update(User).where(User.id == user_id).values(ai_translation_override=override)
+            )
+            if override is None:
+                action = "ai_translation_inherit"
+            else:
+                action = "ai_translation_grant" if override else "ai_translation_revoke"
+            db.add(
+                AdminAccountAudit(
+                    actor_id=auth.user.id,
+                    target_id=user_id,
+                    action=action,
+                )
+            )
+            account = await _account(db, user_id)
     return account
 
 

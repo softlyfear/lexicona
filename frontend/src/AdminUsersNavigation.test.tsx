@@ -12,7 +12,13 @@ vi.mock('./pages/WordsPage', () => ({
 }))
 
 const admin: Session = {
-  user: { id: 'manager', login: 'manager', difficulty: 'medium', is_admin: true },
+  user: {
+    id: 'manager',
+    login: 'manager',
+    difficulty: 'medium',
+    is_admin: true,
+    ai_translation_enabled: false,
+  },
   csrf_token: 'admin-csrf',
 }
 const adminRow: AdminUser = {
@@ -22,6 +28,8 @@ const adminRow: AdminUser = {
   difficulty: 'easy',
   is_admin: true,
   is_blocked: false,
+  ai_translation_enabled: false,
+  ai_translation_override: null,
 }
 const member: AdminUser = {
   id: 'member',
@@ -30,6 +38,8 @@ const member: AdminUser = {
   difficulty: 'medium',
   is_admin: false,
   is_blocked: false,
+  ai_translation_enabled: false,
+  ai_translation_override: null,
 }
 
 let online = true
@@ -54,6 +64,7 @@ beforeEach(() => {
   online = true
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
   vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
 })
 
 afterEach(() => {
@@ -77,6 +88,110 @@ async function openMemberPreferences() {
   expect(tags).toHaveBeenCalledWith(member.id, expect.any(AbortSignal))
   return browser
 }
+
+it('preserves explicit on and off across global changes and recomputes inherited access', async () => {
+  rememberSession(admin)
+  let enabled = false
+  const overrides = new Map<string, boolean | null>([
+    [adminRow.id, null],
+    [member.id, null],
+  ])
+  const project = (row: AdminUser) => ({
+    ...row,
+    ai_translation_enabled: overrides.get(row.id) ?? enabled,
+    ai_translation_override: overrides.get(row.id) ?? null,
+  })
+  const list = vi
+    .spyOn(api, 'listAdminUsers')
+    .mockImplementation(async () => [adminRow, member].map(project))
+  vi.mocked(api.getAdminAiTranslationDefault).mockImplementation(async () => ({
+    ai_translation_enabled: enabled,
+  }))
+  const defaultPatch = vi
+    .spyOn(api, 'setAdminAiTranslationDefault')
+    .mockImplementation(async (value) => {
+      enabled = value
+      return { ai_translation_enabled: enabled }
+    })
+  const patch = vi.spyOn(api, 'setAdminUserAiTranslation').mockImplementation(async (id, value) => {
+    overrides.set(id, value)
+    return project(id === adminRow.id ? adminRow : member)
+  })
+  const me = vi.spyOn(api, 'me').mockImplementation(async () => ({
+    ...admin,
+    user: { ...admin.user, ai_translation_enabled: project(adminRow).ai_translation_enabled },
+  }))
+  const user = userEvent.setup()
+  mountApp()
+  const target = await screen.findByRole('combobox', { name: 'Переводы ИИ: member' })
+  const global = await screen.findByRole('button', { name: 'Переводы ИИ по умолчанию' })
+  const own = screen.getByRole('combobox', { name: 'Переводы ИИ: manager' })
+  expect(global).toHaveAttribute('aria-pressed', 'false')
+  expect(target).toHaveValue('inherit')
+  expect(target).toHaveAccessibleDescription('Сейчас выключено')
+  await user.selectOptions(target, 'on')
+  await waitFor(() => expect(target).toHaveValue('on'))
+  expect(patch).toHaveBeenNthCalledWith(1, member.id, true)
+  expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
+
+  await user.click(global)
+  await waitFor(() => expect(own).toBeEnabled())
+  expect(global).toHaveAttribute('aria-pressed', 'true')
+  expect(defaultPatch).toHaveBeenNthCalledWith(1, true)
+  expect(list.mock.calls.length).toBeGreaterThan(1)
+  expect(me).toHaveBeenCalled()
+  expect(target).toHaveValue('on')
+  expect(own).toHaveAccessibleDescription('Сейчас включено')
+
+  await user.selectOptions(own, 'off')
+  await waitFor(() => expect(own).toHaveValue('off'))
+  expect(global).toHaveAttribute('aria-pressed', 'true')
+  expect(patch).toHaveBeenNthCalledWith(2, adminRow.id, false)
+  expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
+
+  await user.selectOptions(own, 'inherit')
+  await waitFor(() => expect(own).toHaveAccessibleDescription('Сейчас включено'))
+  expect(patch).toHaveBeenNthCalledWith(3, adminRow.id, null)
+  expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(true)
+
+  await user.click(global)
+  await waitFor(() => expect(own).toBeEnabled())
+  expect(global).toHaveAttribute('aria-pressed', 'false')
+  expect(target).toHaveValue('on')
+  expect(own).toHaveAccessibleDescription('Сейчас выключено')
+  expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
+})
+
+it('ignores a late self-grant after the admin role is revoked', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow])
+  let resolve!: (account: AdminUser) => void
+  const patch = vi.spyOn(api, 'setAdminUserAiTranslation').mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
+  mountApp()
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Переводы ИИ: manager' }), {
+    target: { value: 'on' },
+  })
+  expect(patch).toHaveBeenCalledOnce()
+  act(() =>
+    queryClient.setQueryData<Session>(['session'], {
+      ...admin,
+      user: { ...admin.user, is_admin: false },
+    }),
+  )
+  await act(async () =>
+    resolve({ ...adminRow, ai_translation_enabled: true, ai_translation_override: true }),
+  )
+  expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('combobox', { name: 'Переводы ИИ: manager' }),
+    ).not.toBeInTheDocument(),
+  )
+})
 
 it('saves only edited preferences and preserves the target voice settings', async () => {
   const speech = { ...DEFAULT_SPEECH_DTO, en_gb_voice_uri: '🎙'.repeat(151) }
@@ -508,7 +623,8 @@ it('detects demotion on the active page within the polling interval without offl
 
   await act(async () => vi.advanceTimersByTimeAsync(30_000))
   await act(async () => vi.advanceTimersByTimeAsync(1))
-  expect(list).toHaveBeenCalledTimes(2)
+  // The account session refresh can detect demotion first and unmount the list
+  // before its own poll runs.
   expect(me).toHaveBeenCalledOnce()
   expect(screen.queryByText('Участник')).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()

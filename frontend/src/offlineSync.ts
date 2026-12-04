@@ -8,6 +8,7 @@ import {
   readOffline,
   updateOffline,
   type OfflineRecord,
+  type OfflineRetirement,
   type OfflineReport,
 } from './offlineStorage'
 
@@ -37,9 +38,10 @@ export async function discardOfflineForSignOut(
   confirmRemoval: (count: number) => boolean,
 ): Promise<'removed' | 'declined' | 'stale' | 'failed' | 'logout'> {
   if (!allowed()) return 'stale'
+  if (!ownerId) return 'logout'
   let stored: OfflineRecord | undefined
   try {
-    stored = await readOffline()
+    stored = await readOffline(ownerId)
   } catch {
     // A broken store must not trap the user. Do not set the discard flag:
     // the next sign-in still has to sync whatever attempts remain.
@@ -70,7 +72,7 @@ export async function discardOfflineForSignOut(
         return
       removed = true
       return null
-    })
+    }, ownerId)
   } catch {
     // A failed delete must not mark the record discarded: the next sync would
     // drop answers added after the user signs in again. With nothing queued,
@@ -111,6 +113,23 @@ function newKey() {
   ).join('')
 }
 
+function retirements(record: OfflineRecord): OfflineRetirement[] | undefined {
+  return record.pack
+    ? enqueueRetirement(record, record.key, record.pack.version ?? 1)
+    : record.retirements
+}
+
+function enqueueRetirement(
+  record: OfflineRecord,
+  key: string,
+  version: OfflineRetirement['version'],
+) {
+  const pending = record.retirements ?? []
+  return pending.some((entry) => entry.key === key && entry.version === version)
+    ? pending
+    : [...pending, { key, version }]
+}
+
 function clearPackage(record: OfflineRecord): OfflineRecord {
   return {
     ...record,
@@ -124,6 +143,29 @@ function clearPackage(record: OfflineRecord): OfflineRecord {
   }
 }
 
+async function syncRetirements(ownerId: string, current: () => boolean) {
+  const snapshot = await readOffline(ownerId)
+  for (const { key, version } of snapshot?.retirements ?? []) {
+    if (!current()) return
+    try {
+      await api.retireOfflinePack(key, version)
+    } catch (error) {
+      // This metadata is advisory; an unavailable endpoint must not block new
+      // packages or replay. Leave it queued for a later sync.
+      if (!permanentFailure(error)) return
+    }
+    await updateOffline((record) => {
+      if (!current() || record?.ownerId !== ownerId || !record.retirements) return
+      return {
+        ...record,
+        retirements: record.retirements.filter(
+          (entry) => entry.key !== key || entry.version !== version,
+        ),
+      }
+    }, ownerId)
+  }
+}
+
 export async function clearUnusedOffline(ownerId: string, allowed: () => boolean) {
   await updateOffline((record) => {
     if (
@@ -134,8 +176,8 @@ export async function clearUnusedOffline(ownerId: string, allowed: () => boolean
       pendingOffline(record)
     )
       return
-    return clearPackage(record)
-  })
+    return { ...clearPackage(record), retirements: retirements(record) }
+  }, ownerId)
 }
 
 export async function recordOfflineAnswer(
@@ -182,7 +224,7 @@ export async function recordOfflineAnswer(
       ...record,
       attempts: [...record.attempts, attempt],
     }
-  })
+  }, ownerId)
 }
 
 export async function syncOffline(
@@ -201,6 +243,7 @@ export async function syncOffline(
     if (!current()) return
     discarded = offlineDiscardRequested(ownerId)
     if (!discarded && record?.ownerId === ownerId) return
+    if (record && record.ownerId !== ownerId) return
     if (!canPrepare()) return discarded && record?.ownerId === ownerId ? null : undefined
     return {
       ownerId,
@@ -211,10 +254,10 @@ export async function syncOffline(
       attempts: [],
       report: null,
     }
-  })
+  }, ownerId)
   if (discarded && current()) clearOfflineDiscard(ownerId)
 
-  let record = await readOffline()
+  let record = await readOffline(ownerId)
   if (!current() || record?.ownerId !== ownerId) return
   const key = record.key
   const pack = record.pack
@@ -252,11 +295,11 @@ export async function syncOffline(
               : saved,
           ),
         }
-      })
+      }, ownerId)
       if (current() && (result === 'correct' || result === 'incorrect')) onApplied()
     }
 
-    record = await readOffline()
+    record = await readOffline(ownerId)
     if (!current() || record?.ownerId !== ownerId || record.key !== key) return
     const exercises = offlineExercises(pack).filter(({ items }) => items.length)
     const sentItems = new Set(
@@ -279,7 +322,7 @@ export async function syncOffline(
         const finished = latest.finishedExerciseIds ?? []
         if (finished.includes(id)) return
         return { ...latest, finishedExerciseIds: [...finished, id] }
-      })
+      }, ownerId)
     }
     if (sentItems.size && exercises.length) {
       await updateOffline((latest) => {
@@ -292,14 +335,16 @@ export async function syncOffline(
         )
           return
         return clearPackage(latest)
-      })
+      }, ownerId)
     }
   }
 
   if (!canPrepare()) {
     await clearUnusedOffline(ownerId, current)
+    await syncRetirements(ownerId, current)
     return
   }
+  await syncRetirements(ownerId, current)
   await updateOffline((latest) => {
     if (!canPrepare() || latest?.ownerId !== ownerId) return
     if (latest.attempts.length) return latest.nextKey ? { ...latest, nextKey: null } : undefined
@@ -312,8 +357,8 @@ export async function syncOffline(
     )
       return
     return { ...latest, nextKey: newKey() }
-  })
-  record = await readOffline()
+  }, ownerId)
+  record = await readOffline(ownerId)
   if (!canPrepare() || record?.ownerId !== ownerId) return
   const renewing = !!record.pack && !packAvailable(record)
   const nextKey = record.attempts.length ? null : record.nextKey
@@ -342,15 +387,34 @@ export async function syncOffline(
       !Number.isFinite(Date.parse(packResponse.expires_at)))
   )
     throw new Error('invalid_offline_pack')
+  const oldKey = record.key
+  const oldPackId = record.pack?.id
   await updateOffline((latest) => {
     if (!canPrepare() || latest?.ownerId !== ownerId) return
     const preparing = latest.nextKey === requestKey
-    if (!preparing && latest.key !== requestKey) return
+    if (!preparing && latest.key !== requestKey) {
+      if (nextKey && packResponse)
+        return { ...latest, retirements: enqueueRetirement(latest, requestKey, version ?? 1) }
+      return
+    }
+    if (preparing && (latest.key !== oldKey || latest.pack?.id !== oldPackId)) return
     if (latest.attempts.length) {
-      if (preparing) return { ...latest, nextKey: null }
+      if (preparing)
+        return {
+          ...latest,
+          nextKey: null,
+          retirements: packResponse
+            ? enqueueRetirement(latest, requestKey, version ?? 1)
+            : latest.retirements,
+        }
       if (latest.pack?.id !== packResponse?.id) return
     } else if (packResponse && packResponse.requested_size !== desiredSize) {
-      if (preparing || !latest.nextKey) return { ...latest, nextKey: newKey() }
+      if (preparing || !latest.nextKey)
+        return {
+          ...latest,
+          nextKey: newKey(),
+          retirements: enqueueRetirement(latest, requestKey, version ?? 1),
+        }
       return
     }
     if (!preparing && latest.pack && latest.pack.id !== packResponse?.id) return
@@ -362,6 +426,8 @@ export async function syncOffline(
       packVersion: version,
       preparedAt: Date.now(),
       finishedExerciseIds: preparing ? [] : latest.finishedExerciseIds,
+      retirements: preparing ? retirements(latest) : latest.retirements,
     }
-  })
+  }, ownerId)
+  await syncRetirements(ownerId, current)
 }

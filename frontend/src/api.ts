@@ -87,6 +87,7 @@ export interface User {
   id: string
   login: string
   is_admin: boolean
+  ai_translation_enabled: boolean
   difficulty: Difficulty
   preferences?: AccountPreferences | null
 }
@@ -98,6 +99,12 @@ export interface AdminUser {
   difficulty: Difficulty
   is_admin: boolean
   is_blocked: boolean
+  ai_translation_enabled: boolean
+  ai_translation_override: boolean | null
+}
+
+interface AdminAiTranslationDefault {
+  ai_translation_enabled: boolean
 }
 
 export type AdminProfileUpdate = Partial<Pick<AdminUser, 'display_name' | 'difficulty'>>
@@ -194,6 +201,7 @@ export interface Tag {
 
 export interface Word extends Omit<WordInput, 'tags'> {
   id: string
+  edit_revision: number
   progress: number
   is_excluded: boolean
   is_learned: boolean
@@ -202,7 +210,7 @@ export interface Word extends Omit<WordInput, 'tags'> {
   tags: Tag[]
 }
 
-export interface AdminWord extends Word {
+export interface AdminWord extends Omit<Word, 'edit_revision'> {
   edit_token: string
 }
 
@@ -299,6 +307,7 @@ export interface AdminTrainingSession {
   created_at: string
   finished_at: string | null
   is_offline: boolean
+  offline_retired?: boolean
 }
 
 export interface AdminTrainingPage {
@@ -475,6 +484,7 @@ async function request<T>(
     | 'created'
     | 'bulk-words'
     | 'password-reset'
+    | 'offline-retire'
     | 'word-progress'
     | 'word-state'
     | 'word-tag'
@@ -532,12 +542,14 @@ async function request<T>(
     return undefined as T
   }
   if (
-    (responseType === 'bulk-words' || responseType === 'password-reset') &&
+    (responseType === 'bulk-words' ||
+      responseType === 'password-reset' ||
+      responseType === 'offline-retire') &&
     response.status !== 204
   ) {
     throw new ApiError(
       response.status,
-      responseType === 'bulk-words' ? 'bulk_words_unconfirmed' : 'password_reset_unconfirmed',
+      `${responseType.replaceAll('-', '_')}_unconfirmed`,
       requestGeneration,
     )
   }
@@ -572,6 +584,8 @@ function validSession(value: unknown): value is Session {
     typeof user.login === 'string' &&
     'is_admin' in user &&
     typeof user.is_admin === 'boolean' &&
+    'ai_translation_enabled' in user &&
+    typeof user.ai_translation_enabled === 'boolean' &&
     'difficulty' in user &&
     validDifficulty(user.difficulty)
   )
@@ -606,7 +620,8 @@ function validTrainingSession(value: unknown): value is AdminTrainingSession {
     ) &&
     isUtcDate(row.created_at) &&
     (row.finished_at === null || isUtcDate(row.finished_at)) &&
-    typeof row.is_offline === 'boolean'
+    typeof row.is_offline === 'boolean' &&
+    (row.offline_retired === undefined || typeof row.offline_retired === 'boolean')
   )
 }
 
@@ -850,11 +865,51 @@ async function updateAdminAccount(id: string, path: string, body: unknown): Prom
     (account.display_name !== null && typeof account.display_name !== 'string') ||
     typeof account.is_admin !== 'boolean' ||
     typeof account.is_blocked !== 'boolean' ||
+    typeof account.ai_translation_enabled !== 'boolean' ||
+    (account.ai_translation_override !== null &&
+      typeof account.ai_translation_override !== 'boolean') ||
     !validDifficulty(account.difficulty)
   )
     throw new Error('invalid_admin_account_response')
-  const { login, display_name, is_admin, is_blocked, difficulty } = account
-  return { id, login, display_name, is_admin, is_blocked, difficulty }
+  const {
+    login,
+    display_name,
+    is_admin,
+    is_blocked,
+    ai_translation_enabled,
+    ai_translation_override,
+    difficulty,
+  } = account
+  return {
+    id,
+    login,
+    display_name,
+    is_admin,
+    is_blocked,
+    ai_translation_enabled,
+    ai_translation_override,
+    difficulty,
+  }
+}
+
+async function adminAiTranslationDefault(
+  method: 'GET' | 'PATCH',
+  enabled?: boolean,
+  signal?: AbortSignal,
+) {
+  const result = await request<Partial<AdminAiTranslationDefault> | null>(
+    method,
+    '/admin/users/defaults/ai-translation',
+    enabled === undefined ? undefined : { ai_translation_enabled: enabled },
+    undefined,
+    signal,
+  )
+  if (
+    typeof result?.ai_translation_enabled !== 'boolean' ||
+    (method === 'PATCH' && result.ai_translation_enabled !== enabled)
+  )
+    throw new Error('invalid_admin_ai_translation_default_response')
+  return { ai_translation_enabled: result.ai_translation_enabled }
 }
 
 function newIdempotencyKey() {
@@ -919,6 +974,16 @@ export const api = {
     updateAdminAccount(id, '', { is_blocked: isBlocked }),
   updateAdminUserProfile: (id: string, body: AdminProfileUpdate) =>
     updateAdminAccount(id, '/profile', body),
+  getAdminAiTranslationDefault: (signal: AbortSignal) =>
+    adminAiTranslationDefault('GET', undefined, signal),
+  setAdminAiTranslationDefault: (enabled: boolean) => adminAiTranslationDefault('PATCH', enabled),
+  setAdminUserAiTranslation: async (id: string, value: boolean | null) => {
+    const updated = await updateAdminAccount(id, '/ai-translation', {
+      ai_translation_override: value,
+    })
+    if (updated.ai_translation_override !== value) throw new Error('invalid_admin_account_response')
+    return updated
+  },
   getAdminUserPreferences: (id: string, signal: AbortSignal) =>
     request<AdminPreferencesSnapshot>(
       'GET',
@@ -1081,7 +1146,17 @@ export const api = {
   listTags: () => request<Tag[]>('GET', '/tags'),
   createWord: (word: WordInput) => request<Word>('POST', '/words', word),
   getWord: (id: string) => request<Word>('GET', `/words/${id}`),
-  updateWord: (id: string, word: WordInput) => request<Word>('PUT', `/words/${id}`, word),
+  updateWord: (id: string, word: WordInput, editRevision?: number) =>
+    request<Word>(
+      'PUT',
+      `/words/${id}`,
+      word,
+      undefined,
+      undefined,
+      'json',
+      undefined,
+      editRevision === undefined ? undefined : { 'If-Match': `"${id}:${editRevision}"` },
+    ),
   deleteWord: (id: string) => request<void>('DELETE', `/words/${id}`),
   bulkWords: (ids: string[], action: BulkWordAction) =>
     request<void>(
@@ -1153,6 +1228,15 @@ export const api = {
       undefined,
       signal,
     ),
+  retireOfflinePack: (key: string, version: 1 | OfflinePackVersion) =>
+    request<void>(
+      'POST',
+      '/training/offline-pack/retire',
+      { key, version },
+      undefined,
+      undefined,
+      'offline-retire',
+    ),
   getTraining: (id: string) => request<ResumedSession>('GET', `/training/sessions/${id}`),
   trainingSummary: (id: string) =>
     request<TrainingSummary>('GET', `/training/sessions/${id}/summary`),
@@ -1195,10 +1279,13 @@ const MESSAGES: Record<string, string> = {
     'Не удалось получить переводы ИИ. Попробуйте ещё раз или добавьте переводы вручную.',
   translations_timeout:
     'Получение переводов ИИ заняло слишком много времени. Попробуйте ещё раз или добавьте переводы вручную.',
+  ai_translation_disabled: 'Переводы с помощью ИИ недоступны для этого аккаунта.',
   not_enough_words: 'Нужно хотя бы 6 подходящих активных слов с различными словами и переводами.',
   no_eligible_cloze_examples:
     'Добавьте английский пример, где слово или выражение встречается ровно один раз целиком.',
   word_exists: 'Такое слово или выражение уже есть в словаре.',
+  word_changed:
+    'Слово изменилось в другом редакторе. Скопируйте нужные правки и откройте слово заново.',
   word_not_found: 'Слово уже удалено.',
   tag_not_found: 'Один из выбранных тегов недоступен. Снимите его и повторите поиск.',
   tag_exists: 'Тег с таким именем уже есть.',
@@ -1215,7 +1302,12 @@ const MESSAGES: Record<string, string> = {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError)
-    return MESSAGES[error.message] ?? `Ошибка сервера (${error.status}).`
+    return (
+      MESSAGES[error.message] ??
+      (error.status === 429
+        ? 'Слишком много запросов. Попробуйте позже.'
+        : `Ошибка сервера (${error.status}).`)
+    )
   if (
     error instanceof DOMException &&
     (error.name === 'TimeoutError' || error.name === 'AbortError')
