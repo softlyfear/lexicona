@@ -7,16 +7,15 @@ const publicPaths = new Set(publicFiles)
 self.addEventListener('install', (event) => {
   // Install the complete release before the worker can control a page.
   event.waitUntil(
-    caches
-      .open(cacheName)
-      .then((cache) =>
-        cache.addAll(
-          publicFiles.map(
-            (path) =>
-              new Request(path, { cache: 'reload', credentials: 'omit', redirect: 'error' }),
-          ),
+    (async () => {
+      const cache = await caches.open(cacheName)
+      await cache.addAll(
+        publicFiles.map(
+          (path) => new Request(path, { cache: 'reload', credentials: 'omit', redirect: 'error' }),
         ),
-      ),
+      )
+      await self.skipWaiting()
+    })(),
   )
 })
 
@@ -24,12 +23,20 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys()
-      await Promise.all(
-        keys
-          .filter((key) => key.startsWith(cachePrefix) && key !== cacheName)
-          .map((key) => caches.delete(key)),
-      )
+      const stale = keys.filter((key) => key.startsWith(cachePrefix) && key !== cacheName)
+      await Promise.all(stale.map((key) => caches.delete(key)))
       await self.clients.claim()
+      if (stale.length === 0) return
+      const windows = await self.clients.matchAll({ type: 'window' })
+      await Promise.all(
+        windows.map(async (client) => {
+          try {
+            await client.navigate(client.url)
+          } catch {
+            // The client may be gone or refuse navigation during activation.
+          }
+        }),
+      )
     })(),
   )
 })
