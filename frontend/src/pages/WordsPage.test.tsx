@@ -403,7 +403,7 @@ describe('сортировка словаря', () => {
     expect(screen.getByText('/bʊks/')).toBeInTheDocument()
     await user.click(screen.getByLabelText('Действия со словом «book»'))
     await user.click(screen.getByRole('button', { name: 'Изменить «book»' }))
-    expect(screen.getByRole('button', { name: 'US — американская транскрипция' })).toBeDisabled()
+    expect(screen.getByTitle('американская транскрипция')).toHaveTextContent('US')
     await user.type(screen.getByLabelText('Заметка'), 'Новая заметка')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     expect(api.updateWord).toHaveBeenCalledWith(

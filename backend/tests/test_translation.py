@@ -337,6 +337,7 @@ async def test_dictionary_phrase_without_ipa_gets_generated_transcription(
     payload: dict[str, str],
     dialect: str,
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("fake")
 
     def lookup(path: Path, headword: str) -> dict[str, Any]:
@@ -384,6 +385,7 @@ async def test_dictionary_phrase_without_ipa_gets_generated_transcription(
 async def test_dictionary_ipa_skips_generation(
     app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("fake")
     path = tmp_path / "index.sqlite3"
     build_fixture(monkeypatch, path, archive())
@@ -404,6 +406,7 @@ async def test_dictionary_ipa_skips_generation(
 async def test_transcription_failure_keeps_dictionary_phrase(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.openrouter_api_key = SecretStr("fake")
     monkeypatch.setattr(
         dictionary,
@@ -438,6 +441,7 @@ async def test_transcription_failure_keeps_dictionary_phrase(
 async def test_deepl_translation_receives_generated_ipa(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
     app.state.settings.deepl_api_key = SecretStr("fake")
     app.state.settings.openrouter_api_key = SecretStr("fake")
@@ -586,6 +590,7 @@ async def test_example_auth_csrf_and_errors(
         await alice.post("/api/dictionary/example", json={"headword": "phrase"})
     ).status_code == 403
     alice.headers["X-CSRF-Token"] = alice.csrf
+    await set_grant(app, "alice")
     monkeypatch.setattr(
         translation, "generate_example", lambda settings, text, previous_examples: None
     )
@@ -639,6 +644,7 @@ async def test_provider_timeout_is_safe_504(
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
     app.state.settings.deepl_api_key = SecretStr("fake")
     if endpoint == "example":
+        await set_grant(app, "alice")
         app.state.settings.openrouter_api_key = SecretStr("fake")
 
     def fail(*args: Any) -> None:
@@ -668,6 +674,7 @@ async def test_provider_failure_is_safe_503(
     app.state.settings.dictionary_path = Path("/missing/index.sqlite3")
     app.state.settings.deepl_api_key = SecretStr("fake")
     if endpoint == "example":
+        await set_grant(app, "alice")
         app.state.settings.openrouter_api_key = SecretStr("fake")
 
     def fail(*args: Any) -> None:

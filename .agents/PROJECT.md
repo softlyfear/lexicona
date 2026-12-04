@@ -681,11 +681,11 @@ It asks for 3–5 common distinct senses but accepts fewer rather than inventing
 meanings; output is deduplicated and bounded to five strings of 200 characters.
 Ordering is an AI estimate, not verified frequency data. Neither draft operation
 saves the word.
-The global AI translation default starts off. Admins can read and change it through
+The global OpenRouter assistance default starts off. Admins can read and change it through
 `/api/admin/users/defaults/ai-translation`; each account has an independent
 inherit/on/off override through `/api/admin/users/{id}/ai-translation`. The effective
-permission controls the explicit translation `drafts` endpoint and OpenRouter
-translation fallback, not the local dictionary, DeepL, or example and IPA drafts.
+permission controls translation, example and IPA drafts, and every OpenRouter
+fallback or enrichment during lookup. The local dictionary and DeepL are unaffected.
 Provider calls share process-local limits: 4 concurrent (1 per account),
 60 per rolling minute (12 per account), and 300 per rolling 24 hours.
 A 65-second server-side lookup deadline stays within the client timeout;

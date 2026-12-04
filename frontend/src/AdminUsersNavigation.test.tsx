@@ -123,9 +123,9 @@ it('preserves explicit on and off across global changes and recomputes inherited
   }))
   const user = userEvent.setup()
   mountApp()
-  const target = await screen.findByRole('combobox', { name: 'Переводы ИИ: member' })
-  const global = await screen.findByRole('button', { name: 'Переводы ИИ по умолчанию' })
-  const own = screen.getByRole('combobox', { name: 'Переводы ИИ: manager' })
+  const target = await screen.findByRole('combobox', { name: 'ИИ-подсказки: member' })
+  const global = await screen.findByRole('button', { name: 'ИИ-подсказки по умолчанию' })
+  const own = screen.getByRole('combobox', { name: 'ИИ-подсказки: manager' })
   expect(global).toHaveAttribute('aria-pressed', 'false')
   expect(target).toHaveValue('inherit')
   expect(target).toHaveAccessibleDescription('Сейчас выключено')
@@ -172,7 +172,7 @@ it('ignores a late self-grant after the admin role is revoked', async () => {
     }),
   )
   mountApp()
-  fireEvent.change(await screen.findByRole('combobox', { name: 'Переводы ИИ: manager' }), {
+  fireEvent.change(await screen.findByRole('combobox', { name: 'ИИ-подсказки: manager' }), {
     target: { value: 'on' },
   })
   expect(patch).toHaveBeenCalledOnce()
@@ -188,7 +188,7 @@ it('ignores a late self-grant after the admin role is revoked', async () => {
   expect(queryClient.getQueryData<Session>(['session'])?.user.ai_translation_enabled).toBe(false)
   await waitFor(() =>
     expect(
-      screen.queryByRole('combobox', { name: 'Переводы ИИ: manager' }),
+      screen.queryByRole('combobox', { name: 'ИИ-подсказки: manager' }),
     ).not.toBeInTheDocument(),
   )
 })

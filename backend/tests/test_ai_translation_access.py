@@ -16,6 +16,7 @@ from lexicona.infrastructure import dictionary, provider_limits, translation
 from lexicona.infrastructure.models import User
 from lexicona.infrastructure.provider_limits import ProviderLimits
 from tests.conftest import Client
+from tests.test_admin_words import operator as operator
 
 LOOKUP = "/api/dictionary/lookup"
 EXAMPLE = "/api/dictionary/example"
@@ -44,8 +45,124 @@ def response(content: dict[str, Any]) -> dict[str, Any]:
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(content)}}]}
 
 
-async def test_lookup_rechecks_grant_after_deepl_failure(
-    app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("global_setting", [False, True])
+async def test_regrant_does_not_restore_pending_example(
+    app: FastAPI,
+    operator: Client,
+    alice: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    global_setting: bool,
+) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    owner = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = "/api/admin/users"
+    if global_setting:
+        path += "/defaults/ai-translation"
+        field = "ai_translation_enabled"
+    else:
+        path += f"/{owner}/ai-translation"
+        field = "ai_translation_override"
+
+    async def toggle(value: bool) -> None:
+        result = await operator.patch(path, json={field: value})
+        assert result.status_code == 200
+
+    await toggle(True)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+
+    def generate(*_args: object) -> tuple[str, str]:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10)
+        return "An apple", "Яблоко"
+
+    monkeypatch.setattr(translation, "generate_example", generate)
+    task = asyncio.create_task(alice.post(EXAMPLE, json=BODY))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        await toggle(False)
+        await toggle(True)
+    finally:
+        release.set()
+        stale = await task
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": "ai_access_changed"}
+    fresh = await alice.post(EXAMPLE, json=BODY)
+    assert fresh.status_code == 200
+    assert fresh.json() == {"example_en": "An apple", "example_ru": "Яблоко"}
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "method", "draft", "expected"),
+    [
+        (
+            EXAMPLE,
+            "generate_example",
+            ("An apple", "Яблоко"),
+            {"example_en": "An apple", "example_ru": "Яблоко"},
+        ),
+        (IPA, "transcribe", "/æ/", {"transcription": "/æ/"}),
+        (
+            DRAFTS,
+            "generate_translations",
+            ["яблоко"],
+            {"provider": "openrouter", "translations": ["яблоко"]},
+        ),
+    ],
+)
+async def test_explicit_drafts_require_live_grant_before_admission_and_response(
+    app: FastAPI,
+    alice: Client,
+    bob: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    method: str,
+    draft: object,
+    expected: dict[str, Any],
+) -> None:
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    app.state.dictionary_provider_limits = ProviderLimits(calls_per_day=2)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    seen = []
+
+    def generate(*args: object) -> object:
+        seen.append(args[1])
+        if len(seen) == 2:
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
+        return draft
+
+    def assert_disabled(result: Any) -> None:
+        assert result.status_code == 403
+        assert result.json() == {"detail": "ai_translation_disabled"}
+        assert result.headers["cache-control"] == "no-store"
+
+    monkeypatch.setattr(translation, method, generate)
+    assert_disabled(await alice.post(endpoint, json=BODY))
+    await set_grant(app, "alice")
+    assert_disabled(await bob.post(endpoint, json=BODY))
+    allowed = await alice.post(endpoint, json=BODY)
+    assert allowed.status_code == 200 and allowed.json() == expected
+
+    task = asyncio.create_task(alice.post(endpoint, json=BODY))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        await set_grant(app, "alice", enabled=False)
+    finally:
+        release.set()
+        result = await task
+    assert_disabled(result)
+    # Denial still takes precedence once the provider's limit is reached.
+    assert_disabled(await alice.post(endpoint, json=BODY))
+    assert seen == ["apple", "apple"]
+
+
+@pytest.mark.parametrize("deepl_hit", [True, False])
+async def test_lookup_rechecks_grant_after_waiting_for_deepl(
+    app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deepl_hit: bool
 ) -> None:
     app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
     app.state.settings.deepl_api_key = SecretStr("fake")
@@ -61,6 +178,8 @@ async def test_lookup_rechecks_grant_after_deepl_failure(
         assert "deepl.com" in url
         loop.call_soon_threadsafe(started.set)
         assert release.wait(5)
+        if deepl_hit:
+            return {"translations": [{"text": "яблоко"}]}
         raise translation.TranslationError
 
     monkeypatch.setattr(translation, "_post", post)
@@ -71,9 +190,87 @@ async def test_lookup_rechecks_grant_after_deepl_failure(
     finally:
         release.set()
         result = await task
-    assert result.status_code == 503
-    assert result.json() == {"detail": "dictionary_unavailable"}
+    if deepl_hit:
+        assert result.status_code == 200
+        assert result.json()["machine_translation"] == {
+            "provider": "deepl",
+            "text": "яблоко",
+            "alternatives": [],
+            "transcription": None,
+        }
+    else:
+        assert result.status_code == 503
+        assert result.json() == {"detail": "dictionary_unavailable"}
     assert len(provider_calls) == 1
+
+
+@pytest.mark.parametrize("source", ["local", "deepl", "openrouter"])
+async def test_lookup_omits_disabled_or_revoked_ipa(
+    app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    empty_local = {"source": dictionary.SOURCE, "matches": [], "spelling_suggestions": ["apples"]}
+    monkeypatch.setattr(
+        dictionary,
+        "lookup",
+        lambda *_: local_result(with_ipa=False) if source == "local" else empty_local,
+    )
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    if source == "deepl":
+        app.state.settings.deepl_api_key = SecretStr("fake")
+        monkeypatch.setattr(
+            translation,
+            "translate_deepl",
+            lambda *_: translation.MachineTranslation("deepl", "яблоко"),
+        )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    seen = []
+
+    def combined(*_: object) -> translation.MachineTranslation:
+        seen.append("combined")
+        return translation.MachineTranslation("openrouter", "яблоко")
+
+    def transcribe(*_: object) -> str:
+        seen.append("ipa")
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return "/æ/"
+
+    def assert_without_ai(result: Any) -> None:
+        assert result.status_code == 200
+        payload = result.json()
+        assert payload["machine_transcription"] is None
+        if source == "local":
+            assert payload["matches"] == local_result(with_ipa=False)["matches"]
+            assert payload["machine_translation"] is None
+        else:
+            assert payload["spelling_suggestions"] == ["apples"]
+            if source == "deepl":
+                assert payload["machine_translation"] == {
+                    "provider": "deepl",
+                    "text": "яблоко",
+                    "alternatives": [],
+                    "transcription": None,
+                }
+            else:
+                assert payload["machine_translation"] is None
+
+    monkeypatch.setattr(translation, "translate_openrouter", combined)
+    monkeypatch.setattr(translation, "transcribe", transcribe)
+    assert_without_ai(await alice.post(LOOKUP, json=BODY))
+    assert seen == []
+
+    await set_grant(app, "alice")
+    task = asyncio.create_task(alice.post(LOOKUP, json=BODY))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        await set_grant(app, "alice", enabled=False)
+    finally:
+        release.set()
+        result = await task
+    assert_without_ai(result)
+    assert seen == (["combined", "ipa"] if source == "openrouter" else ["ipa"])
 
 
 @pytest.mark.parametrize("global_limit", [False, True])
@@ -122,6 +319,7 @@ async def test_provider_limits_are_shared_and_keep_local_lookup_available(
 async def test_provider_rolling_rate_charges_only_external_calls(
     app: FastAPI, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch, global_limit: bool
 ) -> None:
+    await set_grant(app, "alice", "bob")
     app.state.dictionary_provider_limits = ProviderLimits(
         calls_per_minute=1 if global_limit else 60, calls_per_account_per_minute=1
     )
@@ -142,6 +340,7 @@ async def test_provider_rolling_rate_charges_only_external_calls(
 async def test_daily_provider_limit_survives_minute_reset_and_expires_at_rolling_boundary(
     app: FastAPI, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await set_grant(app, "alice", "bob")
     now = 100.0
     monkeypatch.setattr(provider_limits, "monotonic", lambda: now)
     app.state.dictionary_provider_limits = ProviderLimits(calls_per_minute=1, calls_per_day=2)
@@ -168,30 +367,31 @@ async def test_daily_provider_limit_survives_minute_reset_and_expires_at_rolling
     assert len(seen) == 3
 
 
-@pytest.mark.parametrize("local_hit", [True, False])
+@pytest.mark.parametrize("source", ["local", "deepl", "openrouter"])
 async def test_shared_lookup_deadline_keeps_available_results_and_retains_worker_slot(
     app: FastAPI,
     alice: Client,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    local_hit: bool,
+    source: str,
 ) -> None:
+    await set_grant(app, "alice")
     app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
-    app.state.settings.deepl_api_key = SecretStr("fake")
     app.state.settings.openrouter_api_key = SecretStr("fake")
-    if local_hit:
+    if source == "local":
         monkeypatch.setattr(dictionary, "lookup", lambda *args: local_result(with_ipa=False))
+    elif source == "deepl":
+        app.state.settings.deepl_api_key = SecretStr("fake")
     release = threading.Event()
     started = asyncio.Event()
     loop = asyncio.get_running_loop()
-    calls = 0
+    deadlines = []
 
     @asynccontextmanager
     async def timeout_after_ipa_starts(deadline: float) -> AsyncIterator[None]:
-        nonlocal calls
-        calls += 1
+        deadlines.append(deadline)
         async with asyncio.timeout_at(deadline) as timeout:
-            if calls == (1 if local_hit else 2):
+            if len(deadlines) == (1 if source == "local" else 2):
                 # Expire the deadline at an observed point, not at a fixed
                 # elapsed time that includes SQLite and executor scheduling.
                 await started.wait()
@@ -208,10 +408,14 @@ async def test_shared_lookup_deadline_keeps_available_results_and_retains_worker
         ),
     )
 
-    def post(url: str, *_: object) -> Any:
+    def post(url: str, _headers: object, payload: dict[str, Any], *_: object) -> Any:
         if "deepl.com" in url:
-            assert not local_hit
+            assert source == "deepl"
             return {"translations": [{"text": "яблоко"}]}
+        required = payload["response_format"]["json_schema"]["schema"]["required"]
+        if "translations" in required:
+            assert source == "openrouter"
+            return response({"translations": ["яблоко"], "transcription_us": ""})
         loop.call_soon_threadsafe(started.set)
         assert release.wait(15)
         return response({"transcription_us": "/æ/"})
@@ -222,11 +426,19 @@ async def test_shared_lookup_deadline_keeps_available_results_and_retains_worker
         assert started.is_set()
         assert result.status_code == 200
         body = result.json()
-        if local_hit:
+        if source == "local":
             assert body["matches"] and body["machine_transcription"] is None
         else:
-            assert body["machine_translation"]["text"] == "яблоко"
-            assert body["machine_translation"]["transcription"] is None
+            assert body["machine_translation"] == {
+                "provider": source,
+                "text": "яблоко",
+                "alternatives": [],
+                "transcription": None,
+            }
+        if source == "openrouter":
+            # The simulated optional timeout must leave room for the final grant read.
+            translation_deadline, ipa_deadline = deadlines
+            assert ipa_deadline < translation_deadline
         assert (await alice.post(IPA, json=BODY)).status_code == 429
     finally:
         release.set()

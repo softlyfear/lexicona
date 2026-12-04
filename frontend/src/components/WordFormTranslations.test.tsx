@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { AiTranslationAccess } from '../aiTranslationAccess'
-import { api, ApiError, type GeneratedTranslations, type Word } from '../api'
+import { api, ApiError, type DictionaryLookup, type GeneratedTranslations, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
 import { WordForm } from './WordForm'
 
@@ -79,13 +79,99 @@ beforeEach(() => {
   })
 })
 
-it('hides the explicit AI control without a grant and keeps the other assistance controls', () => {
-  form(word, false)
+it('hides every AI generation control without a grant and keeps manual fields and lookup', () => {
+  form({ ...word, transcription: null }, false)
   expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Добавить пример' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Получить американскую транскрипцию (US)' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
+  expect(screen.getByRole('textbox', { name: 'Транскрипция' })).toBeEnabled()
   expect(api.generateTranslations).not.toHaveBeenCalled()
 })
+
+it('discards a pending example after revocation and preserves the existing example', async () => {
+  let resolve!: (value: { example_en: string; example_ru: string }) => void
+  const generate = vi.spyOn(api, 'generateExample').mockReturnValue(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
+  const { setEnabled } = form()
+  await userEvent.click(screen.getByRole('button', { name: 'Добавить пример' }))
+  expect(generate).toHaveBeenCalledOnce()
+  setEnabled(false)
+  await act(async () => resolve({ example_en: 'Late example.', example_ru: 'Поздний пример.' }))
+  expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
+  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+})
+
+it('a direct IPA access denial hides all AI controls without losing the draft', async () => {
+  vi.spyOn(api, 'generateTranscription').mockRejectedValue(
+    new ApiError(403, 'ai_translation_disabled'),
+  )
+  const { onDenied } = form({ ...word, transcription: null })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' }),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent('ИИ-подсказки недоступны')
+  expect(onDenied).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: 'Добавить пример' })).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Пример (EN)' })).toHaveValue('Example.')
+})
+
+it('discards a pending IPA draft after revocation', async () => {
+  let resolve!: (value: { transcription: string }) => void
+  const generate = vi.spyOn(api, 'generateTranscription').mockReturnValue(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
+  const { setEnabled } = form({ ...word, transcription: null })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Получить американскую транскрипцию (US)' }),
+  )
+  expect(generate).toHaveBeenCalledOnce()
+  setEnabled(false)
+  await act(async () => resolve({ transcription: '/late/' }))
+  expect(screen.getByRole('textbox', { name: 'Транскрипция' })).toHaveValue('')
+})
+
+it.each(['deepl', 'openrouter'] as const)(
+  'filters the late %s lookup after revocation without blocking non-AI suggestions',
+  async (provider) => {
+    let resolve!: (value: DictionaryLookup) => void
+    vi.spyOn(api, 'lookupDictionary').mockReturnValue(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+    const { setEnabled } = form({ ...word, transcription: null })
+    await userEvent.click(screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' }))
+    setEnabled(false)
+    await act(async () =>
+      resolve({
+        source: {
+          id: source,
+          title: 'Dictionary',
+          edition: '2025.11.23',
+          license: 'CC BY-SA 3.0',
+          license_url: 'https://example.com/license',
+          source_url: 'https://example.com/source',
+          credits: 'Credits',
+        },
+        matches: [],
+        machine_translation: { provider, text: 'тестовый перевод', transcription: '/late/' },
+      }),
+    )
+    const machine = screen.queryByRole('region', { name: 'Машинный перевод' })
+    if (provider === 'deepl') expect(machine).toBeVisible()
+    else expect(machine).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Транскрипция' })).toHaveValue('')
+  },
+)
 
 it('keeps the admin editor manual even if the actor can generate AI translations', () => {
   form(word, true, true)
