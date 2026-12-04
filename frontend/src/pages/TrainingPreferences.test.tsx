@@ -27,7 +27,13 @@ vi.mock('../api', async (original) => {
       finishTraining: () => Promise.resolve({ id: 's', status: 'finished', finished_at: '' }),
       listTags: vi.fn(),
       updateSettings: vi.fn(() =>
-        Promise.resolve({ id: 'u1', login: 'a', is_admin: false, difficulty: 'medium' as const }),
+        Promise.resolve({
+          id: 'u1',
+          login: 'a',
+          is_admin: false,
+          difficulty: 'medium' as const,
+          ai_translation_enabled: false,
+        }),
       ),
     },
   }
@@ -88,7 +94,13 @@ describe('сохранённые настройки тренировки', () =>
   })
 
   it('saves the pending training choice after same-account credentials rotate', async () => {
-    const user = { id: 'u1', login: 'a', is_admin: false, difficulty: 'medium' as const }
+    const user = {
+      id: 'u1',
+      login: 'a',
+      is_admin: false,
+      difficulty: 'medium' as const,
+      ai_translation_enabled: false,
+    }
     sessionStorage.clear()
     act(() => rememberSession({ user, csrf_token: 'before' }))
     try {
@@ -124,7 +136,15 @@ describe('сохранённые настройки тренировки', () =>
             <Routes>
               <Route
                 element={
-                  <Layout user={{ id: 'u1', login: 'a', is_admin: false, difficulty: 'medium' }} />
+                  <Layout
+                    user={{
+                      id: 'u1',
+                      login: 'a',
+                      is_admin: false,
+                      difficulty: 'medium',
+                      ai_translation_enabled: false,
+                    }}
+                  />
                 }
               >
                 <Route

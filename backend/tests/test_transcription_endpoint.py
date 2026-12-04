@@ -48,7 +48,8 @@ async def test_transcription_is_input_only_threaded_and_does_not_mutate_accounts
     before = await stored_data(app.state.db)
     app.state.settings.openrouter_api_key = SecretStr("test-secret")
     monkeypatch.setattr(dictionary, "lookup", unexpected)
-    monkeypatch.setattr(translation, "translate", unexpected)
+    monkeypatch.setattr(translation, "translate_deepl", unexpected)
+    monkeypatch.setattr(translation, "translate_openrouter", unexpected)
     caller_thread = threading.get_ident()
     calls = []
 

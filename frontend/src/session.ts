@@ -1,13 +1,13 @@
 import { QueryCache, QueryClient, MutationCache, useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { cancelSpeech } from './speech'
 import { ApiError, api, isCurrentApiError, setCsrfToken, type Session } from './api'
 import {
   clearOfflineSignedOut,
   markOfflineSignedOut,
+  offlineOptIn,
   offlineOwner,
   offlineSignedOut,
-  offlineStorageAvailable,
-  updateOffline,
   setOfflineOwner,
 } from './offlineStorage'
 
@@ -16,6 +16,7 @@ const EXPLICIT_LOGIN_KEY = 'require-explicit-login'
 let sessionRevision = 0
 let accountRevision = 0
 let adminRoleRevision = 0
+let aiAccessRevision = 0
 let authTail: Promise<void> = Promise.resolve()
 
 function requireExplicitLogin() {
@@ -37,22 +38,6 @@ export function requiresExplicitLogin() {
 function clearExplicitLogin() {
   sessionStorage.removeItem(EXPLICIT_LOGIN_KEY)
   clearOfflineSignedOut()
-}
-
-async function discardOtherOfflineAccount(ownerId: string, revision: number) {
-  if (!offlineStorageAvailable()) return
-  try {
-    await updateOffline((record) =>
-      revision === sessionRevision &&
-      offlineOwner() === ownerId &&
-      record &&
-      record.ownerId !== ownerId
-        ? null
-        : undefined,
-    )
-  } catch {
-    // The explicit account check still protects every use of offline storage.
-  }
 }
 
 function lockOfflineSession() {
@@ -122,6 +107,17 @@ function onError(error: unknown) {
     revokeLocalSession()
 }
 
+export function updateSessionAiAccess(revision: number, ownerId: string, enabled: boolean) {
+  if (!isCurrentSession(revision, ownerId)) return
+  aiAccessRevision += 1
+  void queryClient.cancelQueries({ queryKey: SESSION_KEY, exact: true })
+  queryClient.setQueryData<Session>(SESSION_KEY, (current) =>
+    current?.user.id === ownerId
+      ? { ...current, user: { ...current.user, ai_translation_enabled: enabled } }
+      : undefined,
+  )
+}
+
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({ onError }),
   mutationCache: new MutationCache({ onError }),
@@ -135,6 +131,7 @@ export const queryClient = new QueryClient({
 async function loadSession(): Promise<Session | null> {
   const revision = sessionRevision
   const roleRevision = adminRoleRevision
+  const accessRevision = aiAccessRevision
   const previousOwner = offlineOwner()
   if (requiresExplicitLogin()) return null
   if (!navigator.onLine) throw new DOMException('No network connection', 'NetworkError')
@@ -145,9 +142,6 @@ async function loadSession(): Promise<Session | null> {
     const currentOwner = offlineOwner()
     if (currentOwner !== previousOwner && currentOwner !== session.user.id) return null
     setOfflineOwner(session.user.id)
-    await discardOtherOfflineAccount(session.user.id, revision)
-    if (revision !== sessionRevision || requiresExplicitLogin())
-      return queryClient.getQueryData<Session | null>(SESSION_KEY) ?? null
     if (offlineOwner() && offlineOwner() !== session.user.id) return null
     const cached = queryClient.getQueryData<Session | null>(SESSION_KEY)
     if (roleRevision !== adminRoleRevision && cached?.user.id === session.user.id) {
@@ -156,12 +150,20 @@ async function loadSession(): Promise<Session | null> {
     }
     if (cached && cached.user.id !== session.user.id) accountRevision += 1
     setCsrfToken(session.csrf_token)
-    return session
+    return accessRevision !== aiAccessRevision && cached?.user.id === session.user.id
+      ? {
+          ...session,
+          user: {
+            ...session.user,
+            ai_translation_enabled: cached.user.ai_translation_enabled,
+          },
+        }
+      : session
   } catch (error) {
     if (revision !== sessionRevision || requiresExplicitLogin())
       return queryClient.getQueryData<Session | null>(SESSION_KEY) ?? null
     if (error instanceof ApiError && error.status === 401) {
-      if (offlineOwner() === previousOwner) lockOfflineSession()
+      if (previousOwner && offlineOwner() === previousOwner) lockOfflineSession()
       return null
     }
     throw error
@@ -169,16 +171,40 @@ async function loadSession(): Promise<Session | null> {
 }
 
 export function useSession() {
-  return useQuery({
+  const session = useQuery({
     queryKey: SESSION_KEY,
     queryFn: loadSession,
     staleTime: Infinity,
     networkMode: 'always',
   })
+  const ownerId = session.data?.user.id
+  const revision = getSessionRevision()
+  useEffect(() => {
+    if (!ownerId) return
+    let checking = false
+    const refresh = () => {
+      if (checking || document.hidden || !navigator.onLine || offlineOptIn(ownerId)) return
+      checking = true
+      // Offline-enabled accounts already revalidate during their sync pulse.
+      void verifyOfflineSession(revision, ownerId)
+        .catch(() => undefined)
+        .finally(() => {
+          checking = false
+        })
+    }
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [ownerId, revision])
+  return session
 }
 
 export async function verifyOfflineSession(revision: number, ownerId: string) {
   const roleRevision = adminRoleRevision
+  const accessRevision = aiAccessRevision
   try {
     const session = await api.me()
     if (!isCurrentSession(revision, ownerId)) return null
@@ -191,11 +217,21 @@ export async function verifyOfflineSession(revision: number, ownerId: string) {
     setCsrfToken(session.csrf_token)
     queryClient.setQueryData<Session | null>(SESSION_KEY, (current) =>
       current &&
-      (current.user.is_admin !== session.user.is_admin || current.csrf_token !== session.csrf_token)
+      (current.user.is_admin !== session.user.is_admin ||
+        (accessRevision === aiAccessRevision &&
+          current.user.ai_translation_enabled !== session.user.ai_translation_enabled) ||
+        current.csrf_token !== session.csrf_token)
         ? {
             ...current,
             csrf_token: session.csrf_token,
-            user: { ...current.user, is_admin: session.user.is_admin },
+            user: {
+              ...current.user,
+              is_admin: session.user.is_admin,
+              ai_translation_enabled:
+                accessRevision === aiAccessRevision
+                  ? session.user.ai_translation_enabled
+                  : current.user.ai_translation_enabled,
+            },
           }
         : undefined,
     )
@@ -269,7 +305,6 @@ export function loginSession(login: string, password: string): Promise<LoginResu
     }
     try {
       setOfflineOwner(session.user.id)
-      await discardOtherOfflineAccount(session.user.id, revision)
       if (revision !== sessionRevision || (offlineOwner() && offlineOwner() !== session.user.id)) {
         await cleanupSession(session)
         return { kind: 'stale' }

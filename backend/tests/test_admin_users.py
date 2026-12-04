@@ -1,20 +1,32 @@
 import asyncio
 from argparse import Namespace
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from pydantic import SecretStr
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from lexicona.cli import _run
-from lexicona.infrastructure.models import AdminAccountAudit, AuthSession, Tag, User
+from lexicona.infrastructure import translation
+from lexicona.infrastructure.models import (
+    AdminAccountAudit,
+    ApplicationSettings,
+    AuthSession,
+    Tag,
+    User,
+)
 from lexicona.infrastructure.security import hash_password_limited, verify_password_limited
-from lexicona.interfaces.http.deps import CurrentAuth
+from lexicona.interfaces.http.deps import Auth, CurrentAuth, Db
 from lexicona.interfaces.http.routers import admin as admin_router
 from lexicona.interfaces.http.routers import auth as auth_router
+from lexicona.main import create_app
 from tests.conftest import PASSWORD, Client, _client, add_word
 from tests.test_auth import SPEECH, TRAINING
+from tests.test_registration import _register
 
 PATH = "/api/admin/users"
 OPERATOR = "fixture_operator"
@@ -63,6 +75,8 @@ async def test_account_list_exposes_only_account_metadata(
             "display_name": "Member",
             "is_admin": False,
             "is_blocked": True,
+            "ai_translation_enabled": False,
+            "ai_translation_override": None,
             "difficulty": "medium",
         },
         {
@@ -71,6 +85,8 @@ async def test_account_list_exposes_only_account_metadata(
             "display_name": None,
             "is_admin": True,
             "is_blocked": False,
+            "ai_translation_enabled": False,
+            "ai_translation_override": None,
             "difficulty": "medium",
         },
     ]
@@ -114,6 +130,217 @@ async def test_patch_rejects_missing_account_and_all_admin_targets(
     assert (await admin.get(PATH)).status_code == 200
 
 
+async def test_ai_translation_grant_is_explicit_isolated_and_revocable(
+    app: FastAPI, admin: Client, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor = (await admin.get("/api/auth/me")).json()["user"]
+    target = (await alice.get("/api/auth/me")).json()["user"]
+    path = f"{PATH}/{target['id']}/ai-translation"
+    payload = {"ai_translation_override": True}
+    endpoint = "/api/dictionary/translations"
+    phrase = {"headword": "apple"}
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    seen = []
+
+    def generate(_settings: object, text: str) -> list[str]:
+        seen.append(text)
+        return ["яблоко"]
+
+    monkeypatch.setattr(translation, "generate_translations", generate)
+    for client in (admin, alice, bob):
+        forbidden = await client.post(endpoint, json=phrase)
+        assert forbidden.status_code == 403
+        assert forbidden.json() == {"detail": "ai_translation_disabled"}
+        assert forbidden.headers["cache-control"] == "no-store"
+    assert not actor["ai_translation_enabled"] and not target["ai_translation_enabled"]
+    assert seen == []
+
+    grant = await admin.patch(path, json=payload, headers={"Origin": "http://test"})
+    assert grant.status_code == 200 and grant.json()["ai_translation_enabled"] is True
+    assert grant.json()["ai_translation_override"] is True
+    assert grant.headers["cache-control"] == "no-store"
+    assert (await admin.patch(path, json=payload)).status_code == 200
+    assert (await alice.get("/api/auth/me")).json()["user"]["ai_translation_enabled"] is True
+    assert (await alice.login("alice"))["user"]["ai_translation_enabled"] is True
+    settings = await alice.put("/api/auth/settings", json={"difficulty": "hard"})
+    assert settings.status_code == 200 and settings.json()["ai_translation_enabled"] is True
+    assert (await alice.post(endpoint, json=phrase)).status_code == 200
+    assert (await bob.post(endpoint, json=phrase)).status_code == 403
+    assert (await admin.post(endpoint, json=phrase)).status_code == 403
+    assert seen == ["apple"]
+
+    revoked = await admin.patch(path, json={"ai_translation_override": False})
+    assert revoked.status_code == 200 and revoked.json()["ai_translation_enabled"] is False
+    assert (await alice.post(endpoint, json=phrase)).status_code == 403
+    assert seen == ["apple"]
+    own = await admin.patch(f"{PATH}/{actor['id']}/ai-translation", json=payload)
+    assert own.status_code == 200 and own.json()["ai_translation_enabled"] is True
+    assert (await admin.post(endpoint, json=phrase)).status_code == 200
+    async with app.state.db.sessions() as db:
+        rows = (
+            await db.scalars(select(AdminAccountAudit).order_by(AdminAccountAudit.created_at))
+        ).all()
+        assert [(row.actor_id, row.target_id, row.action) for row in rows] == [
+            (actor["id"], target["id"], "ai_translation_grant"),
+            (actor["id"], target["id"], "ai_translation_revoke"),
+            (actor["id"], actor["id"], "ai_translation_grant"),
+        ]
+
+
+async def test_global_ai_translation_default_keeps_overrides_and_new_users_inherit(
+    app: FastAPI,
+    admin: Client,
+    alice: Client,
+    bob: Client,
+    anon: Client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    default_path = f"{PATH}/defaults/ai-translation"
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    alice_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    bob_id = (await bob.get("/api/auth/me")).json()["user"]["id"]
+    alice_path = f"{PATH}/{alice_id}/ai-translation"
+    bob_path = f"{PATH}/{bob_id}/ai-translation"
+    app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    seen = []
+
+    def translate(*args: str) -> translation.MachineTranslation:
+        seen.append(args[2])
+        return translation.MachineTranslation("openrouter", "яблоко", transcription="/æ/")
+
+    monkeypatch.setattr(translation, "translate_openrouter", translate)
+    assert (await admin.get(default_path)).json() == {"ai_translation_enabled": False}
+    off = await admin.patch(alice_path, json={"ai_translation_override": False})
+    assert off.status_code == 200 and off.json()["ai_translation_override"] is False
+    on = await admin.patch(default_path, json={"ai_translation_enabled": True})
+    assert on.status_code == 200 and on.json() == {"ai_translation_enabled": True}
+    assert on.headers["cache-control"] == "no-store"
+    for client, expected in ((alice, 503), (bob, 200)):
+        lookup = await client.post("/api/dictionary/lookup", json={"headword": "apple"})
+        assert lookup.status_code == expected
+    assert seen == ["apple"]
+
+    assert (await _register(anon)).status_code == 201
+    newcomer = (await anon.login("new_user"))["user"]
+    assert newcomer["ai_translation_enabled"] is True
+    changed = await anon.post("/api/auth/change-password", json=PASSWORD_BODY)
+    assert changed.status_code == 200 and changed.json()["user"]["ai_translation_enabled"] is True
+    async with app.state.db.sessions() as db:
+        created = await db.get(User, newcomer["id"])
+        assert created is not None and created.ai_translation_override is None
+
+    forced = await admin.patch(bob_path, json={"ai_translation_override": True})
+    assert forced.status_code == 200 and forced.json()["ai_translation_override"] is True
+    default_off = await admin.patch(default_path, json={"ai_translation_enabled": False})
+    assert default_off.status_code == 200 and default_off.json()["ai_translation_enabled"] is False
+    by_id = {row["id"]: row for row in (await admin.get(PATH)).json()}
+    for user_id, override, enabled in (
+        (alice_id, False, False),
+        (bob_id, True, True),
+        (newcomer["id"], None, False),
+    ):
+        assert by_id[user_id]["ai_translation_override"] is override
+        assert by_id[user_id]["ai_translation_enabled"] is enabled
+    reset = await admin.patch(bob_path, json={"ai_translation_override": None})
+    assert reset.status_code == 200
+    assert reset.json()["ai_translation_override"] is None
+    assert reset.json()["ai_translation_enabled"] is False
+    assert (await bob.get("/api/auth/me")).json()["user"]["ai_translation_enabled"] is False
+
+    restarted = create_app(app.state.settings)
+    try:
+        async with _client(restarted) as client:
+            client.cookies.update(admin.cookies)
+            assert (await client.get(default_path)).json() == {"ai_translation_enabled": False}
+        async with restarted.state.db.sessions() as db:
+            defaults = await db.get(ApplicationSettings, 1)
+            assert defaults is not None and defaults.ai_translation_enabled is False
+            audit = await db.scalars(
+                select(AdminAccountAudit).order_by(AdminAccountAudit.created_at)
+            )
+            assert [(row.actor_id, row.target_id, row.action) for row in audit] == [
+                (actor_id, alice_id, "ai_translation_revoke"),
+                (actor_id, None, "ai_translation_default_on"),
+                (actor_id, bob_id, "ai_translation_grant"),
+                (actor_id, None, "ai_translation_default_off"),
+                (actor_id, bob_id, "ai_translation_inherit"),
+            ]
+    finally:
+        await restarted.state.db.dispose()
+
+
+async def test_global_ai_translation_default_requires_admin_csrf_origin_and_strict_bool(
+    admin: Client, alice: Client, anon: Client
+) -> None:
+    path = f"{PATH}/defaults/ai-translation"
+    payload = {"ai_translation_enabled": True}
+    for client, status in ((anon, 401), (alice, 403)):
+        assert (await client.get(path)).status_code == status
+        assert (await client.patch(path, json=payload)).status_code == status
+    admin.headers.pop("X-CSRF-Token")
+    for headers in ({}, {"X-CSRF-Token": admin.csrf, "Origin": "https://example.com"}):
+        assert (await admin.patch(path, json=payload, headers=headers)).status_code == 403
+    admin.headers["X-CSRF-Token"] = admin.csrf
+    for invalid in (
+        {},
+        {"ai_translation_enabled": "true"},
+        {"ai_translation_enabled": 1},
+        {"ai_translation_enabled": None},
+        {**payload, "ai_translation_override": None},
+    ):
+        assert (await admin.patch(path, json=invalid)).status_code == 422
+    assert (await admin.get(path)).json() == {"ai_translation_enabled": False}
+
+
+async def test_ai_translation_patch_requires_live_admin_csrf_origin_and_strict_bool(
+    app: FastAPI, admin: Client, alice: Client, anon: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor_id = (await admin.get("/api/auth/me")).json()["user"]["id"]
+    target_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    path = f"{PATH}/{target_id}/ai-translation"
+    payload = {"ai_translation_override": True}
+    assert (await anon.patch(path, json=payload)).status_code == 401
+    assert (await alice.patch(path, json=payload)).status_code == 403
+    assert (await admin.patch(f"{PATH}/missing/ai-translation", json=payload)).status_code == 404
+    admin.headers.pop("X-CSRF-Token")
+    for headers in ({}, {"X-CSRF-Token": admin.csrf, "Origin": "https://example.com"}):
+        result = await admin.patch(path, json=payload, headers=headers)
+        assert result.status_code == 403 and result.json() == {"detail": "csrf_failed"}
+    admin.headers["X-CSRF-Token"] = admin.csrf
+    for invalid in (
+        {},
+        {"ai_translation_override": "true"},
+        {"ai_translation_override": 1},
+        {"ai_translation_enabled": True},
+        {**payload, "user_id": target_id},
+    ):
+        assert (await admin.patch(path, json=invalid)).status_code == 422
+    assert (await alice.put("/api/auth/settings", json=payload)).status_code == 422
+
+    # Demotion just before acquiring the writer lock; preflight alone still sees admin.
+    original_begin = admin_router._account_write
+
+    @asynccontextmanager
+    async def demote_before_write(request: Request, db: Db) -> AsyncIterator[Auth]:
+        async with app.state.db.sessions() as other:
+            await other.execute(update(User).where(User.id == actor_id).values(is_admin=False))
+            await other.commit()
+        async with original_begin(request, db) as auth:
+            yield auth
+
+    monkeypatch.setattr(admin_router, "_account_write", demote_before_write)
+    result = await admin.patch(path, json=payload)
+    assert result.status_code == 403 and result.json() == {"detail": "admin_required"}
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(AdminAccountAudit.id)) is None
+        assert (
+            await db.scalar(select(User.ai_translation_override).where(User.id == target_id))
+            is None
+        )
+
+
 async def test_block_revokes_all_sessions_without_removing_data(
     app: FastAPI, admin: Client, alice: Client
 ) -> None:
@@ -133,6 +360,8 @@ async def test_block_revokes_all_sessions_without_removing_data(
             "display_name": None,
             "is_admin": False,
             "is_blocked": True,
+            "ai_translation_enabled": False,
+            "ai_translation_override": None,
             "difficulty": "medium",
         }
         for client in (alice, other_session):

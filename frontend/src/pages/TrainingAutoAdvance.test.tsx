@@ -119,6 +119,7 @@ beforeEach(() => {
     summaryFixture({ answered: 1 }, { correct: 1, accuracy_percent: 100 }),
   )
   vi.mocked(api.getWord).mockResolvedValue({
+    edit_revision: 1,
     id: 'w0',
     headword: 'cat',
     translations: ['кот'],

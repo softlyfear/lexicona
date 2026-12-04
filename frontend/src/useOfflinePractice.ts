@@ -112,7 +112,7 @@ export function useOfflinePractice(
     let version = 0
     const refresh = () => {
       const current = ++version
-      void readOffline()
+      void readOffline(ownerId ?? startupOwner)
         .then((stored) => {
           if (active && version === current) setRecord(stored ?? null)
         })
@@ -189,16 +189,17 @@ export function useOfflinePractice(
         isCurrentSession(revision, ownerId)
       try {
         if (ownerId && !offlineOptIn(ownerId)) {
-          const stored = await readOffline()
+          const stored = await readOffline(ownerId)
           if (!allowed()) return
           const pending = stored?.ownerId === ownerId && pendingOffline(stored) > 0
+          const needsRetirement = Boolean(stored?.pack || stored?.retirements?.length)
           if (
             !pending &&
             stored?.ownerId === ownerId &&
             (stored.pack || stored.preparedAt || stored.nextKey)
           )
             await clearUnusedOffline(ownerId, allowed)
-          if (!pending && !offlineOptIn(ownerId)) {
+          if (!pending && !needsRetirement && !offlineOptIn(ownerId)) {
             if (!allowed()) return
             if (navigator.onLine) setStatus('ready')
             else disconnected()
@@ -392,7 +393,7 @@ export function useOfflinePractice(
             offlineOwner() === startupOwner &&
             !requiresExplicitLogin(),
     )
-    const stored = await readOffline()
+    const stored = await readOffline(readyPack.ownerId)
     if (revision === getSessionRevision() && stored?.ownerId === readyPack.ownerId)
       setRecord(stored)
   }

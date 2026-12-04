@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { api, errorMessage, type Word, type WordInput } from '../api'
+import { isWordEditConflict } from '../wordEdit'
 import { WordForm } from './WordForm'
 import ui from './ui.module.css'
 import css from '../pages/pages.module.css'
@@ -30,20 +32,35 @@ export function EditWordButton({
   )
 }
 
-export function TrainingWordEditor({
-  wordId,
-  onClose,
-  onSaved,
-}: {
+type EditorProps = {
   wordId: string
   onClose: () => void
   onSaved: (before: Word, saved: Word) => void
-}) {
+}
+
+export function TrainingWordEditor(props: EditorProps) {
+  return <TrainingWordDraft key={props.wordId} {...props} />
+}
+
+function TrainingWordDraft({ wordId, onClose, onSaved }: EditorProps) {
   const queryClient = useQueryClient()
   const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
-  const word = useQuery({ queryKey: ['word', wordId], queryFn: () => api.getWord(wordId) })
+  const word = useQuery({
+    queryKey: ['word', wordId],
+    queryFn: () => api.getWord(wordId),
+    refetchOnMount: 'always',
+  })
+  const [snapshot, setSnapshot] = useState<Word>()
+  if (!snapshot && word.isFetchedAfterMount && word.isSuccess) setSnapshot(word.data)
   const save = useMutation({
-    mutationFn: (input: WordInput) => api.updateWord(wordId, input),
+    mutationFn: ({ input, before }: { input: WordInput; before: Word }) =>
+      api.updateWord(before.id, input, before.edit_revision),
+    onError: (error) => {
+      if (isWordEditConflict(error)) {
+        void queryClient.invalidateQueries({ queryKey: ['words'] })
+        void queryClient.invalidateQueries({ queryKey: ['word', wordId] })
+      }
+    },
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['words'] }),
@@ -51,17 +68,15 @@ export function TrainingWordEditor({
         queryClient.invalidateQueries({ queryKey: ['word', wordId] }),
       ]),
   })
-  const loaded = word.data
-
   return (
     <section className={css.stack}>
       <h1 className={css.title}>Редактировать слово</h1>
-      {word.isPending && (
+      {!snapshot && !word.isError && (
         <p role="status" className={ui.muted}>
           Загружаем слово…
         </p>
       )}
-      {word.isError && (
+      {!snapshot && word.isError && (
         <>
           <p role="alert" className={ui.error}>
             {errorMessage(word.error)}
@@ -73,13 +88,18 @@ export function TrainingWordEditor({
           </div>
         </>
       )}
-      {loaded && (
+      {snapshot && (
         <WordForm
-          key={loaded.id}
-          word={loaded}
+          word={snapshot}
           pending={save.isPending}
+          saveBlocked={isWordEditConflict(save.error)}
           error={save.isError ? errorMessage(save.error) : null}
-          onSubmit={(input) => save.mutate(input, { onSuccess: (saved) => onSaved(loaded, saved) })}
+          onSubmit={(input) =>
+            save.mutate(
+              { input, before: snapshot },
+              { onSuccess: (saved) => onSaved(snapshot, saved) },
+            )
+          }
           onCancel={onClose}
           availableTags={tags.data ?? []}
           tagsLoading={tags.isLoading}

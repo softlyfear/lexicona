@@ -133,6 +133,7 @@ class WordIn(BaseModel):
 
 class WordOut(BaseModel):
     id: str
+    edit_revision: int
     tags: list[TagOut]
     headword: str
     source_refs: list[SourceRef]
@@ -152,6 +153,7 @@ class WordOut(BaseModel):
     def of(cls, word: Word, tags: list[TagOut]) -> WordOut:
         return cls(
             id=word.id,
+            edit_revision=word.edit_revision,
             tags=tags,
             headword=word.headword,
             source_refs=word.source_refs or [],

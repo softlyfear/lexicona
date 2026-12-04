@@ -1,7 +1,18 @@
-from sqlalchemy import select, text
+from sqlalchemy import false, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lexicona.infrastructure.models import User
+from lexicona.infrastructure.models import ApplicationSettings, User
+
+AI_TRANSLATION_DEFAULT = select(ApplicationSettings.ai_translation_enabled).where(
+    ApplicationSettings.id == 1
+)
+AI_TRANSLATION_ENABLED = func.coalesce(
+    User.ai_translation_override, AI_TRANSLATION_DEFAULT.scalar_subquery(), false()
+).label("ai_translation_enabled")
+
+
+async def ai_translation_enabled(db: AsyncSession, user_id: str) -> bool:
+    return bool(await db.scalar(select(AI_TRANSLATION_ENABLED).where(User.id == user_id)))
 
 
 async def lookup_login(db: AsyncSession, login: str) -> User | None:

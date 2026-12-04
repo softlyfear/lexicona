@@ -3,14 +3,15 @@ import { useRef, useState, type MouseEvent } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
+import { updateSessionAiAccess } from '../session'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
 import { AdminPreferencesEditor } from './AdminPreferencesEditor'
 import { PasswordEditor, ProfileEditor } from './AdminUserEditors'
 import admin from './AdminUsersPage.module.css'
 import css from './pages.module.css'
 
-type Operation = 'profile' | 'password' | 'block'
-type EditorKind = Exclude<Operation, 'block'> | 'preferences'
+type Operation = 'profile' | 'password' | 'block' | 'ai-translation' | 'ai-default'
+type EditorKind = 'profile' | 'password' | 'preferences'
 type Editor = { kind: EditorKind; id: string; trigger: HTMLButtonElement }
 type FailedNotice = { kind: 'error'; text: string; reload?: 'stale' | 'unknown' | 'forbidden' }
 type Notice = { kind: 'success'; text: string } | FailedNotice
@@ -72,6 +73,17 @@ export function AdminUsersPage() {
     refetchInterval: pending ? false : ADMIN_REVALIDATE_MS,
     refetchOnWindowFocus: () => !locked.current,
   })
+  const defaultKey = [...scope.key, 'ai-default']
+  const defaults = useQuery({
+    queryKey: defaultKey,
+    queryFn: ({ signal }) => scope.run(() => api.getAdminAiTranslationDefault(signal), signal),
+    gcTime: 0,
+    networkMode: 'always',
+    retry: false,
+    refetchOnReconnect: false,
+    refetchInterval: pending ? false : ADMIN_REVALIDATE_MS,
+    refetchOnWindowFocus: () => !locked.current,
+  })
   const reload = notice?.kind === 'error' ? notice.reload : undefined
   const busy = pending || users.isFetching || Boolean(reload)
 
@@ -87,10 +99,56 @@ export function AdminUsersPage() {
     setNotice(undefined)
   }
 
+  function updateActorGrant(enabled: boolean) {
+    if (!scope.current()) return
+    updateSessionAiAccess(actor.revision, actor.userId, enabled)
+  }
+
+  async function setDefault(enabled: boolean) {
+    if (busy || defaults.isFetching || locked.current || !scope.current()) return
+    locked.current = true
+    setPending(true)
+    setNotice(undefined)
+    try {
+      const saved = await scope.run(() => api.setAdminAiTranslationDefault(enabled))
+      if (!scope.current()) return
+      void queryClient.cancelQueries({ queryKey: scope.key, exact: true })
+      void queryClient.cancelQueries({ queryKey: defaultKey, exact: true })
+      queryClient.setQueryData(defaultKey, saved)
+      queryClient.setQueryData<AdminUser[]>(scope.key, (current) =>
+        current?.map((row) =>
+          row.ai_translation_override === null
+            ? { ...row, ai_translation_enabled: saved.ai_translation_enabled }
+            : row,
+        ),
+      )
+      const own = users.data?.find((row) => row.id === actor.userId)
+      if (own) updateActorGrant(own.ai_translation_override ?? saved.ai_translation_enabled)
+      const refreshed = await users.refetch({ cancelRefetch: true })
+      if (!scope.current()) return
+      const refreshedActor = refreshed.isSuccess
+        ? refreshed.data.find((row) => row.id === actor.userId)
+        : undefined
+      if (refreshedActor) updateActorGrant(refreshedActor.ai_translation_enabled)
+      void queryClient.invalidateQueries({ queryKey: ['session'], exact: true })
+      if (refreshed.isSuccess)
+        setNotice({ kind: 'success', text: 'Настройка по умолчанию сохранена.' })
+    } catch (error) {
+      if (scope.current()) setNotice(failure('ai-default', error))
+    } finally {
+      locked.current = false
+      if (scope.current()) setPending(false)
+    }
+  }
+
   // Keep write arguments, especially passwords, out of the mutation cache.
   function submit(operation: Operation, user: AdminUser, request: () => Promise<AdminUser | void>) {
     if (busy || locked.current || !scope.current()) return false
-    if (operation !== 'profile' && (user.is_admin || user.id === actor.userId)) return false
+    if (
+      (operation === 'block' || operation === 'password') &&
+      (user.is_admin || user.id === actor.userId)
+    )
+      return false
     locked.current = true
     setPending(true)
     setNotice(undefined)
@@ -104,22 +162,28 @@ export function AdminUsersPage() {
             current?.map((row) => (row.id === updated.id ? updated : row)),
           )
           if (updated.id === actor.userId) {
-            queryClient.setQueryData<Session>(['session'], (current) =>
-              current?.user.id === updated.id
-                ? { ...current, user: { ...current.user, difficulty: updated.difficulty } }
-                : undefined,
-            )
+            if (operation === 'ai-translation') updateActorGrant(updated.ai_translation_enabled)
+            else
+              queryClient.setQueryData<Session>(['session'], (current) =>
+                current?.user.id === updated.id
+                  ? { ...current, user: { ...current.user, difficulty: updated.difficulty } }
+                  : undefined,
+              )
           }
         }
-        if (operation !== 'block') closeEditor()
+        if (operation === 'profile' || operation === 'password') closeEditor()
         const result =
           operation === 'password'
             ? 'пароль изменён, прежние сеансы завершены'
             : operation === 'profile'
               ? 'профиль сохранён'
-              : updated && updated.is_blocked
-                ? 'аккаунт заблокирован'
-                : 'вход снова доступен'
+              : operation === 'ai-translation'
+                ? updated && updated.ai_translation_enabled
+                  ? 'переводы ИИ включены'
+                  : 'переводы ИИ отключены'
+                : updated && updated.is_blocked
+                  ? 'аккаунт заблокирован'
+                  : 'вход снова доступен'
         setNotice({ kind: 'success', text: `«${user.login}»: ${result}.` })
       } catch (error) {
         if (!scope.current()) return
@@ -135,8 +199,11 @@ export function AdminUsersPage() {
   }
 
   async function refresh() {
-    const result = await users.refetch({ cancelRefetch: false })
-    if (result.isSuccess && scope.current()) setNotice(undefined)
+    const [result, setting] = await Promise.all([
+      users.refetch({ cancelRefetch: false }),
+      defaults.refetch({ cancelRefetch: false }),
+    ])
+    if (result.isSuccess && setting.isSuccess && scope.current()) setNotice(undefined)
   }
 
   const listError = users.error
@@ -173,6 +240,36 @@ export function AdminUsersPage() {
         </div>
       )}
       {showList && users.data?.length === 0 && <p>Нет пользователей.</p>}
+      {showList && defaults.isSuccess && (
+        <div>
+          <button
+            type="button"
+            className={ui.button}
+            aria-label="Переводы ИИ по умолчанию"
+            aria-pressed={defaults.data.ai_translation_enabled}
+            aria-disabled={busy || defaults.isFetching}
+            onClick={() => void setDefault(!defaults.data.ai_translation_enabled)}
+          >
+            Переводы ИИ по умолчанию: {defaults.data.ai_translation_enabled ? 'вкл.' : 'выкл.'}
+          </button>
+        </div>
+      )}
+      {showList && defaults.isPending && <p role="status">Загружаем настройку по умолчанию…</p>}
+      {showList && defaults.isError && (
+        <div>
+          <p role="alert" className={ui.error}>
+            Не удалось загрузить настройку по умолчанию. {errorMessage(defaults.error)}
+          </p>
+          <button
+            type="button"
+            className={ui.button}
+            disabled={busy || defaults.isFetching}
+            onClick={() => void defaults.refetch()}
+          >
+            Повторить загрузку настройки
+          </button>
+        </div>
+      )}
       {showList && !!users.data?.length && (
         <ul className={admin.users} role="list">
           {users.data.map((user) => {
@@ -211,6 +308,44 @@ export function AdminUsersPage() {
                   >
                     Настройки
                   </button>
+                  <label className={ui.field}>
+                    <span className={ui.label}>Переводы ИИ</span>
+                    <select
+                      className={ui.input}
+                      aria-label={`Переводы ИИ: ${user.login}`}
+                      aria-describedby={
+                        user.ai_translation_override === null
+                          ? `ai-effective-${user.id}`
+                          : undefined
+                      }
+                      disabled={busy}
+                      value={
+                        user.ai_translation_override === null
+                          ? 'inherit'
+                          : user.ai_translation_override
+                            ? 'on'
+                            : 'off'
+                      }
+                      onChange={(event) => {
+                        const value = event.currentTarget.value
+                        submit('ai-translation', user, () =>
+                          api.setAdminUserAiTranslation(
+                            user.id,
+                            value === 'inherit' ? null : value === 'on',
+                          ),
+                        )
+                      }}
+                    >
+                      <option value="inherit">По умолчанию</option>
+                      <option value="on">Включено</option>
+                      <option value="off">Выключено</option>
+                    </select>
+                    {user.ai_translation_override === null && (
+                      <small id={`ai-effective-${user.id}`} className={ui.muted}>
+                        {user.ai_translation_enabled ? 'Сейчас включено' : 'Сейчас выключено'}
+                      </small>
+                    )}
+                  </label>
                   {regular && (
                     <>
                       <button

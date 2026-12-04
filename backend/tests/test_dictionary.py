@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 
 from lexicona.infrastructure import dictionary, translation
 from tests.conftest import Client, add_word
+from tests.test_ai_translation_access import set_grant
 from tests.test_words import set_progress
 
 TEI = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -214,15 +216,13 @@ async def test_broken_index_does_not_call_the_machine_provider(
     app.state.settings.dictionary_path = path
     calls: list[str] = []
 
-    def fake_translate(
-        _settings: object, headword: str, dialect: translation.Dialect
-    ) -> translation.MachineTranslation:
-        calls.append(headword)
-        return translation.MachineTranslation("openrouter", "яблоко")
+    app.state.settings.deepl_api_key = SecretStr("fake")
 
-    monkeypatch.setattr(
-        "lexicona.interfaces.http.routers.dictionary.translation.translate", fake_translate
-    )
+    def fake_translate(_key: str, headword: str) -> translation.MachineTranslation:
+        calls.append(headword)
+        return translation.MachineTranslation("deepl", "яблоко")
+
+    monkeypatch.setattr(translation, "translate_deepl", fake_translate)
     response = await alice.post("/api/dictionary/lookup", json={"headword": "apple"})
     assert response.status_code == 503
     assert calls == []
@@ -232,17 +232,17 @@ async def test_missing_index_keeps_the_machine_fallback(
     app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app.state.settings.dictionary_path = tmp_path / "missing.sqlite3"
+    app.state.settings.openrouter_api_key = SecretStr("fake")
+    await set_grant(app, "alice")
     calls: list[str] = []
 
     def fake_translate(
-        _settings: object, headword: str, dialect: translation.Dialect
+        _key: str, _model: str, headword: str, dialect: translation.Dialect
     ) -> translation.MachineTranslation:
         calls.append(headword)
         return translation.MachineTranslation("openrouter", "яблоко")
 
-    monkeypatch.setattr(
-        "lexicona.interfaces.http.routers.dictionary.translation.translate", fake_translate
-    )
+    monkeypatch.setattr(translation, "translate_openrouter", fake_translate)
     response = await alice.post("/api/dictionary/lookup", json={"headword": "apple"})
     assert response.status_code == 200
     assert response.json()["machine_translation"]["text"] == "яблоко"

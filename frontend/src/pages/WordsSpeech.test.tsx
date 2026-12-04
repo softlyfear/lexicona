@@ -13,6 +13,7 @@ vi.mock('../api', async (original) => {
 })
 
 const word: Word = {
+  edit_revision: 1,
   id: '1',
   headword: 'cat',
   translations: ['кот'],

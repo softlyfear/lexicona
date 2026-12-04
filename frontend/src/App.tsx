@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { AiTranslationAccess } from './aiTranslationAccess'
 import { errorMessage, getApiSessionGeneration } from './api'
 import { Layout } from './components/Layout'
 import ui from './components/ui.module.css'
@@ -16,7 +17,13 @@ import { SoundsPage } from './pages/SoundsPage'
 import { StatisticsPage } from './pages/StatisticsPage'
 import { TrainingPage } from './pages/TrainingPage'
 import { WordsPage } from './pages/WordsPage'
-import { getSessionRevision, requiresExplicitLogin, useSession } from './session'
+import {
+  getSessionRevision,
+  queryClient,
+  requiresExplicitLogin,
+  updateSessionAiAccess,
+  useSession,
+} from './session'
 import { useOfflinePractice } from './useOfflinePractice'
 
 export function App() {
@@ -42,7 +49,7 @@ export function App() {
         <p role="status">Открываем Lexicona…</p>
       </main>
     )
-  if (session.isError && !offlinePage)
+  if (session.isError && !session.data && !offlinePage)
     return (
       <div style={{ padding: '1rem' }}>
         <p className={ui.error} role="alert">
@@ -56,8 +63,20 @@ export function App() {
   if (!session.data) return <LoginPage />
 
   const { user } = session.data
+  const revision = getSessionRevision()
+  const generation = getApiSessionGeneration()
+
+  function onAiDenied() {
+    if (generation !== getApiSessionGeneration()) return
+    // Discard any session read started before the authoritative denial.
+    updateSessionAiAccess(revision, user.id, false)
+    if (navigator.onLine) void queryClient.invalidateQueries({ queryKey: ['session'], exact: true })
+  }
+
   return (
-    <>
+    <AiTranslationAccess.Provider
+      value={{ enabled: user.ai_translation_enabled === true, onDenied: onAiDenied }}
+    >
       <div hidden={Boolean(offlinePage)}>
         {/* A different account gets a fresh tree with no leftover component state. */}
         <BrowserRouter key={user.id}>
@@ -113,6 +132,6 @@ export function App() {
         </BrowserRouter>
       </div>
       {offlinePage}
-    </>
+    </AiTranslationAccess.Provider>
   )
 }

@@ -21,7 +21,13 @@ import { getSessionRevision, queryClient, rememberSession, verifyOfflineSession 
 vi.mock('./pages/WordsPage', () => ({ WordsPage: () => <h1>Словарь</h1> }))
 
 const actor: Session = {
-  user: { id: 'manager', login: 'manager', difficulty: 'medium', is_admin: true },
+  user: {
+    id: 'manager',
+    login: 'manager',
+    difficulty: 'medium',
+    is_admin: true,
+    ai_translation_enabled: false,
+  },
   csrf_token: 'manager-csrf',
 }
 const accounts: AdminUser[] = [
@@ -32,6 +38,8 @@ const accounts: AdminUser[] = [
     difficulty: 'medium',
     is_admin: true,
     is_blocked: false,
+    ai_translation_enabled: false,
+    ai_translation_override: null,
   },
   {
     id: 'one',
@@ -40,6 +48,8 @@ const accounts: AdminUser[] = [
     difficulty: 'medium',
     is_admin: false,
     is_blocked: true,
+    ai_translation_enabled: false,
+    ai_translation_override: null,
   },
   {
     id: 'two',
@@ -48,6 +58,8 @@ const accounts: AdminUser[] = [
     difficulty: 'medium',
     is_admin: false,
     is_blocked: false,
+    ai_translation_enabled: false,
+    ai_translation_override: null,
   },
 ]
 const first: AdminWord = {
@@ -136,6 +148,7 @@ beforeEach(() => {
   online = true
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue(accounts)
+  vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
   vi.spyOn(api, 'listAdminTags').mockResolvedValue([tag])
   vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
@@ -324,6 +337,21 @@ it('creates manually with target-only tags and reports the server duplicate with
     expect.objectContaining({ headword: 'ledger', translations: ['реестр'], tags: [tag.name] }),
   )
   for (const call of personal) expect(call).not.toHaveBeenCalled()
+})
+
+it('keeps another account editor manual even with the actor AI grant', async () => {
+  rememberSession({ ...actor, user: { ...actor.user, ai_translation_enabled: true } })
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
+  const generate = vi.spyOn(api, 'generateTranslations')
+  mountApp()
+  await selectTarget()
+  await edit()
+  const draft = screen.getByRole('textbox', { name: /Переводы/ })
+  expect(screen.queryByRole('button', { name: 'Заполнить с помощью ИИ' })).not.toBeInTheDocument()
+  expect(draft).toBeEnabled()
+  expect(draft).toHaveValue('реестр')
+  expect(generate).not.toHaveBeenCalled()
 })
 
 it('retries a failed target read explicitly and signs out after a live session denial', async () => {

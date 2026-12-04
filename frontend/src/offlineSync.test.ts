@@ -10,6 +10,7 @@ import { updateOffline, type OfflineRecord } from './offlineStorage'
 import { discardOfflineForSignOut, recordOfflineAnswer, syncOffline } from './offlineSync'
 
 let stored: OfflineRecord
+let bobRecord: OfflineRecord | undefined
 let optIn: string | null
 const optionListeners = new Set<() => void>()
 
@@ -22,11 +23,15 @@ vi.mock('./offlineStorage', () => ({
     return () => optionListeners.delete(listener)
   },
   clearOfflineDiscard: vi.fn(),
-  readOffline: async () => structuredClone(stored),
+  readOffline: async (ownerId: string) => structuredClone(ownerId === 'alice' ? stored : bobRecord),
   updateOffline: vi.fn(
-    async (update: (value: OfflineRecord) => OfflineRecord | null | undefined) => {
-      const next = update(structuredClone(stored))
-      if (next) stored = next
+    async (
+      update: (value: OfflineRecord | undefined) => OfflineRecord | null | undefined,
+      ownerId: string,
+    ) => {
+      const next = update(structuredClone(ownerId === 'alice' ? stored : bobRecord))
+      if (ownerId === 'alice' && next) stored = next
+      if (ownerId === 'bob' && next !== undefined) bobRecord = next ?? undefined
     },
   ),
 }))
@@ -80,6 +85,7 @@ describe('offline exercise size', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2027-06-01T12:00:00Z'))
     optIn = 'initial-opt-in'
+    bobRecord = undefined
     stored = {
       ownerId: 'alice',
       key: 'current-key',
@@ -94,6 +100,26 @@ describe('offline exercise size', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it('prepares for the second account without dropping or sending the first account queue', async () => {
+    stored.attempts = [{ itemId: 'item-1', text: 'paper', result: 'pending' }]
+    vi.spyOn(api, 'offlineExercisePack').mockResolvedValue(null)
+    const answer = vi.spyOn(api, 'answerText').mockResolvedValue({
+      outcome: 'answered',
+      correct: true,
+      submitted_text: 'paper',
+      expected_answers: ['paper'],
+      progress: 5,
+      delta: 5,
+    })
+    await syncOffline('bob', 10, () => true, vi.fn())
+    expect(bobRecord).toMatchObject({ ownerId: 'bob', attempts: [] })
+    expect(stored.attempts[0]?.result).toBe('pending')
+    expect(answer).not.toHaveBeenCalled()
+    await sync(10)
+    await sync(10)
+    expect(answer).toHaveBeenCalledExactlyOnceWith('item-1', 'paper')
   })
 
   it('asks to delete queued answers before opening the IndexedDB transaction', async () => {
@@ -282,18 +308,39 @@ describe('offline exercise size', () => {
   })
 
   it('keeps an answer queued if another tab starts the old package during preparation', async () => {
-    vi.spyOn(api, 'offlineExercisePack').mockImplementationOnce(async () => {
+    const retire = vi.spyOn(api, 'retireOfflinePack').mockResolvedValue(undefined)
+    const prepare = vi.spyOn(api, 'offlineExercisePack').mockImplementationOnce(async () => {
       stored.attempts.push({ itemId: 'item-1', text: 'бумага', result: 'pending' })
       return pack('new-pack', 'all')
     })
 
     await sync('all')
 
+    expect(retire).toHaveBeenCalledExactlyOnceWith(prepare.mock.calls[0]?.[0], 3)
     expect(stored).toMatchObject({
       pack: { id: 'current-pack' },
       nextKey: null,
       attempts: [{ itemId: 'item-1', text: 'бумага', result: 'pending' }],
     })
+  })
+
+  it('queues retirement only after swapping an unused package and retries without losing it', async () => {
+    vi.spyOn(api, 'offlineExercisePack').mockResolvedValue(pack('fresh', 20))
+    const retire = vi
+      .spyOn(api, 'retireOfflinePack')
+      .mockImplementationOnce(async () => {
+        expect(stored.pack?.id).toBe('fresh')
+        throw new TypeError('network temporarily unavailable')
+      })
+      .mockResolvedValueOnce(undefined)
+    await sync(20)
+    expect(stored.retirements).toEqual([{ key: 'current-key', version: 3 }])
+    await sync(20)
+    expect(retire.mock.calls).toEqual([
+      ['current-key', 3],
+      ['current-key', 3],
+    ])
+    expect(stored.retirements).toEqual([])
   })
 
   it('clears a legacy package without preparing another one when the option is off', async () => {
