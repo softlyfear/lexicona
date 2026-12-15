@@ -7,6 +7,7 @@ import { AdminAccountSelection } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { AdminTagMembershipPanel } from './AdminTagMembershipPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
+import rows from './AdminUsersPage.module.css'
 import css from './pages.module.css'
 
 type Editor = { kind: 'create' } | { kind: 'rename' | 'delete'; snapshot: Tag }
@@ -124,11 +125,15 @@ function AccountTags({ account }: { account: AdminUser }) {
         Теги · {account.login}
       </h2>
       {errorText && !editor && (
-        <p className={ui.error} role="alert">
+        <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
           {errorText}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p role="status" className={rows.notice}>
+          {notice}
+        </p>
+      )}
       {membershipId ? (
         membershipTag ? (
           <AdminTagMembershipPanel
@@ -140,10 +145,10 @@ function AccountTags({ account }: { account: AdminUser }) {
           />
         ) : (
           <>
-            <p role="alert" className={ui.error}>
+            <p role="alert" className={`${ui.error} ${rows.errorNotice}`}>
               Тег больше недоступен.
             </p>
-            <div>
+            <div className={rows.actions}>
               <button type="button" className={ui.button} onClick={closeMembership}>
                 К списку тегов
               </button>
@@ -182,15 +187,21 @@ function AccountTags({ account }: { account: AdminUser }) {
             </label>
           )}
           {errorText && (
-            <p className={ui.error} role="alert">
+            <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
               {errorText}
             </p>
           )}
-          {pending && <p role="status">Сохраняем изменение…</p>}
+          {pending && (
+            <p role="status" className={rows.notice}>
+              Сохраняем изменение…
+            </p>
+          )}
           <div className={css.actions}>
             <button
               type="submit"
-              className={editor.kind === 'delete' ? ui.danger : ui.primary}
+              className={
+                editor.kind === 'delete' ? `${ui.danger} ${rows.dangerAction}` : ui.primary
+              }
               disabled={pending}
             >
               {editor.kind === 'delete' ? 'Подтвердить удаление' : 'Сохранить'}
@@ -201,15 +212,17 @@ function AccountTags({ account }: { account: AdminUser }) {
           </div>
         </form>
       ) : tags.isFetching ? (
-        <p role="status">Загружаем теги…</p>
+        <p role="status" className={rows.notice}>
+          Загружаем теги…
+        </p>
       ) : tags.isError ? (
         <>
-          <p className={ui.error} role="alert">
+          <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
             {tags.error instanceof ApiError && tags.error.status === 404
               ? 'Аккаунт больше недоступен.'
               : errorMessage(tags.error)}
           </p>
-          <div>
+          <div className={rows.actions}>
             <button type="button" className={ui.button} onClick={() => void tags.refetch()}>
               Повторить
             </button>
@@ -217,7 +230,7 @@ function AccountTags({ account }: { account: AdminUser }) {
         </>
       ) : tags.data ? (
         <>
-          <div>
+          <div className={rows.actions}>
             <button
               type="button"
               className={ui.primary}
@@ -232,7 +245,7 @@ function AccountTags({ account }: { account: AdminUser }) {
               {tags.data.map((tag) => (
                 <li key={tag.id} className={`${ui.card} ${dictionary.row}`}>
                   <div className={dictionary.description}>{tag.name}</div>
-                  <div className={dictionary.actions}>
+                  <div className={`${dictionary.actions} ${dictionary.rowActions}`}>
                     <button
                       type="button"
                       className={ui.button}
@@ -257,7 +270,7 @@ function AccountTags({ account }: { account: AdminUser }) {
                     </button>
                     <button
                       type="button"
-                      className={ui.danger}
+                      className={`${ui.danger} ${rows.dangerAction}`}
                       aria-label={`Удалить: ${tag.name}`}
                       disabled={pending}
                       onClick={() => open({ kind: 'delete', snapshot: tag })}
@@ -269,7 +282,7 @@ function AccountTags({ account }: { account: AdminUser }) {
               ))}
             </ul>
           ) : (
-            <p>У аккаунта нет тегов.</p>
+            <p className={rows.notice}>У аккаунта нет тегов.</p>
           )}
         </>
       ) : null}

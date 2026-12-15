@@ -4,6 +4,7 @@ import { ApiError, api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
 import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
+import rows from './AdminUsersPage.module.css'
 
 const utcDateTime = new Intl.DateTimeFormat('ru-RU', {
   dateStyle: 'medium',
@@ -148,21 +149,31 @@ export function AdminWordProgressPanel({
       <h2 ref={heading} tabIndex={-1}>
         Прогресс · {account.login}
       </h2>
-      {outcome?.kind === 'reset' && <p role="status">Прогресс сброшен.</p>}
-      {outcome?.kind === 'saved' && <p role="status">Прогресс сохранён.</p>}
+      {outcome?.kind === 'reset' && (
+        <p role="status" className={rows.notice}>
+          Прогресс сброшен.
+        </p>
+      )}
+      {outcome?.kind === 'saved' && (
+        <p role="status" className={rows.notice}>
+          Прогресс сохранён.
+        </p>
+      )}
       {outcome?.kind === 'error' && (
-        <p className={ui.error} role="alert">
+        <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
           {outcome.message}
         </p>
       )}
       {progress.isFetching ? (
-        <p role="status">Загружаем прогресс…</p>
+        <p role="status" className={rows.notice}>
+          Загружаем прогресс…
+        </p>
       ) : progress.isError ? (
         <>
-          <p className={ui.error} role="alert">
+          <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
             {readError(progress.error)}
           </p>
-          <div>
+          <div className={rows.actions}>
             <button type="button" className={ui.button} onClick={() => void progress.refetch()}>
               Повторить загрузку
             </button>
@@ -247,15 +258,17 @@ export function AdminWordProgressPanel({
             <p>Расписание повторений отсутствует.</p>
           )}
           {pending && (
-            <p role="status">{pending === 'reset' ? 'Выполняем сброс…' : 'Сохраняем балл…'}</p>
+            <p role="status" className={rows.notice}>
+              {pending === 'reset' ? 'Выполняем сброс…' : 'Сохраняем балл…'}
+            </p>
           )}
         </section>
       ) : null}
-      <div className={dictionary.actions}>
+      <div className={rows.actions}>
         {snapshot && !progress.isFetching && !progress.isError && outcome?.kind !== 'reset' && (
           <button
             type="button"
-            className={ui.danger}
+            className={`${ui.danger} ${rows.dangerAction}`}
             disabled={Boolean(pending)}
             onClick={() => void write('reset')}
           >

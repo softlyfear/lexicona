@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     translation_provider: Literal["deepl", "openrouter"] = "deepl"
     deepl_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    password_view_key: SecretStr | None = None
     openrouter_model: str = "~deepseek/deepseek-flash-latest"
     # Set to true behind HTTPS so the session cookie is never sent over plain HTTP.
     cookie_secure: bool = False

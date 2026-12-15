@@ -994,11 +994,29 @@ export const api = {
     ),
   updateAdminUserPreferences: (id: string, body: AdminPreferencesUpdate) =>
     request<AdminPreferencesSnapshot>('PATCH', `${adminAccount(id)}/preferences`, body),
-  resetAdminUserPassword: (id: string, currentPassword: string, newPassword: string) =>
+  getAdminUserPassword: async (id: string, signal: AbortSignal): Promise<string | null> => {
+    const result = await request<Partial<{ password: unknown }> | null>(
+      'GET',
+      `${adminAccount(id)}/password`,
+      undefined,
+      undefined,
+      signal,
+    )
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      Array.isArray(result) ||
+      !Object.hasOwn(result, 'password') ||
+      (typeof result.password !== 'string' && result.password !== null)
+    )
+      throw new Error('invalid_admin_password_response')
+    return result.password
+  },
+  resetAdminUserPassword: (id: string, newPassword: string) =>
     request<void>(
       'POST',
       `${adminAccount(id)}/password`,
-      { current_password: currentPassword, new_password: newPassword },
+      { new_password: newPassword },
       undefined,
       undefined,
       'password-reset',

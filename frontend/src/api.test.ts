@@ -634,10 +634,10 @@ describe('api', () => {
       updated,
     )
     await expect(
-      api.resetAdminUserPassword(updated.id, 'operator-password', 'replacement'),
+      api.resetAdminUserPassword(updated.id, 'replacement-password'),
     ).resolves.toBeUndefined()
     await expect(
-      api.resetAdminUserPassword(updated.id, 'operator-password', 'replacement'),
+      api.resetAdminUserPassword(updated.id, 'replacement-password'),
     ).rejects.toMatchObject({ status: 200, message: 'password_reset_unconfirmed' })
     const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': 'session-csrf' }
     expect(fetchMock.mock.calls[0]).toEqual([
@@ -655,13 +655,65 @@ describe('api', () => {
         method: 'POST',
         credentials: 'same-origin',
         headers,
-        body: JSON.stringify({
-          current_password: 'operator-password',
-          new_password: 'replacement',
-        }),
+        body: JSON.stringify({ new_password: 'replacement-password' }),
       }),
     ])
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads an admin-viewable password with no-store GET and strict response validation', async () => {
+    setCsrfToken('session-csrf')
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ password: 'known password' }))
+      .mockResolvedValueOnce(Response.json({ password: null }))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    await expect(api.getAdminUserPassword('test/id', controller.signal)).resolves.toBe(
+      'known password',
+    )
+    await expect(api.getAdminUserPassword('test/id', controller.signal)).resolves.toBeNull()
+    for (const call of fetchMock.mock.calls) {
+      expect(call).toEqual([
+        '/api/admin/users/test%2Fid/password',
+        expect.objectContaining({
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: {},
+        }),
+      ])
+      expect(call[1].body).toBeUndefined()
+      expect(call[1].signal).toBeInstanceOf(AbortSignal)
+    }
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('X-CSRF-Token')
+  })
+
+  it.each([
+    null,
+    [],
+    {},
+    { password: 5 },
+    { password: {} },
+    { password: undefined },
+    { other: null },
+  ])('rejects a malformed admin password response: %j', async (body) => {
+    mockFetch(200, body)
+    await expect(api.getAdminUserPassword('target', new AbortController().signal)).rejects.toThrow(
+      'invalid_admin_password_response',
+    )
+  })
+
+  it('forwards the admin password abort signal and server errors', async () => {
+    const controller = new AbortController()
+    const fetchMock = mockFetch(404, { detail: 'user_not_found' })
+    await expect(api.getAdminUserPassword('missing', controller.signal)).rejects.toMatchObject({
+      status: 404,
+      message: 'user_not_found',
+    })
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    controller.abort()
+    expect(init.signal?.aborted).toBe(true)
   })
 
   it('does not confirm a profile update when the response is missing account fields', async () => {

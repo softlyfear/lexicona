@@ -65,6 +65,7 @@ beforeEach(() => {
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
+  vi.spyOn(api, 'getAdminUserPassword').mockResolvedValue('member-current-password')
 })
 
 afterEach(() => {
@@ -355,26 +356,107 @@ it('edits the selected profile by keyboard and submits only fields that changed'
   expect(screen.queryByText('Участник')).not.toBeInTheDocument()
 })
 
-const operatorPassword = 'operator-password'
+const currentPasswordValue = 'member-current-password'
 const nextPassword = '   new-password '
 
-function fillPassword(form: HTMLElement, confirmation = nextPassword) {
-  fireEvent.change(within(form).getByLabelText('Ваш текущий пароль'), {
-    target: { value: operatorPassword },
-  })
+function fillNewPassword(form: HTMLElement, value = nextPassword, confirmation = value) {
   fireEvent.change(within(form).getByLabelText('Новый пароль пользователя'), {
-    target: { value: nextPassword },
+    target: { value },
   })
   fireEvent.change(within(form).getByLabelText('Повторите новый пароль'), {
     target: { value: confirmation },
   })
 }
 
-function expectClearedPassword(form: HTMLElement) {
+function expectClearedPasswordInputs(form: HTMLElement) {
   for (const input of form.querySelectorAll('input[type="password"]')) {
     expect(input).toHaveValue('')
   }
 }
+
+function expectNoStoredSecret(secret: string) {
+  for (const persisted of [
+    window.location.href,
+    JSON.stringify(window.history.state),
+    JSON.stringify(localStorage),
+    JSON.stringify(sessionStorage),
+    JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data),
+    ),
+  ]) {
+    expect(persisted).not.toContain(secret)
+  }
+}
+
+it('loads and shows the current password in the password panel without caching it', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member])
+  let resolvePassword!: (value: string | null) => void
+  const get = vi.mocked(api.getAdminUserPassword)
+  get.mockReturnValueOnce(new Promise((resolve) => (resolvePassword = resolve)))
+  mountApp()
+
+  const trigger = await screen.findByRole('button', { name: 'Пароль: member' })
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const panel = screen.getByRole('region', { name: 'Пароль · member' })
+  expect(within(panel).getByRole('heading', { name: 'Пароль · member' })).toBeVisible()
+  expect(within(panel).getByText('Загружаем текущий пароль…')).toBeVisible()
+  expect(get).toHaveBeenCalledExactlyOnceWith(member.id, expect.any(AbortSignal))
+  const form = within(panel).getByRole('form', { name: 'Пароль · member' })
+  const next = within(form).getByLabelText('Новый пароль пользователя')
+  expect(next).toHaveFocus()
+  expect(next).toHaveAttribute('autocomplete', 'new-password')
+  expect(next).toHaveAccessibleDescription('От 12 до 128 символов.')
+  expect(within(form).getByLabelText('Повторите новый пароль')).toHaveAttribute(
+    'autocomplete',
+    'new-password',
+  )
+
+  await act(async () => resolvePassword(currentPasswordValue))
+  const secret = await within(panel).findByText(currentPasswordValue)
+  expect(secret).toBeVisible()
+  expect(secret.tagName).toBe('CODE')
+  expect(within(panel).getByText('Текущий пароль')).toBeVisible()
+  expectNoStoredSecret(currentPasswordValue)
+})
+
+it('shows the unavailable state when no recoverable current password exists', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  vi.mocked(api.getAdminUserPassword).mockResolvedValueOnce(null)
+  mountApp()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+  const panel = screen.getByRole('region', { name: 'Пароль · member' })
+  expect(
+    await within(panel).findByText(/Текущий пароль недоступен.*после следующего входа/),
+  ).toBeVisible()
+  expect(within(panel).getByText(/установки нового пароля/)).toBeVisible()
+  expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('retries a failed current-password load', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  const get = vi
+    .mocked(api.getAdminUserPassword)
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce('retried-current-password')
+  mountApp()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+  const panel = screen.getByRole('region', { name: 'Пароль · member' })
+  expect(await within(panel).findByRole('alert')).toHaveTextContent('Нет связи с сервером.')
+  fireEvent.click(within(panel).getByRole('button', { name: 'Повторить' }))
+  expect(await within(panel).findByText('retried-current-password')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(get).toHaveBeenLastCalledWith(member.id, expect.any(AbortSignal))
+})
 
 it('validates, clears credentials immediately and reports password success only after confirmation', async () => {
   rememberSession(admin)
@@ -383,103 +465,195 @@ it('validates, clears credentials immediately and reports password success only 
     { ...adminRow, id: 'other', login: 'other-manager' },
     member,
   ])
+  vi.mocked(api.getAdminUserPassword).mockResolvedValueOnce(currentPasswordValue)
   let confirmReset!: () => void
   const reset = vi
     .spyOn(api, 'resetAdminUserPassword')
     .mockReturnValue(new Promise((resolve) => (confirmReset = resolve)))
   mountApp()
 
-  const trigger = await screen.findByRole('button', { name: 'Сменить пароль: member' })
-  expect(screen.getAllByRole('button', { name: /^Сменить пароль:/ })).toEqual([trigger])
+  const trigger = await screen.findByRole('button', { name: 'Пароль: member' })
+  expect(screen.getAllByRole('button', { name: /^Пароль:/ })).toEqual([trigger])
   fireEvent.click(trigger)
-  const form = screen.getByRole('form', { name: 'Смена пароля · member' })
-  const current = within(form).getByLabelText('Ваш текущий пароль')
-  expect(current).toHaveFocus()
-  expect(current).toHaveAttribute('autocomplete', 'current-password')
-  expect(within(form).getByLabelText('Новый пароль пользователя')).toHaveAttribute(
+  const form = await screen.findByRole('form', { name: 'Пароль · member' })
+  expect(await screen.findByText(currentPasswordValue)).toBeVisible()
+  const next = within(form).getByLabelText('Новый пароль пользователя')
+  expect(next).toHaveFocus()
+  expect(next).toHaveAttribute('autocomplete', 'new-password')
+  expect(within(form).getByLabelText('Повторите новый пароль')).toHaveAttribute(
     'autocomplete',
     'new-password',
   )
+  expect(within(form).getByText('От 12 до 128 символов.')).toBeVisible()
 
-  fillPassword(form, 'mistyped')
+  fillNewPassword(form, 'a'.repeat(11))
   fireEvent.submit(form)
-  expect(screen.getByRole('alert')).toHaveTextContent('Пароли не совпадают')
+  expect(within(form).getByRole('alert')).toHaveTextContent('от 12 до 128 символов')
+  fillNewPassword(form, '😀'.repeat(129))
+  fireEvent.submit(form)
+  expect(within(form).getByRole('alert')).toHaveTextContent('от 12 до 128 символов')
+  fillNewPassword(form, nextPassword, 'mistyped')
+  fireEvent.submit(form)
+  expect(within(form).getByRole('alert')).toHaveTextContent('Пароли не совпадают')
   expect(reset).not.toHaveBeenCalled()
-  fillPassword(form)
+
+  const emojiPassword = '😀'.repeat(12)
+  fillNewPassword(form, emojiPassword)
   fireEvent.submit(form)
   fireEvent.submit(form)
-  expect(reset).toHaveBeenCalledExactlyOnceWith(member.id, operatorPassword, nextPassword)
-  expectClearedPassword(form)
+  expect(reset).toHaveBeenCalledExactlyOnceWith(member.id, emojiPassword)
+  expectClearedPasswordInputs(form)
   expect(screen.queryByText(/пароль изменён/)).not.toBeInTheDocument()
   expect(queryClient.getMutationCache().getAll()).toEqual([])
-  for (const persisted of [
-    window.location.href,
-    JSON.stringify(window.history.state),
-    JSON.stringify(localStorage),
-    JSON.stringify(sessionStorage),
-  ]) {
-    expect(persisted).not.toContain(operatorPassword)
-    expect(persisted).not.toContain(nextPassword)
-  }
+  expectNoStoredSecret(currentPasswordValue)
+  expectNoStoredSecret(emojiPassword)
 
   await act(async () => confirmReset())
   expect(await screen.findByRole('status')).toHaveTextContent('пароль изменён')
   expect(form).not.toBeInTheDocument()
   expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
 it.each([
-  [new ApiError(400, 'invalid_current_password'), 'Неверный текущий пароль'],
+  [new ApiError(422, 'validation_error'), 'Проверьте введённые данные'],
   [new ApiError(502, 'bad_gateway'), 'Не удалось подтвердить смену пароля'],
   [new ApiError(200, 'password_reset_unconfirmed'), 'Не удалось подтвердить смену пароля'],
   [new TypeError('Failed to fetch'), 'Не удалось подтвердить смену пароля'],
 ])('does not report success or retry on password failure %s', async (error, message) => {
   rememberSession(admin)
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  vi.mocked(api.getAdminUserPassword).mockResolvedValue(currentPasswordValue)
   const reset = vi.spyOn(api, 'resetAdminUserPassword').mockRejectedValue(error)
   mountApp()
 
-  const trigger = await screen.findByRole('button', { name: 'Сменить пароль: member' })
+  const trigger = await screen.findByRole('button', { name: 'Пароль: member' })
   fireEvent.click(trigger)
-  const form = screen.getByRole('form', { name: 'Смена пароля · member' })
-  fillPassword(form)
+  const form = await screen.findByRole('form', { name: 'Пароль · member' })
+  expect(await screen.findByText(currentPasswordValue)).toBeVisible()
+  fillNewPassword(form)
   fireEvent.submit(form)
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(screen.queryByText(/пароль изменён/)).not.toBeInTheDocument()
-  expectClearedPassword(form)
-  expect(reset).toHaveBeenCalledOnce()
+  expectClearedPasswordInputs(form)
+  expect(reset).toHaveBeenCalledExactlyOnceWith(member.id, nextPassword)
 
-  fillPassword(form)
+  fillNewPassword(form)
   act(() => window.dispatchEvent(new Event('pagehide')))
-  expectClearedPassword(form)
-  fillPassword(form)
+  await screen.findByText('Текущий пароль скрыт.')
+  expectClearedPasswordInputs(form)
+  expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+  fillNewPassword(form)
   fireEvent.click(within(form).getByRole('button', { name: 'Отмена' }))
   fireEvent.click(trigger)
-  expectClearedPassword(screen.getByRole('form', { name: 'Смена пароля · member' }))
+  const reopened = await screen.findByRole('form', { name: 'Пароль · member' })
+  await waitFor(() => expect(vi.mocked(api.getAdminUserPassword)).toHaveBeenCalledTimes(2))
+  expectClearedPasswordInputs(reopened)
   expect(reset).toHaveBeenCalledOnce()
 })
+
+it('ignores a late current-password response after pagehide and clears inputs', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  let resolvePassword!: (value: string | null) => void
+  const get = vi
+    .mocked(api.getAdminUserPassword)
+    .mockReturnValueOnce(new Promise((resolve) => (resolvePassword = resolve)))
+  mountApp()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+  const panel = screen.getByRole('region', { name: 'Пароль · member' })
+  const form = within(panel).getByRole('form', { name: 'Пароль · member' })
+  fillNewPassword(form)
+  const signal = get.mock.calls[0]?.[1]
+  expect(signal?.aborted).toBe(false)
+
+  act(() => window.dispatchEvent(new Event('pagehide')))
+  expect(signal?.aborted).toBe(true)
+  expectClearedPasswordInputs(form)
+  expect(await within(panel).findByText('Текущий пароль скрыт.')).toBeVisible()
+  await act(async () => resolvePassword('late-secret'))
+  expect(within(panel).queryByText('late-secret')).not.toBeInTheDocument()
+  expect(within(panel).getByText('Текущий пароль скрыт.')).toBeVisible()
+
+  get.mockResolvedValueOnce('fresh-secret')
+  fireEvent.click(within(panel).getByRole('button', { name: 'Показать текущий пароль' }))
+  expect(await within(panel).findByText('fresh-secret')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+it.each(['offline', 'role loss', 'account loss'])(
+  'clears the loaded password secret and inputs on %s',
+  async (boundary) => {
+    rememberSession(admin)
+    vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+    vi.mocked(api.getAdminUserPassword).mockResolvedValue(currentPasswordValue)
+    mountApp()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+    const form = await screen.findByRole('form', { name: 'Пароль · member' })
+    expect(await screen.findByText(currentPasswordValue)).toBeVisible()
+    fillNewPassword(form)
+
+    if (boundary === 'offline') {
+      setOnline(false)
+      expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+      expect(screen.queryByRole('form', { name: 'Пароль · member' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+      setOnline(true)
+      fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+      const reopened = await screen.findByRole('form', { name: 'Пароль · member' })
+      expectClearedPasswordInputs(reopened)
+    } else if (boundary === 'role loss') {
+      act(() =>
+        queryClient.setQueryData<Session>(['session'], {
+          ...admin,
+          user: { ...admin.user, is_admin: false },
+        }),
+      )
+      expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
+      expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+      expect(screen.queryByRole('form', { name: 'Пароль · member' })).not.toBeInTheDocument()
+    } else {
+      act(() =>
+        rememberSession({
+          ...admin,
+          user: { ...admin.user, id: 'other-manager', login: 'other-manager' },
+        }),
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole('form', { name: 'Пароль · member' })).not.toBeInTheDocument(),
+      )
+      expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+    }
+  },
+)
 
 it('unmounts the password editor offline and never restores the old outcome after reconnect', async () => {
   rememberSession(admin)
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  vi.mocked(api.getAdminUserPassword).mockResolvedValue(currentPasswordValue)
   let confirmReset!: () => void
   const reset = vi
     .spyOn(api, 'resetAdminUserPassword')
     .mockReturnValue(new Promise((resolve) => (confirmReset = resolve)))
   mountApp()
-  fireEvent.click(await screen.findByRole('button', { name: 'Сменить пароль: member' }))
-  const form = screen.getByRole('form', { name: 'Смена пароля · member' })
-  fillPassword(form)
+  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+  const form = await screen.findByRole('form', { name: 'Пароль · member' })
+  expect(await screen.findByText(currentPasswordValue)).toBeVisible()
+  fillNewPassword(form)
   fireEvent.submit(form)
 
   setOnline(false)
   expect(form).not.toBeInTheDocument()
+  expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
   expect(screen.queryByRole('navigation', { name: 'Администрирование' })).not.toBeInTheDocument()
   setOnline(true)
-  const newTrigger = await screen.findByRole('button', { name: 'Сменить пароль: member' })
+  const newTrigger = await screen.findByRole('button', { name: 'Пароль: member' })
   fireEvent.click(newTrigger)
-  expectClearedPassword(screen.getByRole('form', { name: 'Смена пароля · member' }))
+  const reopened = await screen.findByRole('form', { name: 'Пароль · member' })
+  expectClearedPasswordInputs(reopened)
   await act(async () => confirmReset())
   expect(screen.queryByText(/пароль изменён/)).not.toBeInTheDocument()
   expect(reset).toHaveBeenCalledOnce()
@@ -488,15 +662,18 @@ it('unmounts the password editor offline and never restores the old outcome afte
 it('discards the password editor and admin navigation on live role denial', async () => {
   rememberSession(admin)
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+  vi.mocked(api.getAdminUserPassword).mockResolvedValue(currentPasswordValue)
   vi.spyOn(api, 'resetAdminUserPassword').mockRejectedValue(new ApiError(403, 'admin_required'))
   vi.spyOn(api, 'me').mockResolvedValue({ ...admin, user: { ...admin.user, is_admin: false } })
   mountApp()
-  fireEvent.click(await screen.findByRole('button', { name: 'Сменить пароль: member' }))
-  const form = screen.getByRole('form', { name: 'Смена пароля · member' })
-  fillPassword(form)
+  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+  const form = await screen.findByRole('form', { name: 'Пароль · member' })
+  expect(await screen.findByText(currentPasswordValue)).toBeVisible()
+  fillNewPassword(form)
   fireEvent.submit(form)
   expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
   expect(form).not.toBeInTheDocument()
+  expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
 })
 

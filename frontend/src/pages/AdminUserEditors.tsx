@@ -1,7 +1,23 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { type AdminProfileUpdate, type AdminUser, type Difficulty } from '../api'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import {
+  ApiError,
+  api,
+  errorMessage,
+  type AdminProfileUpdate,
+  type AdminUser,
+  type Difficulty,
+} from '../api'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
+import { useAdminScope } from './adminAccess'
 import admin from './AdminUsersPage.module.css'
 
 type EditorProps = {
@@ -32,14 +48,6 @@ function EditorForm({
   useLayoutEffect(() => {
     const node = form.current
     node?.querySelector('input')?.focus()
-    // A document restored from the back/forward cache must not restore a password draft.
-    const clearPasswords = () => {
-      node?.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => {
-        input.value = ''
-      })
-    }
-    window.addEventListener('pagehide', clearPasswords)
-    return () => window.removeEventListener('pagehide', clearPasswords)
   }, [])
 
   return (
@@ -126,7 +134,7 @@ export function ProfileEditor({
         </select>
       </label>
       {error && (
-        <p className={ui.error} role="alert">
+        <p className={`${ui.error} ${admin.errorNotice}`} role="alert">
           {error}
         </p>
       )}
@@ -134,81 +142,204 @@ export function ProfileEditor({
   )
 }
 
-export function PasswordEditor({
+type CurrentPasswordState =
+  | { status: 'loading' }
+  | { status: 'loaded'; password: string | null }
+  | { status: 'error'; error: unknown }
+  | { status: 'cleared' }
+
+function currentPasswordError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return 'Аккаунт больше недоступен.'
+    if (error.status === 403) return 'Нет доступа к управлению пользователями.'
+    if (error.status === 409) return 'Пароль администратора недоступен здесь.'
+  }
+  return errorMessage(error)
+}
+
+export function PasswordPanel({
   account,
+  busy,
+  pending,
+  close,
   save,
-  ...form
-}: EditorProps & { save: (current: string, next: string) => boolean }) {
-  const [error, setError] = useState('')
+}: EditorProps & { save: (next: string) => boolean }) {
+  const scope = useAdminScope('admin-users')
+  const scopeRef = useRef(scope)
+  const heading = useId()
   const lengthHint = useId()
-  const current = useRef<HTMLInputElement>(null)
   const next = useRef<HTMLInputElement>(null)
   const confirmation = useRef<HTMLInputElement>(null)
+  const secret = useRef<HTMLElement>(null)
+  const activeRequest = useRef<AbortController | null>(null)
+  const submitting = useRef(false)
+  const [load, setLoad] = useState<CurrentPasswordState>({ status: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState('')
+
+  useLayoutEffect(() => {
+    scopeRef.current = scope
+  })
+
+  useLayoutEffect(() => {
+    next.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    activeRequest.current = controller
+    let active = true
+    void scopeRef.current
+      .run(() => api.getAdminUserPassword(account.id, controller.signal), controller.signal)
+      .then((password) => {
+        if (!active || controller.signal.aborted || !scopeRef.current.current()) return
+        setLoad({ status: 'loaded', password })
+      })
+      .catch((loadError: unknown) => {
+        if (!active || controller.signal.aborted || !scopeRef.current.current()) return
+        if (loadError instanceof DOMException && loadError.name === 'AbortError') return
+        setLoad({ status: 'error', error: loadError })
+      })
+    return () => {
+      active = false
+      controller.abort()
+      if (activeRequest.current === controller) activeRequest.current = null
+    }
+  }, [account.id, attempt])
+
+  useEffect(() => {
+    if (!pending) submitting.current = false
+  }, [pending])
+
+  useEffect(() => {
+    const clearSensitive = () => {
+      activeRequest.current?.abort()
+      activeRequest.current = null
+      submitting.current = false
+      if (next.current) next.current.value = ''
+      if (confirmation.current) confirmation.current.value = ''
+      if (secret.current) secret.current.textContent = ''
+      setError('')
+      setLoad({ status: 'cleared' })
+    }
+    window.addEventListener('pagehide', clearSensitive)
+    window.addEventListener('offline', clearSensitive)
+    return () => {
+      window.removeEventListener('pagehide', clearSensitive)
+      window.removeEventListener('offline', clearSensitive)
+    }
+  }, [])
+
+  function retry() {
+    if (pending || !scopeRef.current.current()) return
+    setLoad({ status: 'loading' })
+    setAttempt((value) => value + 1)
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (form.busy) return
-    const currentPassword = current.current?.value ?? ''
+    if (busy || submitting.current) return
     const newPassword = next.current?.value ?? ''
-    const currentLength = [...currentPassword].length
     const length = [...newPassword].length
-    if (currentLength < 1 || currentLength > 256)
-      setError('Введите текущий пароль длиной от 1 до 256 символов.')
-    else if (length < 12 || length > 128)
+    if (length < 12 || length > 128)
       setError('Новый пароль должен содержать от 12 до 128 символов.')
     else if (newPassword !== confirmation.current?.value) setError('Пароли не совпадают.')
     else {
       setError('')
-      if (save(currentPassword, newPassword)) event.currentTarget.reset()
+      if (save(newPassword)) {
+        submitting.current = true
+        event.currentTarget.reset()
+      }
     }
   }
 
   return (
-    <EditorForm
-      {...form}
-      title={`Смена пароля · ${account.login}`}
-      submitLabel="Сменить пароль"
-      onSubmit={submit}
-    >
-      <label className={ui.field}>
-        <span className={ui.label}>Ваш текущий пароль</span>
-        <input
-          ref={current}
-          className={ui.input}
-          type="password"
-          autoComplete="current-password"
-          required
-        />
-      </label>
-      <label className={ui.field}>
-        <span className={ui.label}>Новый пароль пользователя</span>
-        <input
-          ref={next}
-          className={ui.input}
-          type="password"
-          autoComplete="new-password"
-          aria-describedby={lengthHint}
-          required
-        />
-      </label>
-      <p className={ui.muted} id={lengthHint}>
-        От 12 до 128 символов.
-      </p>
-      <label className={ui.field}>
-        <span className={ui.label}>Повторите новый пароль</span>
-        <input
-          ref={confirmation}
-          className={ui.input}
-          type="password"
-          autoComplete="new-password"
-          required
-        />
-      </label>
-      {error && (
-        <p className={ui.error} role="alert">
-          {error}
-        </p>
-      )}
-    </EditorForm>
+    <section className={`${admin.editor} ${admin.passwordPanel}`} aria-labelledby={heading}>
+      <h3 id={heading}>Пароль · {account.login}</h3>
+      <div className={admin.currentPassword}>
+        <span className={ui.label}>Текущий пароль</span>
+        {load.status === 'loading' && <p role="status">Загружаем текущий пароль…</p>}
+        {load.status === 'error' && (
+          <>
+            <p className={`${ui.error} ${admin.errorNotice}`} role="alert">
+              {currentPasswordError(load.error)}
+            </p>
+            <div className={admin.editorActions}>
+              <button type="button" className={ui.button} disabled={pending} onClick={retry}>
+                Повторить
+              </button>
+            </div>
+          </>
+        )}
+        {load.status === 'cleared' && (
+          <>
+            <p className={ui.muted}>Текущий пароль скрыт.</p>
+            <div className={admin.editorActions}>
+              <button type="button" className={ui.button} disabled={pending} onClick={retry}>
+                Показать текущий пароль
+              </button>
+            </div>
+          </>
+        )}
+        {load.status === 'loaded' &&
+          (load.password === null ? (
+            <p className={ui.muted}>
+              Текущий пароль недоступен. Он появится после следующего входа пользователя или
+              установки нового пароля.
+            </p>
+          ) : (
+            <code ref={secret} className={admin.passwordSecret}>
+              {load.password}
+            </code>
+          ))}
+      </div>
+      <form
+        method="post"
+        aria-labelledby={heading}
+        className={admin.passwordForm}
+        onSubmit={submit}
+        noValidate
+      >
+        <fieldset disabled={pending}>
+          <label className={ui.field}>
+            <span className={ui.label}>Новый пароль пользователя</span>
+            <input
+              ref={next}
+              className={ui.input}
+              type="password"
+              autoComplete="new-password"
+              aria-describedby={lengthHint}
+              required
+            />
+          </label>
+          <p className={ui.muted} id={lengthHint}>
+            От 12 до 128 символов.
+          </p>
+          <label className={ui.field}>
+            <span className={ui.label}>Повторите новый пароль</span>
+            <input
+              ref={confirmation}
+              className={ui.input}
+              type="password"
+              autoComplete="new-password"
+              required
+            />
+          </label>
+        </fieldset>
+        {error && (
+          <p className={`${ui.error} ${admin.errorNotice}`} role="alert">
+            {error}
+          </p>
+        )}
+        <div className={admin.editorActions}>
+          <button type="submit" className={ui.primary} aria-disabled={busy || pending}>
+            Сменить пароль
+          </button>
+          <button type="button" className={ui.button} disabled={pending} onClick={close}>
+            Отмена
+          </button>
+        </div>
+      </form>
+    </section>
   )
 }

@@ -55,6 +55,8 @@ async def test_rotate_session_and_keep_other_owner(
         async with database.sessions() as db:
             user = await db.scalar(select(User).where(User.login == "alice"))
             assert user is not None and user.password_hash != NEW_PASSWORD
+            assert user.password_cipher is not None and NEW_PASSWORD not in user.password_cipher
+            assert app.state.password_vault.decrypt(user.password_cipher) == NEW_PASSWORD
             sessions = list(
                 await db.scalars(select(AuthSession).where(AuthSession.user_id == user.id))
             )
@@ -192,6 +194,13 @@ async def test_two_simultaneous_password_changes_only_one_wins(
         assert (await winner_client.get("/api/auth/me")).json()["csrf_token"] == winner.json()[
             "csrf_token"
         ]
+        winning_password = (
+            "first new password" if results[0].status_code == 200 else "second new password"
+        )
+        async with app.state.db.sessions() as db:
+            user = await db.scalar(select(User).where(User.login == "alice"))
+            assert user is not None and user.password_cipher is not None
+            assert app.state.password_vault.decrypt(user.password_cipher) == winning_password
 
 
 async def test_logout_during_hash_prevents_password_change(
@@ -221,6 +230,10 @@ async def test_logout_during_hash_prevents_password_change(
             proceed.set()
         response = await task
         assert response.status_code == 401 and "set-cookie" not in response.headers
+    async with app.state.db.sessions() as db:
+        user = await db.scalar(select(User).where(User.login == "alice"))
+        assert user is not None and user.password_cipher is not None
+        assert app.state.password_vault.decrypt(user.password_cipher) == PASSWORD
     async with _client(app) as retry:
         assert (
             await retry.post("/api/auth/login", json={"login": "alice", "password": PASSWORD})
@@ -259,3 +272,7 @@ async def test_login_with_verified_old_hash_cannot_survive_change(
         response = await task
         assert response.status_code == 401 and "set-cookie" not in response.headers
         assert (await stale.get("/api/auth/me")).status_code == 401
+    async with app.state.db.sessions() as db:
+        user = await db.scalar(select(User).where(User.login == "alice"))
+        assert user is not None and user.password_cipher is not None
+        assert app.state.password_vault.decrypt(user.password_cipher) == NEW_PASSWORD

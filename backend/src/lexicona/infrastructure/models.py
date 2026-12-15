@@ -36,6 +36,7 @@ class User(Base):
     display_name: Mapped[str | None] = mapped_column(String(80))
     login_case_insensitive: Mapped[bool] = mapped_column(default=False, server_default=false())
     password_hash: Mapped[str] = mapped_column(String(255))
+    password_cipher: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_admin: Mapped[bool] = mapped_column(default=False)
     ai_translation_override: Mapped[bool | None]
     is_blocked: Mapped[bool] = mapped_column(default=False, server_default=false())

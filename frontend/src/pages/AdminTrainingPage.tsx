@@ -102,10 +102,10 @@ function finishError(error: unknown) {
 function ReadFailure({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <>
-      <p className={ui.error} role="alert">
+      <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
         {readError(error)}
       </p>
-      <div>
+      <div className={rows.actions}>
         <button type="button" className={ui.button} onClick={retry}>
           Повторить загрузку
         </button>
@@ -241,12 +241,12 @@ function AccountTraining({ account }: { account: AdminUser }) {
   const next = list.data?.next_offset
   return (
     <>
-      <h2 className={rows.accountInfo} ref={heading} tabIndex={-1}>
+      <h2 ref={heading} tabIndex={-1}>
         {sessionId ? 'Итоги' : 'Тренировки'} · {account.login}
       </h2>
       {sessionId ? (
         <>
-          <div>
+          <div className={rows.actions}>
             <button
               type="button"
               className={ui.button}
@@ -258,15 +258,21 @@ function AccountTraining({ account }: { account: AdminUser }) {
           </div>
           {notice && (
             <p
-              className={notice.success ? undefined : ui.error}
+              className={notice.success ? rows.notice : `${ui.error} ${rows.errorNotice}`}
               role={notice.success ? 'status' : 'alert'}
             >
               {notice.message}
             </p>
           )}
-          {pending && !notice && <p role="status">Завершаем тренировку…</p>}
+          {pending && !notice && (
+            <p role="status" className={rows.notice}>
+              Завершаем тренировку…
+            </p>
+          )}
           {detail.isFetching ? (
-            <p role="status">Загружаем итоги…</p>
+            <p role="status" className={rows.notice}>
+              Загружаем итоги…
+            </p>
           ) : detail.isError ? (
             <ReadFailure error={detail.error} retry={() => void detail.refetch()} />
           ) : display ? (
@@ -306,7 +312,7 @@ function AccountTraining({ account }: { account: AdminUser }) {
               {canFinish(display.session) &&
                 (confirming ? (
                   <form
-                    className={`${ui.card} ${css.stack} ${rows.accountInfo}`}
+                    className={`${ui.card} ${css.stack}`}
                     aria-labelledby={confirmHeadingId}
                     onSubmit={(event) => void submit(event)}
                   >
@@ -316,8 +322,12 @@ function AccountTraining({ account }: { account: AdminUser }) {
                     <p>
                       Завершить сессию «{sessionId}» аккаунта «{account.login}»?
                     </p>
-                    <div className={css.actions}>
-                      <button type="submit" className={ui.danger} disabled={pending}>
+                    <div className={rows.actions}>
+                      <button
+                        type="submit"
+                        className={`${ui.danger} ${rows.dangerAction}`}
+                        disabled={pending}
+                      >
                         Подтвердить завершение
                       </button>
                       <button
@@ -331,10 +341,10 @@ function AccountTraining({ account }: { account: AdminUser }) {
                     </div>
                   </form>
                 ) : (
-                  <div>
+                  <div className={rows.actions}>
                     <button
                       type="button"
-                      className={ui.danger}
+                      className={`${ui.danger} ${rows.dangerAction}`}
                       disabled={pending}
                       onClick={() => {
                         setNotice(undefined)
@@ -351,7 +361,9 @@ function AccountTraining({ account }: { account: AdminUser }) {
       ) : (
         <>
           {list.isFetching ? (
-            <p role="status">Загружаем тренировки…</p>
+            <p role="status" className={rows.notice}>
+              Загружаем тренировки…
+            </p>
           ) : list.isError ? (
             <ReadFailure error={list.error} retry={() => void list.refetch()} />
           ) : list.data?.items.length ? (
@@ -371,10 +383,12 @@ function AccountTraining({ account }: { account: AdminUser }) {
               ))}
             </ul>
           ) : (
-            <p>{offset ? 'На этой странице нет тренировок.' : 'У аккаунта нет тренировок.'}</p>
+            <p className={rows.notice}>
+              {offset ? 'На этой странице нет тренировок.' : 'У аккаунта нет тренировок.'}
+            </p>
           )}
           {(offsets.length > 1 || typeof next === 'number') && (
-            <nav className={css.actions} aria-label="Страницы тренировок">
+            <nav className={rows.pagination} aria-label="Страницы тренировок">
               <button
                 type="button"
                 className={ui.button}
