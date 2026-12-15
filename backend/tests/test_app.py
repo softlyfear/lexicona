@@ -1,12 +1,19 @@
+import sqlite3
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 from lexicona.cli import main as admin
 from lexicona.config import Settings
+from lexicona.infrastructure.password_vault import PasswordVault
 from lexicona.main import create_app
 
 BACKEND = Path(__file__).parent.parent
@@ -243,6 +250,27 @@ def test_admin_cli(
         "Password updated for 'alice'.",
         "alice (admin)",
     ]
+    key_path = tmp_path / ".password-view-key"
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    vault = PasswordVault(key_path.read_bytes().strip())
+    database_path = tmp_path / "cli.db"
+    with sqlite3.connect(database_path) as db:
+        stored_hash, stored_cipher = db.execute(
+            "SELECT password_hash, password_cipher FROM users WHERE login = 'alice'"
+        ).fetchone()
+    assert stored_hash.startswith("$argon2id$")
+    assert stored_cipher != "long enough password"
+    assert vault.decrypt(stored_cipher) == "long enough password"
+    replacement = "replacement cli password"
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: replacement)
+    admin(["set-password", "alice"])
+    with sqlite3.connect(database_path) as db:
+        new_hash, new_cipher = db.execute(
+            "SELECT password_hash, password_cipher FROM users WHERE login = 'alice'"
+        ).fetchone()
+    assert new_hash != stored_hash and new_cipher != stored_cipher
+    assert new_cipher != replacement and vault.decrypt(new_cipher) == replacement
+
     with pytest.raises(SystemExit):
         admin(["create-user", "alice"])
     with pytest.raises(SystemExit):
@@ -513,6 +541,109 @@ def test_progress_cap_migration_clamps_legacy_values(tmp_path: Path) -> None:
     with sqlite3.connect(file) as db:
         rows = dict(db.execute("SELECT id, progress FROM words").fetchall())
     assert rows == {"high": 100, "max": 100, "low": 40}
+
+
+def test_password_cipher_migration_upgrade_and_guarded_downgrade(tmp_path: Path) -> None:
+    path = tmp_path / "password-cipher.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    prior, head = "6dd61caf5eb9", "b8f1c2d4e6a7"
+    command.upgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES ('u', 'alice', 'hash', 0, 'medium', '2026-01-01')"
+        )
+        before = db.execute("SELECT * FROM users").fetchall()
+
+    command.upgrade(config, head)
+    with sqlite3.connect(path) as db:
+        columns = [row[1] for row in db.execute("PRAGMA table_info(users)")]
+        assert columns[-1] == "password_cipher"
+        assert db.execute("SELECT * FROM users").fetchall() == [(*before[0], None)]
+        db.execute("UPDATE users SET password_cipher = 'stored encrypted copy'")
+    with pytest.raises(RuntimeError, match="password"):
+        command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (head,)
+        assert db.execute("SELECT password_cipher FROM users").fetchone() == (
+            "stored encrypted copy",
+        )
+        db.execute("UPDATE users SET password_cipher = ''")
+    command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        columns = [row[1] for row in db.execute("PRAGMA table_info(users)")]
+        assert "password_cipher" not in columns
+        assert db.execute("SELECT * FROM users").fetchall() == before
+
+
+def test_password_view_key_configuration_and_malformed_key_errors(tmp_path: Path) -> None:
+    bad_key = "definitely-not-a-valid-fernet-key"
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+aiosqlite:///{tmp_path}/bad.db",
+        tts_dir=tmp_path / "tts",
+        password_view_key=SecretStr(bad_key),
+    )
+    with pytest.raises(ValueError) as error:
+        PasswordVault.from_settings(settings)
+    assert bad_key not in str(error.value)
+    with pytest.raises(ValueError):
+        create_app(settings)
+    assert not (tmp_path / ".password-view-key").exists()
+
+    key_path = tmp_path / ".password-view-key"
+    key_path.write_text("corrupt key material")
+    valid_key = Fernet.generate_key().decode()
+    configured = Settings(
+        _env_file=None,
+        database_url=f"sqlite+aiosqlite:///{tmp_path}/configured.db",
+        tts_dir=tmp_path / "tts",
+        password_view_key=SecretStr(valid_key),
+    )
+    vault = PasswordVault.from_settings(configured)
+    token = vault.encrypt("configured key password")
+    assert vault.decrypt(token) == "configured key password"
+    assert key_path.read_text() == "corrupt key material"
+
+    from_file = Settings(
+        _env_file=None,
+        database_url=f"sqlite+aiosqlite:///{tmp_path}/from-file.db",
+        tts_dir=tmp_path / "tts",
+    )
+    with pytest.raises(ValueError) as file_error:
+        PasswordVault.from_settings(from_file)
+    assert "corrupt key material" not in str(file_error.value)
+
+
+def test_password_vault_creates_private_persistent_key_and_handles_creation_race(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "nested" / "race.db"
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+aiosqlite:///{database_path}",
+        tts_dir=tmp_path / "tts",
+    )
+    key_path = database_path.parent / ".password-view-key"
+    workers = 8
+    barrier = threading.Barrier(workers)
+
+    def create_vault() -> PasswordVault:
+        barrier.wait(timeout=5)
+        return PasswordVault.from_settings(settings)
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        vaults = [
+            future.result(timeout=10)
+            for future in [executor.submit(create_vault) for _ in range(workers)]
+        ]
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    token = vaults[0].encrypt("race secret password")
+    assert all(vault.decrypt(token) == "race secret password" for vault in vaults)
+    assert PasswordVault.from_settings(settings).decrypt(token) == "race secret password"
+    assert vaults[0].decrypt(None) is None
+    assert vaults[0].decrypt("") is None
+    assert vaults[0].decrypt("not a valid token") is None
 
 
 def test_transcription_dialect_upgrade_preserves_legacy_ipa(tmp_path: Path) -> None:

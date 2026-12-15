@@ -2,13 +2,17 @@ import { NavLink, Outlet } from 'react-router'
 import ui from '../components/ui.module.css'
 import { type AdminActor } from './adminAccess'
 import admin from './AdminRoute.module.css'
-import css from './pages.module.css'
 
 export function AdminRoute({ suspended, ...actor }: AdminActor & { suspended: boolean }) {
-  if (suspended) return <p role="status">Администрирование недоступно без подключения.</p>
+  if (suspended)
+    return (
+      <p role="status" className={admin.unavailable}>
+        Администрирование недоступно без подключения.
+      </p>
+    )
 
   return (
-    <section className={css.stack}>
+    <section className={admin.shell}>
       <nav className={admin.tabs} aria-label="Администрирование">
         <NavLink end to="/admin/users" className={ui.button}>
           Аккаунты

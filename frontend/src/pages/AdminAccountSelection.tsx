@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
+import admin from './AdminUsersPage.module.css'
 import { ADMIN_REVALIDATE_MS, adminReadOptions, useAdminScope } from './adminAccess'
 
 export function AdminAccountSelection({
@@ -31,22 +32,27 @@ export function AdminAccountSelection({
   if (accounts.isError)
     return (
       <>
-        <p className={ui.error} role="alert">
+        <p className={`${ui.error} ${admin.errorNotice}`} role="alert">
           {errorMessage(accounts.error)}
         </p>
-        <div>
+        <div className={admin.actions}>
           <button type="button" className={ui.button} onClick={() => void refetch()}>
             Повторить
           </button>
         </div>
       </>
     )
-  if (!accounts.data) return <p role="status">Загружаем аккаунты…</p>
+  if (!accounts.data)
+    return (
+      <p role="status" className={admin.notice}>
+        Загружаем аккаунты…
+      </p>
+    )
 
   const account = accounts.data.find(({ id }) => id === accountId)
   return (
     <>
-      <label className={ui.field}>
+      <label className={`${ui.field} ${admin.selection}`}>
         <span className={ui.label}>Аккаунт</span>
         <select
           className={ui.input}

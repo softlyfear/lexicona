@@ -41,6 +41,7 @@ async def create_account(
     *,
     login: str,
     password_hash: str,
+    password_cipher: str | None = None,
     display_name: str | None = None,
 ) -> bool:
     case_insensitive = display_name is not None
@@ -52,6 +53,7 @@ async def create_account(
         User(
             login=login,
             password_hash=password_hash,
+            password_cipher=password_cipher,
             display_name=display_name,
             login_case_insensitive=case_insensitive,
         )

@@ -166,18 +166,20 @@ export function AdminPreferencesEditor({
         Настройки · {account.login}
       </h3>
       {(settings.isFetching || pending) && (
-        <p role="status">{pending ? 'Сохраняем настройки…' : 'Загружаем настройки…'}</p>
+        <p role="status" className={admin.notice}>
+          {pending ? 'Сохраняем настройки…' : 'Загружаем настройки…'}
+        </p>
       )}
       {notice && (
         <p
           role={notice.kind === 'success' ? 'status' : 'alert'}
-          className={notice.kind === 'success' ? undefined : ui.error}
+          className={notice.kind === 'success' ? admin.notice : `${ui.error} ${admin.errorNotice}`}
         >
           {notice.text}
         </p>
       )}
       {loadError && (
-        <p role="alert" className={ui.error}>
+        <p role="alert" className={`${ui.error} ${admin.errorNotice}`}>
           {loadError instanceof ApiError && loadError.status === 404
             ? 'Аккаунт больше недоступен.'
             : 'Не удалось загрузить настройки и теги.'}
@@ -344,7 +346,7 @@ function PreferencesForm({
           />
         </fieldset>
         {error && (
-          <p role="alert" className={ui.error}>
+          <p role="alert" className={`${ui.error} ${admin.errorNotice}`}>
             {error}
           </p>
         )}

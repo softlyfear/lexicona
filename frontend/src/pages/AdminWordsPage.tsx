@@ -21,12 +21,12 @@ import css from './pages.module.css'
 function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <>
-      <p className={ui.error} role="alert">
+      <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
         {error instanceof ApiError && error.status === 404
           ? 'Аккаунт или слово больше недоступны.'
           : errorMessage(error)}
       </p>
-      <div>
+      <div className={rows.actions}>
         <button type="button" className={ui.button} onClick={retry}>
           Повторить
         </button>
@@ -114,13 +114,15 @@ function AccountWords({ account }: { account: AdminUser }) {
         </button>
       </form>
       {notice === 'uncertain' || notice === 'forbidden' ? (
-        <p className={ui.error} role="alert">
+        <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
           {notice === 'uncertain'
             ? 'Не удалось подтвердить изменение. Проверьте текущее состояние словаря перед повторным действием.'
             : 'Запрос отклонён. Перед повторным действием проверьте состояние словаря.'}
         </p>
       ) : notice ? (
-        <p role="status">{notice === 'saved' ? 'Слово сохранено.' : 'Слово удалено.'}</p>
+        <p role="status" className={rows.notice}>
+          {notice === 'saved' ? 'Слово сохранено.' : 'Слово удалено.'}
+        </p>
       ) : null}
       <WordResults
         accountId={account.id}
@@ -169,7 +171,12 @@ function WordResults({
       scope.run(() => api.searchAdminWords(accountId, { q: query, offset }, signal), signal),
   })
   if (words.isError) return <ReadError error={words.error} retry={() => void words.refetch()} />
-  if (!words.data) return <p role="status">Загружаем слова…</p>
+  if (!words.data)
+    return (
+      <p role="status" className={rows.notice}>
+        Загружаем слова…
+      </p>
+    )
   const { items, next_offset: nextOffset } = words.data
   return (
     <>
@@ -190,7 +197,7 @@ function WordResults({
                   </p>
                 )}
               </div>
-              <div className={dictionary.actions}>
+              <div className={`${dictionary.actions} ${dictionary.rowActions}`}>
                 <button
                   type="button"
                   className={ui.button}
@@ -209,7 +216,7 @@ function WordResults({
                 </button>
                 <button
                   type="button"
-                  className={ui.danger}
+                  className={`${ui.danger} ${rows.dangerAction}`}
                   aria-label={`Удалить: ${word.headword}`}
                   onClick={() => open('delete', word.id)}
                 >
@@ -220,10 +227,10 @@ function WordResults({
           ))}
         </ul>
       ) : (
-        <p>Нет подходящих слов.</p>
+        <p className={rows.notice}>Нет подходящих слов.</p>
       )}
       {(pageNumber > 1 || nextOffset !== null) && (
-        <nav className={dictionary.actions} aria-label="Страницы словаря">
+        <nav className={rows.pagination} aria-label="Страницы словаря">
           <button
             type="button"
             className={ui.button}
@@ -461,11 +468,17 @@ function EditorSnapshot({
         {deleting ? 'Удаление слова' : wordId ? 'Редактирование слова' : 'Новое слово'} ·{' '}
         {account.login}
       </h2>
-      {pending && <p role="status">Сохраняем изменение…</p>}
+      {pending && (
+        <p role="status" className={rows.notice}>
+          Сохраняем изменение…
+        </p>
+      )}
       {detail.isError && wordId && !snapshot ? (
         <ReadError error={detail.error} retry={reload} />
       ) : wordId && !snapshot ? (
-        <p role="status">Загружаем слово…</p>
+        <p role="status" className={rows.notice}>
+          Загружаем слово…
+        </p>
       ) : deleting && snapshot ? (
         <>
           <p>
@@ -474,14 +487,14 @@ function EditorSnapshot({
           </p>
           <p>{snapshot.translations.join(', ')}</p>
           {failure && (
-            <p className={ui.error} role="alert">
+            <p className={`${ui.error} ${rows.errorNotice}`} role="alert">
               {failure.message}
             </p>
           )}
-          <div className={css.actions}>
+          <div className={rows.actions}>
             <button
               type="button"
-              className={ui.danger}
+              className={`${ui.danger} ${rows.dangerAction}`}
               disabled={pending || detail.isFetching || needsFreshDetail || failure?.review}
               onClick={() => void write()}
             >
@@ -557,7 +570,7 @@ function EditorSnapshot({
       {stateNotice && (
         <p
           role={stateNotice.error ? 'alert' : 'status'}
-          className={stateNotice.error ? ui.error : undefined}
+          className={stateNotice.error ? `${ui.error} ${rows.errorNotice}` : rows.notice}
         >
           {stateNotice.message}
         </p>

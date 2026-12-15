@@ -15,8 +15,8 @@ from starlette.types import Scope
 from lexicona.config import Settings
 from lexicona.infrastructure import kokoro
 from lexicona.infrastructure.db import Database
+from lexicona.infrastructure.password_vault import PasswordVault
 from lexicona.infrastructure.provider_limits import ProviderLimits
-from lexicona.infrastructure.security import LoginThrottle
 from lexicona.interfaces.http.deps import Db
 from lexicona.interfaces.http.routers import (
     admin,
@@ -50,6 +50,7 @@ class SpaFiles(StaticFiles):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    password_vault = PasswordVault.from_settings(settings)
     database = Database(settings.database_url)
 
     @asynccontextmanager
@@ -63,8 +64,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = database
+    app.state.password_vault = password_vault
     app.state.registration_attempts = deque()
-    app.state.admin_password_attempts = LoginThrottle(attempts=5)
     app.state.dictionary_provider_limits = ProviderLimits()
 
     @app.exception_handler(RequestValidationError)

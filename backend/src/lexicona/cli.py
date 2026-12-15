@@ -10,6 +10,7 @@ from lexicona.application.accounts import create_account
 from lexicona.config import Settings
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import AuthSession, User
+from lexicona.infrastructure.password_vault import PasswordVault
 from lexicona.infrastructure.security import hash_password
 
 MIN_PASSWORD_LENGTH = 12
@@ -35,7 +36,12 @@ async def _run(args: argparse.Namespace, database: Database) -> str:
             return "\n".join(f"{u.login}{' (admin)' if u.is_admin else ''}" for u in users)
 
         if args.command == "create-user":
-            if not await create_account(db, login=args.login, password_hash=args.password_hash):
+            if not await create_account(
+                db,
+                login=args.login,
+                password_hash=args.password_hash,
+                password_cipher=getattr(args, "password_cipher", None),
+            ):
                 sys.exit(f"User {args.login!r} already exists.")
             return f"Created {args.login!r}."
 
@@ -57,6 +63,7 @@ async def _run(args: argparse.Namespace, database: Database) -> str:
         if user is None:
             sys.exit(f"User {args.login!r} not found.")
         user.password_hash = args.password_hash
+        user.password_cipher = getattr(args, "password_cipher", None)
         # A new password logs the user out everywhere.
         await db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
         await db.commit()
@@ -74,11 +81,14 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command != "list-users" and not 1 <= len(args.login) <= MAX_LOGIN_LENGTH:
         sys.exit(f"Login must be 1 to {MAX_LOGIN_LENGTH} characters.")
+    settings = Settings()
     if args.command in {"create-user", "set-password"}:
-        args.password_hash = hash_password(_read_password())
+        password = _read_password()
+        args.password_hash = hash_password(password)
+        args.password_cipher = PasswordVault.from_settings(settings).encrypt(password)
 
     async def run() -> str:
-        database = Database(Settings().database_url)
+        database = Database(settings.database_url)
         try:
             return await _run(args, database)
         except OperationalError:

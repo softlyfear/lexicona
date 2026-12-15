@@ -22,7 +22,7 @@ from lexicona.infrastructure.security import (
     verify_password_limited,
 )
 from lexicona.interfaces.http.account_inputs import ChangePasswordIn
-from lexicona.interfaces.http.deps import SESSION_COOKIE, AppSettings, CurrentAuth, Db
+from lexicona.interfaces.http.deps import SESSION_COOKIE, AppSettings, CurrentAuth, Db, Vault
 from lexicona.interfaces.http.preauth import (
     check_origin,
     clear_token,
@@ -132,7 +132,9 @@ def _clear_session_cookie(response: Response, settings: AppSettings) -> None:
 
 
 @router.post("/login")
-async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings) -> SessionOut:
+async def login(
+    body: LoginIn, response: Response, db: Db, settings: AppSettings, vault: Vault
+) -> SessionOut:
     user = await lookup_login(db, body.login)
     key = user.login if user is not None and user.login_case_insensitive else body.login
     if throttle.blocked(key):
@@ -169,6 +171,15 @@ async def login(body: LoginIn, response: Response, db: Db, settings: AppSettings
         await db.rollback()
         throttle.fail(key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+    refreshed = await db.execute(
+        update(User)
+        .where(User.id == user_id, User.password_hash == verified_hash, ~User.is_blocked)
+        .values(password_cipher=vault.encrypt(body.password))
+    )
+    if refreshed.rowcount != 1:  # type: ignore[attr-defined]
+        await db.rollback()
+        throttle.fail(key)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     await db.commit()
     user = await db.scalar(select(User).where(User.id == user_id, ~User.is_blocked))
     if user is None:
@@ -193,7 +204,7 @@ async def registration_csrf(
     dependencies=[Depends(require_registration_csrf)],
 )
 async def register(
-    body: RegistrationIn, request: Request, db: Db, settings: AppSettings
+    body: RegistrationIn, request: Request, db: Db, settings: AppSettings, vault: Vault
 ) -> Response:
     # One FIFO for the app, independent of login and proxy source addresses.
     # Check and append without awaiting, before Argon2 or a database write.
@@ -206,8 +217,13 @@ async def register(
     attempts.append(now)
 
     password_hash = await hash_password_limited(body.password)
+    password_cipher = vault.encrypt(body.password)
     if not await create_account(
-        db, login=body.login.lower(), password_hash=password_hash, display_name=body.display_name
+        db,
+        login=body.login.lower(),
+        password_hash=password_hash,
+        password_cipher=password_cipher,
+        display_name=body.display_name,
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "login_taken")
     response = Response(status_code=status.HTTP_201_CREATED)
@@ -217,7 +233,12 @@ async def register(
 
 @router.post("/change-password")
 async def change_password(
-    body: ChangePasswordIn, response: Response, auth: CurrentAuth, db: Db, settings: AppSettings
+    body: ChangePasswordIn,
+    response: Response,
+    auth: CurrentAuth,
+    db: Db,
+    settings: AppSettings,
+    vault: Vault,
 ) -> SessionOut:
     user_id = auth.user.id
     session_id = auth.session.id
@@ -229,6 +250,7 @@ async def change_password(
         password_throttle.fail(user_id)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_current_password")
     new_hash = await hash_password_limited(body.new_password)
+    new_cipher = vault.encrypt(body.new_password)
     valid_session = (
         select(AuthSession.id)
         .where(
@@ -241,7 +263,7 @@ async def change_password(
     changed = await db.execute(
         update(User)
         .where(User.id == user_id, User.password_hash == old_hash, valid_session)
-        .values(password_hash=new_hash)
+        .values(password_hash=new_hash, password_cipher=new_cipher)
     )
     if changed.rowcount != 1:  # type: ignore[attr-defined]
         await db.rollback()

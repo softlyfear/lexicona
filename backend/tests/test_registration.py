@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from httpx import Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from lexicona.cli import _run
 from lexicona.infrastructure.db import Database
@@ -52,6 +52,9 @@ async def test_public_registration_creates_no_session_and_isolates_words(
         assert user is not None
         assert user.display_name == "Новый пользователь"
         assert user.password_hash.startswith("$argon2id$")
+        assert user.password_cipher is not None
+        assert password not in user.password_cipher
+        assert app.state.password_vault.decrypt(user.password_cipher) == password
         assert not user.is_admin
         assert not user.is_blocked
         assert await db.scalar(select(AuthSession.id).where(AuthSession.user_id == user.id)) is None
@@ -67,6 +70,30 @@ async def test_public_registration_creates_no_session_and_isolates_words(
     own_word = await add_word(anon, "cat", "кот")
     assert (await anon.get(f"/api/words/{other_word['id']}")).status_code == 404
     assert (await bob.get(f"/api/words/{own_word['id']}")).status_code == 404
+
+
+async def test_login_backfills_and_refreshes_encrypted_copy_for_legacy_account(
+    app: FastAPI, anon: Client, create_user: Callable[..., Awaitable[User]]
+) -> None:
+    legacy = await create_user("legacy_member")
+    async with app.state.db.sessions() as db:
+        assert await db.scalar(select(User.password_cipher).where(User.id == legacy.id)) is None
+    await anon.login("legacy_member")
+    async with app.state.db.sessions() as db:
+        first = await db.scalar(select(User.password_cipher).where(User.id == legacy.id))
+        assert first is not None and first != PASSWORD
+        assert app.state.password_vault.decrypt(first) == PASSWORD
+        await db.execute(
+            update(User)
+            .where(User.id == legacy.id)
+            .values(password_cipher="stale undecryptable copy")
+        )
+        await db.commit()
+    await anon.login("legacy_member")
+    async with app.state.db.sessions() as db:
+        refreshed = await db.scalar(select(User.password_cipher).where(User.id == legacy.id))
+        assert refreshed is not None and refreshed != first
+        assert app.state.password_vault.decrypt(refreshed) == PASSWORD
 
 
 async def test_preauth_is_independent_of_existing_session(alice: Client) -> None:

@@ -59,7 +59,7 @@ function Choice<T extends string>({
 }) {
   return (
     <label className={ui.field}>
-      {label}
+      <span className={ui.label}>{label}</span>
       <select
         className={ui.input}
         value={value}
@@ -95,7 +95,7 @@ export function TrainingPreferenceFields({
   ) {
     return (
       <label className={ui.field}>
-        {label}
+        <span className={ui.label}>{label}</span>
         <input
           className={ui.input}
           type="number"
@@ -225,7 +225,7 @@ export function SpeechPreferenceFields({
         onChange={(en_locale) => change({ en_locale })}
       />
       <label className={ui.field}>
-        Скорость речи
+        <span className={ui.label}>Скорость речи</span>
         <select
           className={ui.input}
           value={draft.rate}
@@ -245,7 +245,7 @@ export function SpeechPreferenceFields({
         onChange={(engine_en) => change({ engine_en })}
       />
       <label className={ui.field}>
-        Источник русской речи
+        <span className={ui.label}>Источник русской речи</span>
         <select
           className={ui.input}
           value={draft.engine_ru}

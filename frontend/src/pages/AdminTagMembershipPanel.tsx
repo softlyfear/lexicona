@@ -4,6 +4,7 @@ import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type Tag }
 import ui from '../components/ui.module.css'
 import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
+import rows from './AdminUsersPage.module.css'
 
 function writeError(error: unknown) {
   if (!(error instanceof ApiError) || error.status >= 500 || error.status < 400)
@@ -142,7 +143,7 @@ export function AdminTagMembershipPanel({
   }
 
   return (
-    <section className={dictionary.panel} aria-labelledby={headingId}>
+    <section className={`${ui.card} ${dictionary.panel}`} aria-labelledby={headingId}>
       <h3 id={headingId} ref={heading} tabIndex={-1}>
         Слова тега «{tag.name}» · {account.login}
       </h3>
@@ -193,15 +194,22 @@ export function AdminTagMembershipPanel({
           Найти
         </button>
       </form>
-      {pending && <p role="status">Обновляем связь…</p>}
+      {pending && (
+        <p role="status" className={rows.notice}>
+          Обновляем связь…
+        </p>
+      )}
       {notice && (
-        <p role={notice.error ? 'alert' : 'status'} className={notice.error ? ui.error : undefined}>
+        <p
+          role={notice.error ? 'alert' : 'status'}
+          className={notice.error ? `${ui.error} ${rows.errorNotice}` : rows.notice}
+        >
           {notice.message}
         </p>
       )}
       {tagsError && (
         <div className={dictionary.actions}>
-          <p role="alert" className={ui.error}>
+          <p role="alert" className={`${ui.error} ${rows.errorNotice}`}>
             Не удалось обновить список тегов.
           </p>
           <button
@@ -214,12 +222,12 @@ export function AdminTagMembershipPanel({
           </button>
         </div>
       )}
-      <p role="status" ref={pageStatus} tabIndex={-1}>
+      <p role="status" ref={pageStatus} tabIndex={-1} className={dictionary.pageStatus}>
         {words.isFetching ? 'Загружаем слова…' : `Страница ${offsets.length}`}
       </p>
       {words.isFetching ? null : words.isError ? (
         <div className={dictionary.actions}>
-          <p role="alert" className={ui.error}>
+          <p role="alert" className={`${ui.error} ${rows.errorNotice}`}>
             {words.error instanceof ApiError && words.error.status === 404
               ? 'Аккаунт или тег больше недоступны.'
               : errorMessage(words.error)}
@@ -244,7 +252,7 @@ export function AdminTagMembershipPanel({
                 <h3 lang="en">{word.headword}</h3>
                 <p>{word.translations.join(', ')}</p>
               </div>
-              <div className={dictionary.actions}>
+              <div className={`${dictionary.actions} ${dictionary.rowActions}`}>
                 <button
                   type="button"
                   className={ui.button}
@@ -261,10 +269,10 @@ export function AdminTagMembershipPanel({
           ))}
         </ul>
       ) : (
-        <p>Нет подходящих слов.</p>
+        <p className={rows.notice}>Нет подходящих слов.</p>
       )}
       {(canGoBack || nextOffset !== null) && (
-        <nav className={dictionary.actions} aria-label="Страницы слов тега">
+        <nav className={rows.pagination} aria-label="Страницы слов тега">
           <button
             type="button"
             className={ui.button}
@@ -283,7 +291,7 @@ export function AdminTagMembershipPanel({
           </button>
         </nav>
       )}
-      <div>
+      <div className={rows.actions}>
         <button type="button" className={ui.button} disabled={pending} onClick={close}>
           К списку тегов
         </button>

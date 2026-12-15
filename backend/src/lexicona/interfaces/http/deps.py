@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lexicona.config import Settings
 from lexicona.infrastructure.db import Database, utcnow
 from lexicona.infrastructure.models import AuthSession, User
+from lexicona.infrastructure.password_vault import PasswordVault
 from lexicona.infrastructure.security import token_hash
 
 SESSION_COOKIE = "lexicona_session"
@@ -28,8 +29,14 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def get_password_vault(request: Request) -> PasswordVault:
+    vault: PasswordVault = request.app.state.password_vault
+    return vault
+
+
 Db = Annotated[AsyncSession, Depends(get_db)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
+Vault = Annotated[PasswordVault, Depends(get_password_vault)]
 
 
 @dataclass(frozen=True, slots=True)

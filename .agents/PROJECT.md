@@ -195,13 +195,23 @@ query key ['tags', userId, sessionGeneration] в словаре; сохране�
 одного администратора из существующих незаблокированных аккаунтов.
 
 `PATCH /api/admin/users/{id}/profile` updates the supplied display name and/or
-difficulty only. `POST /api/admin/users/{id}/password` sets a new password for
-another regular account and revokes that account's sessions. It requires the
-acting administrator's current password, with a per-actor attempt limit.
-Argon2 runs outside the SQLite write lock; the transaction rechecks the live
-session, role and original actor hash. Both mutations use CSRF and same-origin
-checks and commit a content-free account audit event. No password or hash is
-readable via the console.
+difficulty only. `GET /api/admin/users/{id}/password` returns the target regular
+account's recoverable encrypted password copy (or null when absent or
+undecryptable) from one admin read snapshot. `POST /api/admin/users/{id}/password`
+sets a new password for another regular account without an old-password
+confirmation and revokes that account's sessions. Both password routes keep the
+regular non-self target rule, CSRF/same-origin checks on the mutation, and
+`no-store`. Argon2 runs outside the SQLite write lock; the transaction rechecks
+the live session, role and target and commits hash/cipher changes, session
+revocation and a content-free `password_reset` audit event together.
+Passwords remain Argon2 hashes for authentication. A nullable Fernet-encrypted
+copy in `users.password_cipher` is updated on registration, successful login,
+self password change, admin reset and CLI password writes; existing accounts gain
+a copy at their next successful login. The key comes from
+`LEXICONA_PASSWORD_VIEW_KEY` or a persistent 0600 `.password-view-key` file next
+to SQLite. Stored copies are never logged, cached, or exposed outside the admin
+endpoint; migration `b8f1c2d4e6a7` is additive and downgrade refuses nonempty
+copies.
 
 `GET` and `PATCH /api/admin/users/{id}/preferences` expose only validated
 account preferences and their revision. PATCH rejects a stale revision (412)
@@ -294,9 +304,10 @@ for an admin. An admin is the actor, never the target's impersonated session.
      metadata/blocking surface with reviewed fields such as display name and
      known difficulty/preferences sections through typed settings validation
      and revision checks. Name, difficulty, and replacement of another regular
-     account's password are implemented; no credential reads, auth-session,
-     role or raw preferences JSON editing. Add owner-scoped tag actions only after specifying
-     normalized uniqueness and the effects on linked words/settings.
+     account's password and admin-only viewing of the encrypted password copy
+     are implemented; no auth-session, role or raw preferences JSON editing.
+     Add owner-scoped tag actions only after specifying normalized uniqueness
+     and the effects on linked words/settings.
   3. **Word progress:** project progress and SRS state. Allow explicit
      score-only edits and a confirmed reset through the canonical SRS rules
      with current state/version checks; no raw counter/stage/due-date overrides

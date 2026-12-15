@@ -12,13 +12,9 @@ from lexicona.application.accounts import AI_TRANSLATION_DEFAULT, AI_TRANSLATION
 from lexicona.application.tags import owns_tags
 from lexicona.domain.progress import Difficulty
 from lexicona.infrastructure.models import AdminAccountAudit, ApplicationSettings, AuthSession, User
-from lexicona.infrastructure.security import (
-    LoginThrottle,
-    hash_password_limited,
-    verify_password_limited,
-)
-from lexicona.interfaces.http.account_inputs import ChangePasswordIn
-from lexicona.interfaces.http.deps import AppSettings, Auth, CurrentAuth, Db, current_auth
+from lexicona.infrastructure.security import hash_password_limited
+from lexicona.interfaces.http.account_inputs import AdminPasswordResetIn
+from lexicona.interfaces.http.deps import AppSettings, Auth, CurrentAuth, Db, Vault, current_auth
 from lexicona.interfaces.http.preauth import check_origin
 from lexicona.interfaces.http.preferences import (
     PREFERENCE_FIELDS,
@@ -104,6 +100,10 @@ class PreferencesIn(PreferenceChanges):
 class PreferencesOut(BaseModel):
     revision: int
     preferences: AccountPreferences
+
+
+class AdminUserPasswordOut(BaseModel):
+    password: str | None = Field(repr=False)
 
 
 async def require_admin(auth: CurrentAuth) -> None:
@@ -312,6 +312,19 @@ async def update_preferences(
     return result
 
 
+@router.get("/{user_id}/password")
+async def read_password(
+    user_id: str, request: Request, db: Db, vault: Vault
+) -> AdminUserPasswordOut:
+    # Authorize and read the stored copy from one snapshot without locking writers.
+    await db.execute(text("BEGIN DEFERRED"))
+    auth = await current_auth(request, db)
+    await require_admin(auth)
+    await _require_reset_target(db, user_id, auth.user.id)
+    cipher = await db.scalar(select(User.password_cipher).where(User.id == user_id))
+    return AdminUserPasswordOut(password=vault.decrypt(cipher))
+
+
 @router.post(
     "/{user_id}/password",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -320,11 +333,12 @@ async def update_preferences(
 )
 async def reset_password(
     user_id: str,
-    body: ChangePasswordIn,
+    body: AdminPasswordResetIn,
     request: Request,
     settings: AppSettings,
     auth: CurrentAuth,
     db: Db,
+    vault: Vault,
 ) -> Response:
     check_origin(request, settings)
     actor_id = auth.user.id
@@ -332,21 +346,18 @@ async def reset_password(
     await _require_reset_target(db, user_id, actor_id)
     await db.rollback()
 
-    attempts: LoginThrottle = request.app.state.admin_password_attempts
-    if attempts.blocked(actor_id):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
-    # Charge each attempt before awaiting so concurrent requests and different
-    # targets cannot bypass the acting administrator's budget.
-    attempts.fail(actor_id)
-    if not await verify_password_limited(old_hash, body.current_password):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_current_password")
     new_hash = await hash_password_limited(body.new_password)
+    new_cipher = vault.encrypt(body.new_password)
 
     async with _account_write(request, db) as live:
         if live.user.id != actor_id or live.user.password_hash != old_hash:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not_authenticated")
         await _require_reset_target(db, user_id, actor_id)
-        await db.execute(update(User).where(User.id == user_id).values(password_hash=new_hash))
+        await db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(password_hash=new_hash, password_cipher=new_cipher)
+        )
         await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
         db.add(AdminAccountAudit(actor_id=actor_id, target_id=user_id, action="password_reset"))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -6,7 +6,7 @@ import { difficultyLabels } from '../difficultyLabels'
 import { updateSessionAiAccess } from '../session'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
 import { AdminPreferencesEditor } from './AdminPreferencesEditor'
-import { PasswordEditor, ProfileEditor } from './AdminUserEditors'
+import { PasswordPanel, ProfileEditor } from './AdminUserEditors'
 import admin from './AdminUsersPage.module.css'
 import css from './pages.module.css'
 
@@ -42,15 +42,14 @@ function failure(operation: Operation, error: unknown): FailedNotice {
   }
   if (status === null || status >= 500 || (status >= 200 && status < 300)) {
     if (operation === 'password')
-      return problem('Не удалось подтвердить смену пароля. Проверьте пароль при входе в аккаунт.')
+      return problem(
+        'Не удалось подтвердить смену пароля. Проверьте, удаётся ли войти с новым паролем.',
+      )
     return problem(
       'Не удалось подтвердить изменение. Обновите список, чтобы проверить состояние аккаунта.',
       'unknown',
     )
   }
-  if (operation === 'password' && detail === 'invalid_current_password')
-    return problem('Неверный текущий пароль администратора.')
-  if (operation === 'password' && status === 429) return problem(errorMessage(error))
   if (status === 422) return problem('Проверьте введённые данные.')
   return problem(`Не удалось выполнить действие. Ошибка сервера (${status}).`)
 }
@@ -217,34 +216,36 @@ export function AdminUsersPage() {
     <>
       <h1 className={css.title}>Пользователи</h1>
       {(pending || !users.data) && !loadError && (
-        <p role="status">{pending ? 'Сохраняем изменение…' : 'Загружаем пользователей…'}</p>
+        <p role="status" className={admin.notice}>
+          {pending ? 'Сохраняем изменение…' : 'Загружаем пользователей…'}
+        </p>
       )}
       {notice && !loadError && (
         <p
           role={notice.kind === 'error' ? 'alert' : 'status'}
-          className={notice.kind === 'error' ? ui.error : undefined}
+          className={notice.kind === 'error' ? `${ui.error} ${admin.errorNotice}` : admin.notice}
         >
           {notice.text}
         </p>
       )}
       {loadError && (
-        <p role="alert" className={ui.error}>
+        <p role="alert" className={`${ui.error} ${admin.errorNotice}`}>
           {loadError}
         </p>
       )}
       {(reload || loadError) && (
-        <div>
+        <div className={admin.actions}>
           <button type="button" className={ui.button} disabled={users.isFetching} onClick={refresh}>
             {reload ? 'Обновить список' : 'Повторить'}
           </button>
         </div>
       )}
-      {showList && users.data?.length === 0 && <p>Нет пользователей.</p>}
+      {showList && users.data?.length === 0 && <p className={admin.notice}>Нет пользователей.</p>}
       {showList && defaults.isSuccess && (
-        <div>
+        <div className={admin.actions}>
           <button
             type="button"
-            className={ui.button}
+            className={`${ui.button} ${admin.toggleAction}`}
             aria-label="ИИ-подсказки по умолчанию"
             aria-pressed={defaults.data.ai_translation_enabled}
             aria-disabled={busy || defaults.isFetching}
@@ -254,10 +255,14 @@ export function AdminUsersPage() {
           </button>
         </div>
       )}
-      {showList && defaults.isPending && <p role="status">Загружаем настройку по умолчанию…</p>}
+      {showList && defaults.isPending && (
+        <p role="status" className={admin.notice}>
+          Загружаем настройку по умолчанию…
+        </p>
+      )}
       {showList && defaults.isError && (
-        <div>
-          <p role="alert" className={ui.error}>
+        <div className={admin.actions}>
+          <p role="alert" className={`${ui.error} ${admin.errorNotice}`}>
             Не удалось загрузить настройку по умолчанию. {errorMessage(defaults.error)}
           </p>
           <button
@@ -308,7 +313,7 @@ export function AdminUsersPage() {
                   >
                     Настройки
                   </button>
-                  <label className={ui.field}>
+                  <label className={`${ui.field} ${admin.aiField}`}>
                     <span className={ui.label}>ИИ-подсказки</span>
                     <select
                       className={ui.input}
@@ -350,17 +355,19 @@ export function AdminUsersPage() {
                     <>
                       <button
                         type="button"
-                        className={ui.button}
-                        aria-label={`Сменить пароль: ${user.login}`}
+                        className={`${ui.button} ${admin.passwordAction}`}
+                        aria-label={`Пароль: ${user.login}`}
                         aria-expanded={selected === 'password'}
                         aria-disabled={busy}
                         onClick={(event) => select('password', user, event)}
                       >
-                        Сменить пароль
+                        Пароль
                       </button>
                       <button
                         type="button"
-                        className={`${user.is_blocked ? ui.button : ui.danger} ${admin.accessAction}`}
+                        className={
+                          user.is_blocked ? ui.button : `${ui.danger} ${admin.dangerAction}`
+                        }
                         aria-label={`${action}: ${user.login}`}
                         aria-disabled={busy}
                         onClick={() => {
@@ -395,15 +402,14 @@ export function AdminUsersPage() {
                   <AdminPreferencesEditor account={user} blocked={pending} close={closeEditor} />
                 )}
                 {regular && selected === 'password' && (
-                  <PasswordEditor
+                  <PasswordPanel
+                    key={user.id}
                     account={user}
                     busy={busy}
                     pending={pending}
                     close={closeEditor}
-                    save={(current, next) =>
-                      submit('password', user, () =>
-                        api.resetAdminUserPassword(user.id, current, next),
-                      )
+                    save={(next) =>
+                      submit('password', user, () => api.resetAdminUserPassword(user.id, next))
                     }
                   />
                 )}
