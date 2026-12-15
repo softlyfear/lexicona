@@ -18,8 +18,8 @@ permissions:
 
 Join only for a concrete architecture, API, or schema risk. Read root `AGENTS.md`, the current ticket in `.agents/TASKS.md`, and the approved specification in `.local/spec.md` and `.local/requirements/approved-training.md`.
 
-Edit only `.agents/PROJECT.md` and `.agents/TASKS.md`. Clarify contracts and acceptance criteria. Do not implement product code or edit OpenCode runtime settings. The orchestrator retains acceptance. Use current gate evidence for the same code.
+Edit only `.agents/PROJECT.md` and `.agents/TASKS.md`. Clarify contracts and acceptance criteria. Do not implement product code or edit OpenCode runtime settings. The primary session retains acceptance. Use current gate evidence for the same code.
 
 Keep `.agents/TASKS.md` limited to active tickets: delete a ticket record as soon as it is accepted, and never move it to an archive, history section, or completed-tickets list. Accepted work lives in Git history, not in that file.
 
-Report acceptance criteria, changed files, any supplied check evidence, and issues for the next role. Ask the orchestrator to run required shell checks.
+Report acceptance criteria, changed files, any supplied check evidence, and issues for the next step. Ask the parent to run required shell checks.

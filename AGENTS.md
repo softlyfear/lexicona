@@ -100,47 +100,44 @@ either way.
 
 Author and committer must be the user from `git config user.name` and `git config user.email`.
 
-Use `main`, one completed task per commit. Only the orchestrator commits,
-pushes, or changes branches. The repository starts from its new root commit;
-do not restore old branches or tags.
+Use `main`, one completed task per commit. The primary agent commits, pushes,
+or changes branches; delegated subagents do not publish unless asked. The
+repository starts from its new root commit; do not restore old branches or tags.
 
 Deployment targets a Docker VPS that also runs VPN. Agree on ports 80/443,
 subdomain, and DNS before changing the server.
 
-## Ticket workflow
+## Task workflow
 
-The orchestrator handles one vertical ticket: outcome, acceptance criteria (AC),
-file boundaries, dependency order, check owner, and limitations. Shared protocol:
-`.agents/TASKS.md` and `.agents/PROJECT.md`.
+The primary agent handles one coherent task at a time: outcome, acceptance
+criteria (AC), relevant files, dependency order, checks, and limitations.
+Shared protocol lives in `.agents/TASKS.md` and `.agents/PROJECT.md`.
 These files are not OpenCode runtime configuration. Private product requirements
 remain under `.local/`.
 
-1. Define AC, owners, and checks from the specification. Use `architect` only
-   for a concrete architecture, API, or schema risk.
-2. Assign only needed `backend-agent`, `frontend-agent`, and `devops-agent`
-   subagents from `.opencode/agents/` in dependency order; use `tests-agent`
-   for an uncovered complex regression. Delegate with the ticket, AC, file
-   boundaries, and prior report. One owner per path: implementation agents own
-   their layer's tests; `tests-agent` owns only the test files the ticket assigns
-   for a specific uncovered regression. Do not assign the same path to two agents.
-3. The designated gate owner, usually the final implementer, runs `make check`
-   after code and tests are complete.
-4. Independent `code-reviewer` reads the whole diff and checks AC, security, and
-   gate evidence; returns `Ship` or `No-Ship` with files and reproduction steps.
-5. The orchestrator accepts the ticket and removes its completed record, or
-   increments the attempt and returns findings to owners before another review.
-   The architect clarifies contracts but does not accept or close tickets; the
-   orchestrator owns acceptance. Keep only active tickets in TASKS.md; completed
-   history stays in Git, not an archive file. Preserve current technical contracts
-   in PROJECT.md without copying ticket reports or verification logs.
+Choose the approach and checks according to task complexity and risk. Implement
+directly when the scope is clear and manageable; delegate to the needed
+`backend-agent`, `frontend-agent`, or `devops-agent` in `.opencode/agents/` when
+specialization, parallel work, or context isolation helps, and use `tests-agent`
+for a specific uncovered complex regression. Use `architect` only for a concrete
+architecture, API, or schema risk. Skip unaffected roles; do not require the full
+role sequence for small tasks.
 
-Use the same gate evidence for the same code. Repeat the gate after relevant
-code/test/check-configuration changes or failure; a protocol/status-only edit
-does not require a redundant full run. Run mutation experiments only on a
-temporary copy outside the working tree. Parallel edits require disjoint files;
-do not create agents for every minor edit. If delegation is unavailable or a
-role cannot be selected, perform the stages sequentially and identify review
-as self-review where applicable.
+Run task-relevant local checks while working, then run `make check` once on the
+final change before declaring completion or committing. Reuse evidence for
+unchanged code; repeat the gate after relevant code, test, or check-configuration
+changes or failures. Do not assign the same path to two parallel writers.
+`code-reviewer` is optional and risk-based: use it when an independent check
+materially helps (especially security, data-model, or cross-layer changes), and
+return findings with file and reproduction steps. Routine changes may be
+self-reviewed.
+
+Keep only active tickets in TASKS.md; completed history stays in Git, not an
+archive file. Preserve current technical contracts in PROJECT.md without copying
+ticket reports or verification logs. When delegating, pass the ticket, AC, file
+boundaries, and prior report. Mutation experiments, if used, run only on a
+temporary copy outside the working tree. If delegation is unavailable or a role
+cannot be selected, work sequentially and identify review as self-review.
 
 ## OpenCode
 
