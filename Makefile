@@ -10,7 +10,7 @@ dictionary:
 voices: kokoro-voices
 
 kokoro-install:
-	UV_PYTHON_DOWNLOADS=never uv sync --locked --project runtime/kokoro --python 3.13
+	uv sync --locked --project runtime/kokoro --python 3.13
 
 kokoro-voices:
 	cd backend && uv run --locked python -m lexicona.infrastructure.kokoro download

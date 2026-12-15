@@ -67,7 +67,7 @@
 ### Серверная озвучка (Kokoro)
 
 Kokoro работает в отдельном Python 3.13, потому что основной сервер использует Python 3.14.
-Из корня проекта:
+Если Python 3.13 не установлен, `uv` скачает его автоматически. Из корня проекта:
 
 ```sh
 make kokoro-install
@@ -289,6 +289,17 @@ docker compose run --rm lexicona-admin set-admin example_user
 Удаление требует подтверждения и удаляет прогресс выбранных слов.
 
 ## Сервер
+
+Перед любой командой `docker compose` создайте `.env` из шаблона и закройте права:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+```
+
+Затем отредактируйте в `.env` обязательные значения сервера: `LEXICONA_DOMAIN`,
+`LEXICONA_TLS_DIR`, `LEXICONA_TLS_CERT`, `LEXICONA_TLS_KEY`, `LEXICONA_UID` и
+`LEXICONA_GID`.
 
 Один адрес на всех, аккаунт у каждого свой. База — файл `backend/data/lexicona.db` внутри проекта. Каталог `backend/data/` в git не входит, `git pull` его не затирает. Копия всего каталога проекта переносит базу на другой сервер. В `.env` укажите `LEXICONA_UID` и `LEXICONA_GID` как `id -u` и `id -g`, чтобы контейнер мог писать в эту папку.
 
