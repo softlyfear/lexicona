@@ -26,7 +26,8 @@ class Database:
         database = make_url(url).database
         if database and database != ":memory:":
             Path(database).parent.mkdir(parents=True, exist_ok=True)
-        self.engine = create_async_engine(url)
+        # Bound values include credential material and private dictionary data.
+        self.engine = create_async_engine(url, hide_parameters=True)
         event.listen(self.engine.sync_engine, "connect", _set_sqlite_pragmas)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 

@@ -130,6 +130,19 @@ async def test_same_visible_gloss_is_not_offered_twice(
     assert len(item["options"]) == len({normalize(option) for option in item["options"]}) == 6
 
 
+async def test_ru_en_never_offers_two_answers_to_the_same_visible_prompt(
+    alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(distractors, "choice_candidates", lambda: [])
+    await add_word(alice, "damage", "вред", "ущерб")
+    await add_word(alice, "harm", "вред, ущерб")
+    for en, ru in ANIMALS[:4]:
+        await add_word(alice, en, ru)
+    session = await start(alice, direction="ru_en", size="all")
+    # Neither synonym has five unambiguous distractors.
+    assert {item["prompt"] for item in session["items"]} == {ru for _, ru in ANIMALS[:4]}
+
+
 async def test_ru_en_direction(alice: Client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(distractors, "choice_candidates", lambda: [])
     await seed(alice)

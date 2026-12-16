@@ -80,19 +80,34 @@ function loadWorker(
       }),
     },
   }
+  const fetch = vi.fn()
   const context = createSandbox({
     self,
     caches,
     Request: FakeRequest,
     URL,
-    fetch: vi.fn(),
+    fetch,
   })
   runScript(
     `const version = 'test'\nconst publicFiles = ${JSON.stringify(releaseFiles)}\n${source}`,
     context,
   )
-  return { handlers, order, cache, caches, self }
+  return { handlers, order, cache, caches, self, fetch }
 }
+
+it('still opens the online app when shell storage fails', async () => {
+  const { handlers, caches, fetch } = loadWorker()
+  caches.open.mockRejectedValueOnce(new Error('storage unavailable'))
+  fetch.mockResolvedValue('online shell')
+  const request = { url: 'https://lexicona.test/training', method: 'GET', mode: 'navigate' }
+  const response = new Promise((resolve) => {
+    const event = { request, respondWith: resolve, waitUntil: vi.fn() }
+    handlers.get('fetch')!(event)
+  })
+
+  await expect(response).resolves.toBe('online shell')
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(request)
+})
 
 function start(handlers: Map<string, WorkerHandler>, type: string) {
   let pending: Promise<unknown> | undefined

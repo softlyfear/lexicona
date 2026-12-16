@@ -248,6 +248,9 @@ export function PasswordPanel({
       setError('')
       if (save(newPassword)) {
         submitting.current = true
+        // Even a lost response may mean the server replaced the password.
+        activeRequest.current?.abort()
+        setLoad({ status: 'cleared' })
         event.currentTarget.reset()
       }
     }

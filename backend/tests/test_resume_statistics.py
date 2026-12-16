@@ -163,7 +163,10 @@ async def test_statistics_moscow_boundaries_and_owner(
     ] == 1
 
 
-async def test_corrupt_matching_cannot_resume_but_can_finish(app: FastAPI, alice: Client) -> None:
+@pytest.mark.parametrize("corruption", ["empty", "duplicate_index", "duplicate_option", "nested"])
+async def test_corrupt_matching_cannot_resume_but_can_finish(
+    app: FastAPI, alice: Client, corruption: str
+) -> None:
     for en, ru in [("cat", "кот"), ("dog", "собака")]:
         await add_word(alice, en, ru)
     session = (await alice.post("/api/training/sessions", json={"mode": "matching"})).json()
@@ -174,7 +177,16 @@ async def test_corrupt_matching_cannot_resume_but_can_finish(app: FastAPI, alice
     async with database.sessions() as db:
         item = await db.get(TrainingItem, item_id)
         assert item is not None
-        item.options = []
+        other = await db.get(TrainingItem, session["items"][1]["id"])
+        assert other is not None
+        if corruption == "empty":
+            item.options = []
+        elif corruption == "duplicate_index":
+            other.correct_option = item.correct_option
+        elif corruption == "duplicate_option":
+            item.options = other.options = [item.options[0]] * 2
+        else:
+            item.options = other.options = [item.options, item.options]  # type: ignore[list-item]
         await db.commit()
     response = await alice.get(f"/api/training/sessions/{session['id']}")
     assert response.status_code == 409 and response.json()["detail"] == "invalid_matching_snapshot"

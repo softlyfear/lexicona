@@ -503,6 +503,8 @@ it('validates, clears credentials immediately and reports password success only 
   fireEvent.submit(form)
   expect(reset).toHaveBeenCalledExactlyOnceWith(member.id, emojiPassword)
   expectClearedPasswordInputs(form)
+  expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Показать текущий пароль' })).toBeDisabled()
   expect(screen.queryByText(/пароль изменён/)).not.toBeInTheDocument()
   expect(queryClient.getMutationCache().getAll()).toEqual([])
   expectNoStoredSecret(currentPasswordValue)
@@ -537,6 +539,8 @@ it.each([
   expect(screen.queryByText(/пароль изменён/)).not.toBeInTheDocument()
   expectClearedPasswordInputs(form)
   expect(reset).toHaveBeenCalledExactlyOnceWith(member.id, nextPassword)
+  expect(screen.queryByText(currentPasswordValue)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Показать текущий пароль' })).toBeEnabled()
 
   fillNewPassword(form)
   act(() => window.dispatchEvent(new Event('pagehide')))
@@ -552,35 +556,44 @@ it.each([
   expect(reset).toHaveBeenCalledOnce()
 })
 
-it('ignores a late current-password response after pagehide and clears inputs', async () => {
-  rememberSession(admin)
-  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
-  let resolvePassword!: (value: string | null) => void
-  const get = vi
-    .mocked(api.getAdminUserPassword)
-    .mockReturnValueOnce(new Promise((resolve) => (resolvePassword = resolve)))
-  mountApp()
+it.each(['pagehide', 'reset'])(
+  'ignores a late current-password response after %s and clears inputs',
+  async (action) => {
+    rememberSession(admin)
+    vi.spyOn(api, 'listAdminUsers').mockResolvedValue([member])
+    let resolvePassword!: (value: string | null) => void
+    const get = vi
+      .mocked(api.getAdminUserPassword)
+      .mockReturnValueOnce(new Promise((resolve) => (resolvePassword = resolve)))
+    mountApp()
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
-  const panel = screen.getByRole('region', { name: 'Пароль · member' })
-  const form = within(panel).getByRole('form', { name: 'Пароль · member' })
-  fillNewPassword(form)
-  const signal = get.mock.calls[0]?.[1]
-  expect(signal?.aborted).toBe(false)
+    fireEvent.click(await screen.findByRole('button', { name: 'Пароль: member' }))
+    const panel = screen.getByRole('region', { name: 'Пароль · member' })
+    const form = within(panel).getByRole('form', { name: 'Пароль · member' })
+    fillNewPassword(form)
+    const signal = get.mock.calls[0]?.[1]
+    expect(signal?.aborted).toBe(false)
 
-  act(() => window.dispatchEvent(new Event('pagehide')))
-  expect(signal?.aborted).toBe(true)
-  expectClearedPasswordInputs(form)
-  expect(await within(panel).findByText('Текущий пароль скрыт.')).toBeVisible()
-  await act(async () => resolvePassword('late-secret'))
-  expect(within(panel).queryByText('late-secret')).not.toBeInTheDocument()
-  expect(within(panel).getByText('Текущий пароль скрыт.')).toBeVisible()
+    if (action === 'reset') {
+      vi.spyOn(api, 'resetAdminUserPassword').mockRejectedValue(new TypeError('Failed to fetch'))
+      fireEvent.submit(form)
+      await screen.findByRole('alert')
+    } else {
+      act(() => window.dispatchEvent(new Event('pagehide')))
+    }
+    expect(signal?.aborted).toBe(true)
+    expectClearedPasswordInputs(form)
+    expect(await within(panel).findByText('Текущий пароль скрыт.')).toBeVisible()
+    await act(async () => resolvePassword('late-secret'))
+    expect(within(panel).queryByText('late-secret')).not.toBeInTheDocument()
+    expect(within(panel).getByText('Текущий пароль скрыт.')).toBeVisible()
 
-  get.mockResolvedValueOnce('fresh-secret')
-  fireEvent.click(within(panel).getByRole('button', { name: 'Показать текущий пароль' }))
-  expect(await within(panel).findByText('fresh-secret')).toBeVisible()
-  expect(get).toHaveBeenCalledTimes(2)
-})
+    get.mockResolvedValueOnce('fresh-secret')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Показать текущий пароль' }))
+    expect(await within(panel).findByText('fresh-secret')).toBeVisible()
+    expect(get).toHaveBeenCalledTimes(2)
+  },
+)
 
 it.each(['offline', 'role loss', 'account loss'])(
   'clears the loaded password secret and inputs on %s',

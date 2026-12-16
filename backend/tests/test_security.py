@@ -3,8 +3,25 @@ import threading
 import time
 
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from lexicona.infrastructure import security
+from lexicona.infrastructure.db import Database
+
+
+async def test_failed_password_write_hides_bound_values(app: FastAPI) -> None:
+    database: Database = app.state.db
+    async with database.sessions() as db:
+        # Missing required user fields force an error after binding the values.
+        with pytest.raises(IntegrityError) as failure:
+            await db.execute(
+                text("INSERT INTO users (password_hash, password_cipher) VALUES (:hash, :cipher)"),
+                {"hash": "private-hash-marker", "cipher": "private-cipher-marker"},
+            )
+    assert "private-hash-marker" not in str(failure.value)
+    assert "private-cipher-marker" not in str(failure.value)
 
 
 def test_login_throttle_does_not_create_keys_for_unknown_logins() -> None:
