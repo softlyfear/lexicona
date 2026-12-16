@@ -397,7 +397,9 @@ export async function syncOffline(
         return { ...latest, retirements: enqueueRetirement(latest, requestKey, version ?? 1) }
       return
     }
-    if (preparing && (latest.key !== oldKey || latest.pack?.id !== oldPackId)) return
+    // Another tab may already have installed this response under the shared
+    // request key. Our older size preference must not retire its active pack.
+    if (latest.key !== oldKey || latest.pack?.id !== oldPackId) return
     if (latest.attempts.length) {
       if (preparing)
         return {

@@ -385,6 +385,8 @@ def _build_item(
     """Return (prompt, options, correct index), or None if no unambiguous distractors exist."""
 
     answer, answer_key = _answer_side(target, direction)
+    prompt = _prompt_text(target, direction)
+    prompt_key = _choice_key(normalize(prompt))
     seen = {answer_key}
     distractors: list[str] = []
     for other in _rng.sample(pool, len(pool)):
@@ -394,6 +396,9 @@ def _build_item(
         if _choice_key(other.normalized_headword) == _choice_key(target.normalized_headword):
             continue
         if _meanings(other) & _meanings(target):
+            continue
+        # A single comma-separated gloss can look identical to several translations.
+        if direction == "ru_en" and _answer_side(other, "en_ru")[1] == prompt_key:
             continue
         text, key = _answer_side(other, direction)
         if key in seen:
@@ -407,7 +412,7 @@ def _build_item(
 
     correct = _rng.randrange(OPTION_COUNT)
     options = [*distractors[:correct], answer, *distractors[correct:]]
-    return _prompt_text(target, direction), options, correct
+    return prompt, options, correct
 
 
 async def _select_targets(
@@ -939,11 +944,15 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
         offset = 0
         while offset < len(items):
             options = items[offset].options
+            if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+                raise HTTPException(409, "invalid_matching_snapshot")
             size = len(options)
             batch = items[offset : offset + size]
             if (
                 not 1 <= size <= 8
                 or len(batch) != size
+                or len(set(options)) != size
+                or len({item.correct_option for item in batch}) != size
                 or any(
                     item.position != offset + index
                     or item.options != options
@@ -1290,7 +1299,11 @@ async def hint_item(item_id: str, body: LetterHintIn, auth: CurrentAuth, db: Db)
         or not item.expected_answers
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer_for_mode")
-    if word is None or item.outcome is not None or item.session.status != "active":
+    if (
+        item_unavailable(item.session, item, word)
+        or item.outcome is not None
+        or item.session.status != "active"
+    ):
         raise HTTPException(409, "item_closed")
     shown, complete = hinted_text(body.text, item.expected_answers)
     if normalize_answer(body.text) and normalize_answer(body.text) in {

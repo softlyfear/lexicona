@@ -55,7 +55,11 @@ self.addEventListener('fetch', (event) => {
         : null
   if (file) {
     event.respondWith(
-      caches.open(cacheName).then(async (cache) => (await cache.match(file)) ?? fetch(request)),
+      caches
+        .open(cacheName)
+        .then((cache) => cache.match(file))
+        .catch(() => undefined)
+        .then((cached) => cached ?? fetch(request)),
     )
   }
 })

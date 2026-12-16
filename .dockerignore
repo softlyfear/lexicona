@@ -6,6 +6,12 @@
 **/__pycache__
 **/.*_cache
 backend/data
+**/.password-view-key
+**/.password-view-key-*
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite*
 .opencode
 opencode.jsonc
 .agents

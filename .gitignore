@@ -17,6 +17,8 @@ coverage/
 
 # Data and secrets
 backend/data/
+.password-view-key
+.password-view-key-*
 *.db
 *.db-shm
 *.db-wal

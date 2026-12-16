@@ -58,6 +58,9 @@ async def test_restored_word_marks_open_item_unavailable_on_resume(
     assert item["state"] == "done"
     assert item["result"]["outcome"] == "unavailable"
     assert item["result"]["reason"] == "training_state_changed"
+    for text in ("ко", "кот"):
+        hint = await alice.post(f"/api/training/items/{item['id']}/hint", json={"text": text})
+        assert hint.status_code == 409 and hint.json()["detail"] == "item_closed"
 
 
 async def test_state_toggle_owner_csrf_validation_and_lists(

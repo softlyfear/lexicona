@@ -247,6 +247,23 @@ describe('offline exercise size', () => {
     expect(stored).toMatchObject({ pack: { id: 'new-pack' }, key: reserved, nextKey: null })
   })
 
+  it('does not retire a package another tab already installed for its newer size', async () => {
+    stored.nextKey = 'shared-request'
+    const installed = pack('new-pack', 20)
+    const retire = vi.spyOn(api, 'retireOfflinePack').mockResolvedValue(undefined)
+    vi.spyOn(api, 'offlineExercisePack')
+      .mockImplementationOnce(async () => {
+        await sync(20)
+        return installed
+      })
+      .mockResolvedValue(installed)
+
+    await sync(5)
+
+    expect(retire.mock.calls).toEqual([['current-key', 3]])
+    expect(stored).toMatchObject({ pack: installed, key: 'shared-request', nextKey: null })
+  })
+
   it('renews an expired package using its existing key after replaying pending answers', async () => {
     stored.pack = { ...legacyPack('current-pack', 10), expires_at: '2027-01-02T00:00:00Z' }
     stored.nextKey = 'interrupted-replacement'
