@@ -131,6 +131,86 @@ it('binds dictionary reads to the active session and clears stale account UI on 
   expect(node('status').textContent).toBe('Войдите снова.')
 })
 
+it('creates a personal word with multiple translations and reloads the full dictionary', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [])
+  node<HTMLInputElement>('query').value = 'other'
+  submit('search')
+  take('GET', '/words?training=all&q=other').respond(200, [])
+
+  node('add-word').click()
+  expect(node('home').hidden).toBe(true)
+  expect(node('word-editor').hidden).toBe(false)
+  node<HTMLInputElement>('headword').value = ' apple '
+  node<HTMLTextAreaElement>('translations').value = ' яблоко \n \n плод, а не дерево '
+  node<HTMLInputElement>('transcription').value = ' /æpəl/ '
+  submit('create-word')
+  const create = take('POST', '/words')
+  expect(create.headers['X-CSRF-Token']).toBe(auth.csrf_token)
+  expect(create.headers['Content-Type']).toBe('application/json')
+  const saved = {
+    headword: 'apple',
+    translations: ['яблоко', 'плод, а не дерево'],
+    transcription: '/æpəl/',
+  }
+  expect(JSON.parse(create.body)).toEqual(saved)
+  create.respond(201, saved)
+  take('GET', '/words?training=all&q=').respond(200, [saved])
+  expect(node('home').hidden).toBe(false)
+  expect(node('word-editor').hidden).toBe(true)
+  expect(node<HTMLInputElement>('headword').value).toBe('')
+  expect(node('word-notice').textContent).toBe('Слово добавлено.')
+  expect(node('words').textContent).toContain('apple /æpəl/ — яблоко')
+})
+
+it('keeps the draft on validation, duplicate or network errors and clears it on cancel', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [])
+  node<HTMLInputElement>('query').value = 'saved filter'
+  node('add-word').click()
+  const headword = node<HTMLInputElement>('headword')
+  const translations = node<HTMLTextAreaElement>('translations')
+  headword.value = 'apple'
+  translations.value = ' \n '
+  submit('create-word')
+  expect(node('status').textContent).toBe('Введите слово и хотя бы один перевод.')
+  translations.value = 'яблоко'
+  submit('create-word')
+  take('POST', '/words').respond(409, { detail: 'word_exists' })
+  expect(node('status').textContent).toBe('Такое слово уже есть в словаре.')
+  submit('create-word')
+  take('POST', '/words').respond(422, { detail: [] })
+  expect(node('status').textContent).toContain('Проверьте слово и переводы')
+  submit('create-word')
+  take('POST', '/words').ontimeout()
+  expect(node('status').textContent).toContain('Не удалось выполнить запрос')
+  expect(node('word-editor').hidden).toBe(false)
+  expect(headword.value).toBe('apple')
+  expect(translations.value).toBe('яблоко')
+  node('cancel-word').click()
+  expect(node('word-editor').hidden).toBe(true)
+  expect(headword.value).toBe('')
+  expect(translations.value).toBe('')
+  expect(node<HTMLInputElement>('query').value).toBe('saved filter')
+})
+
+it('clears a private word draft if its session is no longer valid', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [])
+  node('add-word').click()
+  node<HTMLInputElement>('headword').value = 'apple'
+  node<HTMLTextAreaElement>('translations').value = 'яблоко'
+  submit('create-word')
+  take('POST', '/words').respond(403, { detail: 'csrf_failed' })
+  expect(node('account').hidden).toBe(true)
+  expect(node('login').hidden).toBe(false)
+  expect(node('word-editor').hidden).toBe(true)
+  expect(node<HTMLTextAreaElement>('translations').value).toBe('')
+})
+
 it('uses server grading, lets a wrong choice be corrected and finishes after a skip', () => {
   const take = openLegacy()
   take('GET', '/auth/me').respond(200, auth)
