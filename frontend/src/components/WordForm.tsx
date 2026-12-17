@@ -219,6 +219,7 @@ function WordFields({
   const aiButton = useRef<HTMLButtonElement>(null)
   const translationsInput = useRef<HTMLTextAreaElement>(null)
   const translationsHelpId = useId()
+  const dictionaryHeadingId = useId()
   const [{ value: transcription, savedDialect }, setTranscriptionDraft] = useState<{
     value: string
     savedDialect: TranscriptionDialect | null
@@ -855,10 +856,10 @@ function WordFields({
     return (
       <button
         type="button"
-        className={`${ui.button} ${formCss.dictionaryButton}`}
+        className={`${ui.button} ${formCss.suggestionButton}`}
         key={value}
         disabled={added || full}
-        aria-pressed={added}
+        data-added={added ? '' : undefined}
         title={
           added
             ? 'Уже в списке'
@@ -871,7 +872,10 @@ function WordFields({
           if (generated && added) setTranslationsMessage('')
         }}
       >
-        {value}
+        <span className={formCss.choiceIcon} aria-hidden="true">
+          {added ? '✓' : '+'}
+        </span>
+        <span>{value}</span>
       </button>
     )
   }
@@ -1060,13 +1064,14 @@ function WordFields({
             lookup.matches.length === 0 &&
             lookup.spelling_suggestions &&
             lookup.spelling_suggestions.length > 0 && (
-              <section aria-label="Возможные исправления">
-                <p>Точного совпадения нет. Возможно, вы имели в виду:</p>
+              <section aria-label="Возможные исправления" className={formCss.suggestionPanel}>
+                <h2 className={ui.label}>Возможные исправления</h2>
+                <p className={ui.muted}>Точного совпадения нет.</p>
                 <div className={formCss.choices}>
                   {lookup.spelling_suggestions.map((value) => (
                     <button
                       type="button"
-                      className={`${ui.button} ${formCss.dictionaryButton}`}
+                      className={`${ui.button} ${formCss.suggestionButton}`}
                       key={value}
                       disabled={transcriptionState === 'loading' || translationsState === 'loading'}
                       onClick={() => selectSpelling(value)}
@@ -1090,19 +1095,21 @@ function WordFields({
               </p>
             ))}
           {machine && machineChoices.length > 0 && (
-            <section aria-label="Машинный перевод">
-              <p>
+            <section aria-label="Машинный перевод" className={formCss.suggestionPanel}>
+              <h2 className={ui.label}>
                 Машинный перевод ·{' '}
                 {machine.provider === 'deepl' ? 'DeepL' : 'DeepSeek · OpenRouter'}
-              </p>
+              </h2>
               <div className={formCss.choices}>
                 {machineChoices.map((value) => translationChoice(value, null))}
               </div>
             </section>
           )}
           {lookup && lookup.matches.length > 0 && (
-            <div>
-              <p>Варианты из словаря в порядке источника.</p>
+            <section aria-labelledby={dictionaryHeadingId} className={formCss.suggestionPanel}>
+              <h2 id={dictionaryHeadingId} className={ui.label}>
+                Варианты из словаря
+              </h2>
               {savedDialect &&
                 lookup.machine_transcription?.trim() === trimmedTranscription &&
                 dictionaryTranscriptions.size === 0 && (
@@ -1114,19 +1121,24 @@ function WordFields({
               {lookup.matches.map((match) => (
                 <section
                   key={match.entry_id}
+                  className={formCss.dictionaryEntry}
                   aria-label={`${match.headword}${match.part_of_speech ? `, ${partOfSpeech(match.part_of_speech)}` : ''}`}
                 >
-                  <p>
+                  <p className={formCss.entryDetails}>
                     <strong>{match.headword}</strong>
-                    {match.part_of_speech && ` — ${partOfSpeech(match.part_of_speech)}`}
-                    {match.match === 'normalized' && ' (нормализованное совпадение)'}
+                    {match.part_of_speech && (
+                      <span className={ui.muted}>{partOfSpeech(match.part_of_speech)}</span>
+                    )}
+                    {match.match === 'normalized' && (
+                      <small className={ui.muted}>нормализованное совпадение</small>
+                    )}
                   </p>
                   <div className={formCss.choices}>
                     {match.translations.map((value) => translationChoice(value, match.entry_id))}
                   </div>
                 </section>
               ))}
-            </div>
+            </section>
           )}
           {choiceError && (
             <p role="alert" className={ui.error}>
@@ -1138,7 +1150,7 @@ function WordFields({
           <span className={ui.label}>Переводы — по одному в строке, первый основной</span>
           <textarea
             ref={translationsInput}
-            className={ui.input}
+            className={`${ui.input} ${formCss.translationsInput}`}
             value={translations}
             onChange={(e) => {
               changeTranslations(e.target.value)
@@ -1147,7 +1159,7 @@ function WordFields({
                 current.filter((ref) => ref.field !== 'translation' || values.includes(ref.value)),
               )
             }}
-            rows={3}
+            rows={5}
             lang="ru"
             required
           />
@@ -1157,7 +1169,7 @@ function WordFields({
             <button
               ref={aiButton}
               type="button"
-              className={`${ui.button} ${formCss.dictionaryButton}`}
+              className={`${ui.button} ${formCss.dictionaryButton} ${formCss.quietButton}`}
               disabled={
                 !headword.trim() ||
                 pending ||
@@ -1183,8 +1195,11 @@ function WordFields({
               </p>
             )}
             {aiSuggestions.length > 0 && (
-              <section aria-label="Предложенные переводы ИИ" className={formCss.choices}>
-                {aiSuggestions.map((value) => translationChoice(value, null, true))}
+              <section aria-label="Предложенные переводы ИИ" className={formCss.suggestionPanel}>
+                <h2 className={ui.label}>Предложенные переводы ИИ</h2>
+                <div className={formCss.choices}>
+                  {aiSuggestions.map((value) => translationChoice(value, null, true))}
+                </div>
               </section>
             )}
           </div>
