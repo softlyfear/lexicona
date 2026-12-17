@@ -297,12 +297,14 @@ const automationDefaults = {
   training_auto_advance: false,
   training_auto_check: false,
   training_auto_check_seconds: DEFAULT_AUTO_CHECK_SECONDS,
+  training_auto_mark_learned: false,
 }
 type TrainingAutomation = keyof typeof automationDefaults
 const automationEpochs: Record<TrainingAutomation, number> = {
   training_auto_advance: 0,
   training_auto_check: 0,
   training_auto_check_seconds: 0,
+  training_auto_mark_learned: 0,
 }
 
 export async function putTrainingAutomation<K extends TrainingAutomation>(

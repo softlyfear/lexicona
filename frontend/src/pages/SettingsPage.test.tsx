@@ -218,6 +218,55 @@ describe('профиль и смена пароля', () => {
     expect(screen.getByRole('spinbutton', { name: label })).toHaveValue(7)
   })
 
+  it('defaults automatic learned marking off and restores the independently saved preference', async () => {
+    const preferences = { training_auto_check: true, training_auto_check_seconds: 7 }
+    rememberSession({ ...initial, user: { ...initial.user, preferences } })
+    let resolve!: (user: Session['user']) => void
+    const update = vi.spyOn(api, 'updateSettings').mockReturnValue(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+    const storage = vi.spyOn(Storage.prototype, 'setItem')
+    const user = userEvent.setup()
+    const view = renderSettings()
+    const name = 'Автоматически отмечать слова выученными при 100%'
+    const toggle = screen.getByRole('checkbox', { name })
+    const autoCheck = screen.getByRole('checkbox', {
+      name: 'Автоматически проверять ввод после паузы',
+    })
+    expect(toggle).not.toBeChecked()
+    toggle.focus()
+    await user.keyboard(' ')
+    expect(toggle).toBeDisabled()
+    expect(toggle).not.toBeChecked()
+    expect(autoCheck).toBeEnabled()
+    await user.click(toggle)
+    expect(update).toHaveBeenCalledExactlyOnceWith({ training_auto_mark_learned: true })
+    await act(async () =>
+      resolve({ ...initial.user, preferences: { training_auto_mark_learned: true } }),
+    )
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(autoCheck).toBeChecked()
+    expect(screen.getByRole('spinbutton', { name: 'Пауза перед автопроверкой, сек.' })).toHaveValue(
+      7,
+    )
+    expect(storage).not.toHaveBeenCalled()
+
+    view.unmount()
+    queryClient.clear()
+    const me = vi.spyOn(api, 'me').mockResolvedValue({
+      ...initial,
+      user: {
+        ...initial.user,
+        preferences: { ...preferences, training_auto_mark_learned: true },
+      },
+    })
+    renderSettings()
+    expect(await screen.findByRole('checkbox', { name })).toBeChecked()
+    expect(me).toHaveBeenCalledOnce()
+  })
+
   it('keeps the confirmed automatic-next flag on save failure and allows retry', async () => {
     rememberSession({
       ...initial,

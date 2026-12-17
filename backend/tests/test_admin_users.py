@@ -699,6 +699,7 @@ async def test_preferences_project_only_validated_data_and_reset_sections_indepe
             "speech": speech,
             "training_auto_check": True,
             "training_auto_check_seconds": 7,
+            "training_auto_mark_learned": True,
         },
     )
     expected = initial.json()["preferences"]
@@ -743,6 +744,7 @@ async def test_preferences_project_only_validated_data_and_reset_sections_indepe
             "training_auto_check": False,
             "training_auto_check_seconds": 7,
             "training_auto_advance": True,
+            "training_auto_mark_learned": True,
         }
         events = (await db.scalars(select(AdminAccountAudit))).all()
         assert [(event.actor_id, event.target_id, event.action) for event in events] == [
@@ -930,6 +932,7 @@ async def test_stale_ordinary_write_merges_against_admin_preferences_edit(
             "training_auto_advance": True,
             "training_auto_check": True,
             "training_auto_check_seconds": 2,
+            "training_auto_mark_learned": False,
         },
     }
 
