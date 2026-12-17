@@ -22,8 +22,20 @@ from pydantic import (
 _RATES = {0.5, 0.75, 1.0, 1.25, 1.5}
 _SERVER_VOICE = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 TagId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$", strict=True)]
+_DEFAULT_AUTO_CHECK_SECONDS = 2
+_MIN_AUTO_CHECK_SECONDS = 1
+_MAX_AUTO_CHECK_SECONDS = 60
+AutoCheckSeconds = Annotated[
+    int, Field(ge=_MIN_AUTO_CHECK_SECONDS, le=_MAX_AUTO_CHECK_SECONDS, strict=True)
+]
 PREFERENCE_FIELDS = frozenset(
-    {"training", "speech", "training_auto_advance", "training_auto_check"}
+    {
+        "training",
+        "speech",
+        "training_auto_advance",
+        "training_auto_check",
+        "training_auto_check_seconds",
+    }
 )
 
 
@@ -145,6 +157,7 @@ class AccountPreferences(BaseModel):
     speech: SpeechPreferences | None = None
     training_auto_advance: StrictBool = False
     training_auto_check: StrictBool = False
+    training_auto_check_seconds: AutoCheckSeconds = _DEFAULT_AUTO_CHECK_SECONDS
 
 
 class PreferenceChanges(AccountPreferences):
@@ -185,11 +198,18 @@ def public_preferences(raw: object) -> AccountPreferences:
     document = preference_document(raw)
     auto_advance = document.get("training_auto_advance")
     auto_check = document.get("training_auto_check")
+    auto_check_seconds = document.get("training_auto_check_seconds")
     return AccountPreferences(
         training=_section(TrainingPreferences, document.get("training")),
         speech=_section(SpeechPreferences, document.get("speech")),
         training_auto_advance=auto_advance if isinstance(auto_advance, bool) else False,
         training_auto_check=auto_check if isinstance(auto_check, bool) else False,
+        training_auto_check_seconds=(
+            auto_check_seconds
+            if type(auto_check_seconds) is int
+            and _MIN_AUTO_CHECK_SECONDS <= auto_check_seconds <= _MAX_AUTO_CHECK_SECONDS
+            else _DEFAULT_AUTO_CHECK_SECONDS
+        ),
     )
 
 

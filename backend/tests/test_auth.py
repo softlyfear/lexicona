@@ -308,6 +308,7 @@ async def test_preferences_merge_per_account(alice: Client, bob: Client, app: ob
         "speech": None,
         "training_auto_advance": False,
         "training_auto_check": False,
+        "training_auto_check_seconds": 2,
     }
 
     tagged = await add_word(alice, "bird", "птица", tags=["a", "b"])

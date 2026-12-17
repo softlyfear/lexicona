@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
+  DEFAULT_AUTO_CHECK_SECONDS,
   loadStoredTraining,
   scheduleTrainingSave,
   useTrainingSyncError,
@@ -51,8 +52,6 @@ const WORD_ORDERS: { value: TrainingOrder; label: string }[] = [
   { value: 'random', label: 'В случайном порядке' },
 ]
 
-const AUTO_CHECK_DELAY_MS = 2000
-
 const CARD_GRADES: { value: CardGrade; label: string }[] = [
   { value: 'again', label: 'Повторить' },
   { value: 'hard', label: 'Трудно' },
@@ -65,12 +64,14 @@ export function TrainingPage({
   accountTraining,
   autoAdvance = false,
   autoCheck = false,
+  autoCheckSeconds,
   paused = false,
 }: {
   userId?: string
   accountTraining?: unknown
   autoAdvance?: boolean
   autoCheck?: boolean
+  autoCheckSeconds?: number
   paused?: boolean
 } = {}) {
   const { preferences } = useSpeech()
@@ -134,7 +135,12 @@ export function TrainingPage({
           {started.session.mode === 'matching' ? (
             <MatchingRun key={started.session.id} {...props} />
           ) : (
-            <Run key={started.session.id} {...props} autoCheck={autoCheck} />
+            <Run
+              key={started.session.id}
+              {...props}
+              autoCheck={autoCheck}
+              autoCheckSeconds={autoCheckSeconds}
+            />
           )}
         </div>
       </>
@@ -751,6 +757,7 @@ export function Run({
   finishing = false,
   autoAdvance = false,
   autoCheck = false,
+  autoCheckSeconds = DEFAULT_AUTO_CHECK_SECONDS,
   paused = false,
 }: {
   session: TrainingSession
@@ -759,6 +766,7 @@ export function Run({
   finishing?: boolean
   autoAdvance?: boolean
   autoCheck?: boolean
+  autoCheckSeconds?: number
   paused?: boolean
 }) {
   const queryClient = useQueryClient()
@@ -874,28 +882,31 @@ export function Run({
 
   const typedSinceHint = useRef(false)
   const [composing, setComposing] = useState(false)
+  const submittedText =
+    result?.outcome === 'answered' && 'submitted_text' in result ? result.submitted_text : null
 
   useEffect(() => {
     if (!autoCheck || (session.mode !== 'input' && session.mode !== 'cloze')) return
-    if (disabled || paused || finishing || result || revealed || editingId) return
-    if (!text.trim() || /^\s*\.?\s*$/u.test(text) || composing) return
-    if (!typedSinceHint.current) return
+    if (disabled || paused || finishing || revealed || editingId) return
+    if (!typedSinceHint.current || composing || text === submittedText || /^\s*\.?\s*$/u.test(text))
+      return
     const timer = window.setTimeout(() => {
       if (locked.current || !typedSinceHint.current) return
       typedSinceHint.current = false
       performRef.current({ kind: 'text', text })
-    }, AUTO_CHECK_DELAY_MS)
+    }, autoCheckSeconds * 1000)
     return () => window.clearTimeout(timer)
   }, [
     autoCheck,
+    autoCheckSeconds,
     composing,
     disabled,
     editingId,
     finishing,
     paused,
-    result,
     revealed,
     session.mode,
+    submittedText,
     text,
   ])
 

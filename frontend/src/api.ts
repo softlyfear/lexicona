@@ -73,6 +73,7 @@ export interface SpeechPreferencesDto {
 export interface AccountPreferences {
   training_auto_advance?: boolean
   training_auto_check?: boolean
+  training_auto_check_seconds?: number
   training?: TrainingPreferences | null
   speech?: SpeechPreferencesDto | null
 }
@@ -80,6 +81,7 @@ export interface AccountPreferences {
 export interface SettingsUpdate {
   training_auto_advance?: boolean
   training_auto_check?: boolean
+  training_auto_check_seconds?: number
   difficulty?: Difficulty
   training?: TrainingPreferences | null
   speech?: SpeechPreferencesDto | null

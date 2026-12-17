@@ -289,29 +289,35 @@ function patchPreference<K extends keyof AccountPreferences>(
   })
 }
 
-type TrainingFlag = 'training_auto_advance' | 'training_auto_check'
-const flagEpochs: Record<TrainingFlag, number> = {
+export const DEFAULT_AUTO_CHECK_SECONDS = 2
+export const MIN_AUTO_CHECK_SECONDS = 1
+export const MAX_AUTO_CHECK_SECONDS = 60
+
+const automationDefaults = {
+  training_auto_advance: false,
+  training_auto_check: false,
+  training_auto_check_seconds: DEFAULT_AUTO_CHECK_SECONDS,
+}
+type TrainingAutomation = keyof typeof automationDefaults
+const automationEpochs: Record<TrainingAutomation, number> = {
   training_auto_advance: 0,
   training_auto_check: 0,
+  training_auto_check_seconds: 0,
 }
 
-export async function putTrainingFlag(
+export async function putTrainingAutomation<K extends TrainingAutomation>(
   userId: string,
-  field: TrainingFlag,
-  enabled: boolean,
+  field: K,
+  value: (typeof automationDefaults)[K],
   revision = getSessionRevision(),
 ): Promise<{ status: 'saved' | 'stale' } | { status: 'error'; error: unknown }> {
   if (!isCurrentSession(revision, userId)) return { status: 'stale' }
-  const epoch = ++flagEpochs[field]
-  const current = () => epoch === flagEpochs[field] && isCurrentSession(revision, userId)
+  const epoch = ++automationEpochs[field]
+  const current = () => epoch === automationEpochs[field] && isCurrentSession(revision, userId)
   try {
-    const user = await api.updateSettings(
-      field === 'training_auto_advance'
-        ? { training_auto_advance: enabled }
-        : { training_auto_check: enabled },
-    )
+    const user = await api.updateSettings({ [field]: value })
     if (!current() || user.id !== userId) return { status: 'stale' }
-    patchPreference(userId, field, user.preferences?.[field] === true)
+    patchPreference(userId, field, user.preferences?.[field] ?? automationDefaults[field])
     return { status: 'saved' }
   } catch (error) {
     return current() ? { status: 'error', error } : { status: 'stale' }
@@ -323,7 +329,7 @@ export function putTrainingAutoAdvance(
   enabled: boolean,
   revision = getSessionRevision(),
 ) {
-  return putTrainingFlag(userId, 'training_auto_advance', enabled, revision)
+  return putTrainingAutomation(userId, 'training_auto_advance', enabled, revision)
 }
 
 export function scheduleTrainingSave(

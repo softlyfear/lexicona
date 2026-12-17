@@ -60,3 +60,31 @@ async def test_auto_check_write_is_strict(alice: Client, invalid: Any) -> None:
 @pytest.mark.parametrize("stored", [None, "true", "false", 0, 1, [], {}])
 def test_invalid_stored_auto_check_defaults_to_off(stored: Any) -> None:
     assert public_preferences({"training_auto_check": stored}).training_auto_check is False
+
+
+async def test_auto_check_delay_persists_independently_per_account(
+    alice: Client, bob: Client
+) -> None:
+    field = "training_auto_check_seconds"
+    url = "/api/auth/settings"
+    assert (await alice.get("/api/auth/me")).json()["user"]["preferences"][field] == 2
+    for delay in (1, 60, 7):
+        response = await alice.put(url, json={field: delay})
+        assert response.status_code == 200
+        assert response.json()["preferences"][field] == delay
+    for enabled in (True, False, True):
+        response = await alice.put(url, json={"training_auto_check": enabled})
+        assert response.json()["preferences"][field] == 7
+    await alice.post("/api/auth/logout")
+    assert (await alice.login("alice"))["user"]["preferences"][field] == 7
+    assert (await bob.get("/api/auth/me")).json()["user"]["preferences"][field] == 2
+
+
+@pytest.mark.parametrize("invalid", [None, "5", True, 0, 61, 2.0, 1.5])
+async def test_auto_check_delay_rejects_invalid_writes_and_defaults_invalid_storage(
+    alice: Client, invalid: Any
+) -> None:
+    field = "training_auto_check_seconds"
+    assert public_preferences({field: invalid}).training_auto_check_seconds == 2
+    response = await alice.put("/api/auth/settings", json={field: invalid})
+    assert response.status_code == 422

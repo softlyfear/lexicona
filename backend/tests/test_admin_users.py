@@ -694,7 +694,12 @@ async def test_preferences_project_only_validated_data_and_reset_sections_indepe
     }
     initial = await alice.put(
         "/api/auth/settings",
-        json={"training": TRAINING, "speech": speech, "training_auto_check": True},
+        json={
+            "training": TRAINING,
+            "speech": speech,
+            "training_auto_check": True,
+            "training_auto_check_seconds": 7,
+        },
     )
     expected = initial.json()["preferences"]
     async with app.state.db.sessions() as db:
@@ -736,6 +741,7 @@ async def test_preferences_project_only_validated_data_and_reset_sections_indepe
         assert stored == {
             "private_unrelated": "not for the API",
             "training_auto_check": False,
+            "training_auto_check_seconds": 7,
             "training_auto_advance": True,
         }
         events = (await db.scalars(select(AdminAccountAudit))).all()
@@ -923,6 +929,7 @@ async def test_stale_ordinary_write_merges_against_admin_preferences_edit(
             "speech": None,
             "training_auto_advance": True,
             "training_auto_check": True,
+            "training_auto_check_seconds": 2,
         },
     }
 

@@ -21,7 +21,12 @@ import {
 } from '../speech'
 import { forgetSession, getSessionRevision, isCurrentSession, queryClient } from '../session'
 import css from './pages.module.css'
-import { putTrainingFlag } from '../accountPreferences'
+import {
+  DEFAULT_AUTO_CHECK_SECONDS,
+  MAX_AUTO_CHECK_SECONDS,
+  MIN_AUTO_CHECK_SECONDS,
+  putTrainingAutomation,
+} from '../accountPreferences'
 
 const LEVELS: { value: Difficulty; label: string; choice: number; typed: number }[] = [
   { value: 'very_easy', label: 'Очень легко', choice: 10, typed: 20 },
@@ -240,9 +245,13 @@ function TrainingFlagControl({
 }) {
   const locked = useRef(false)
   const [error, setError] = useState('')
+  const enabled = user.preferences?.[field] === true
+  const delay = user.preferences?.training_auto_check_seconds ?? DEFAULT_AUTO_CHECK_SECONDS
   const update = useMutation({
-    mutationFn: ({ enabled, revision }: { enabled: boolean; revision: number }) =>
-      putTrainingFlag(user.id, field, enabled, revision),
+    mutationFn: ({ value, revision }: { value: boolean | number; revision: number }) =>
+      typeof value === 'boolean'
+        ? putTrainingAutomation(user.id, field, value, revision)
+        : putTrainingAutomation(user.id, 'training_auto_check_seconds', value, revision),
     onSuccess: (result, { revision }) => {
       if (!isCurrentSession(revision, user.id)) return
       if (result.status === 'error') {
@@ -254,22 +263,27 @@ function TrainingFlagControl({
       locked.current = false
     },
   })
+  function save(value: boolean | number) {
+    if (locked.current) return
+    locked.current = true
+    setError('')
+    update.mutate({ value, revision: getSessionRevision() })
+  }
+
   return (
     <div className={css.stack}>
       <label className={css.choice}>
         <input
           type="checkbox"
-          checked={user.preferences?.[field] === true}
+          checked={enabled}
           disabled={update.isPending}
-          onChange={(event) => {
-            if (locked.current) return
-            locked.current = true
-            setError('')
-            update.mutate({ enabled: event.target.checked, revision: getSessionRevision() })
-          }}
+          onChange={(event) => save(event.target.checked)}
         />
         {label}
       </label>
+      {field === 'training_auto_check' && enabled && (
+        <AutoCheckDelay key={delay} saved={delay} busy={update.isPending} onSave={save} />
+      )}
       {update.isPending && <p role="status">{pendingLabel}</p>}
       {error && (
         <p className={ui.error} role="alert">
@@ -277,6 +291,54 @@ function TrainingFlagControl({
         </p>
       )}
     </div>
+  )
+}
+
+function AutoCheckDelay({
+  saved,
+  busy,
+  onSave,
+}: {
+  saved: number
+  busy: boolean
+  onSave: (seconds: number) => void
+}) {
+  const [draft, setDraft] = useState(String(saved))
+  const seconds = Number(draft)
+  const changed = seconds !== saved
+  return (
+    <form
+      className={css.trainingActions}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (
+          !busy &&
+          changed &&
+          Number.isInteger(seconds) &&
+          seconds >= MIN_AUTO_CHECK_SECONDS &&
+          seconds <= MAX_AUTO_CHECK_SECONDS
+        )
+          onSave(seconds)
+      }}
+    >
+      <label className={ui.field}>
+        <span className={ui.label}>Пауза перед автопроверкой, сек.</span>
+        <input
+          className={ui.input}
+          type="number"
+          min={MIN_AUTO_CHECK_SECONDS}
+          max={MAX_AUTO_CHECK_SECONDS}
+          step={1}
+          required
+          value={draft}
+          disabled={busy}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      <button className={ui.button} disabled={busy || !changed}>
+        Сохранить паузу
+      </button>
+    </form>
   )
 }
 

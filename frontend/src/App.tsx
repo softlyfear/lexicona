@@ -96,6 +96,7 @@ export function App() {
                     accountTraining={user.preferences?.training}
                     autoAdvance={user.preferences?.training_auto_advance === true}
                     autoCheck={user.preferences?.training_auto_check === true}
+                    autoCheckSeconds={user.preferences?.training_auto_check_seconds}
                     paused={Boolean(offlinePage)}
                   />
                 }

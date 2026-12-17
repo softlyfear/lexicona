@@ -17,6 +17,8 @@ from tests.test_words import set_progress
         ("low-life", "low life"),
         ("low life", "low‑life"),
         ("low‐life", "low-life"),
+        ("To get you into bed", "to get you into bed"),
+        ("to get you into bed", "To get you into bed"),
     ],
 )
 async def test_first_variant_gets_full_reward_once(
@@ -43,7 +45,11 @@ async def test_first_variant_gets_full_reward_once(
 
 @pytest.mark.parametrize(
     ("canonical", "wrong", "variant"),
-    [("can't", "can", "cant"), ("low-life", "lowlife", "low life")],
+    [
+        ("can't", "can", "cant"),
+        ("low-life", "lowlife", "low life"),
+        ("To get you into bed", "to get you into bad", "to get you into bed"),
+    ],
 )
 async def test_variant_after_error_does_not_reverse_first_penalty(
     app: FastAPI, alice: Client, canonical: str, wrong: str, variant: str

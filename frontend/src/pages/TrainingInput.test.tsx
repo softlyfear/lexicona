@@ -32,12 +32,12 @@ vi.mock('../api', async (original) => {
   }
 })
 
-function renderPage(autoCheck = false) {
+function renderPage(autoCheck = false, autoCheckSeconds?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['training', 'latest'], null)
   const tree = (paused = false) => (
     <QueryClientProvider client={client}>
-      <TrainingPage autoCheck={autoCheck} paused={paused} />
+      <TrainingPage autoCheck={autoCheck} autoCheckSeconds={autoCheckSeconds} paused={paused} />
     </QueryClientProvider>
   )
   const view = render(tree())
@@ -172,6 +172,61 @@ describe('письменная тренировка', () => {
     expect(api.answerText).not.toHaveBeenCalled()
     await waitFor(() => expect(api.answerText).toHaveBeenCalledWith('i1', 'кот'), { timeout: 4000 })
     expect(await screen.findByRole('status')).toHaveTextContent('Верно (+8) · прогресс 8%')
+  })
+
+  it('проверяет каждую новую попытку с заданной паузой, не повторяя неизменённый ответ', async () => {
+    const user = userEvent.setup()
+    const answer = (submitted_text: string, correct: boolean, delta: number) => ({
+      outcome: 'answered' as const,
+      correct,
+      submitted_text,
+      expected_answers: ['кот'],
+      delta,
+      progress: 0,
+    })
+    vi.mocked(api.answerText)
+      .mockResolvedValueOnce(answer('кит', false, -4))
+      .mockResolvedValueOnce(answer('котик', false, 0))
+      .mockResolvedValueOnce(answer('кот', true, 0))
+
+    renderPage(true, 5)
+    await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    const input = await screen.findByRole('textbox', { name: 'Введите перевод' })
+    vi.useFakeTimers()
+    const elapse = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    try {
+      fireEvent.change(input, { target: { value: 'к' } })
+      await elapse(4000)
+      expect(api.answerText).not.toHaveBeenCalled()
+      fireEvent.change(input, { target: { value: 'кит' } })
+      await elapse(4999)
+      expect(api.answerText).not.toHaveBeenCalled()
+      await elapse(1)
+      expect(api.answerText).toHaveBeenNthCalledWith(1, 'i1', 'кит')
+      await elapse(6000)
+      expect(screen.getByRole('status')).toHaveTextContent('Неверно (-4)')
+      expect(api.answerText).toHaveBeenCalledTimes(1)
+
+      fireEvent.change(input, { target: { value: 'кита' } })
+      await elapse(1000)
+      fireEvent.change(input, { target: { value: 'кит' } })
+      await elapse(5010)
+      expect(api.answerText).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('status')).toHaveTextContent('Неверно (-4)')
+
+      fireEvent.change(input, { target: { value: 'котик' } })
+      await elapse(5010)
+      expect(api.answerText).toHaveBeenNthCalledWith(2, 'i1', 'котик')
+      expect(screen.getByRole('status')).toHaveTextContent('Неверно (0)')
+      fireEvent.change(input, { target: { value: 'кот' } })
+      await elapse(5010)
+      expect(api.answerText).toHaveBeenNthCalledWith(3, 'i1', 'кот')
+      expect(screen.getByRole('status')).toHaveTextContent('Верно (0)')
+      expect(input).toBeDisabled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('не проверяет автоматически текст подсказки, пока не начнут печатать', async () => {

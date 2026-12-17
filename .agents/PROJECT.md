@@ -641,11 +641,13 @@ temporary disabled/finishing state pauses it. Manual Next is shown after Skip an
 is hidden only while auto-next is armed for the current answer.
 
 preferences.training_auto_check is an independent strict boolean (default false).
-When on, typed input and cloze answers are submitted automatically 2 seconds after
-the last keystroke; the client never decides correctness. The timer restarts on
+When on, typed input and cloze answers are submitted automatically after the
+account's `training_auto_check_seconds` pause (integer 1–60, default 2); the client
+never decides correctness. The timer restarts on
 every change and fires only after a new keystroke; it is suppressed while empty,
 busy, revealing, finished, the word editor is open, an IME composition is active,
-after an answer exists, and after a hint until the user types again. A failed
+after a terminal answer, and after a hint until the user types again. Incorrect
+answers allow another timed check after the text changes, with no additional penalty. A failed
 submit does not re-arm it. A letter hint halves a positive typed reward; a correct
 answer revealed in every hint step earns zero and does not advance SRS; penalties
 stay whole and the first-answer accuracy event is unchanged.
