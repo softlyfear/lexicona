@@ -57,6 +57,8 @@ button.transcriptionButton[data-filled]:disabled {
 }
 
 .dictionary {
+  display: grid;
+  gap: 0.65rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -65,9 +67,44 @@ button.transcriptionButton[data-filled]:disabled {
   display: none;
 }
 
-.dictionary > p:first-child,
-.dictionary > :first-child > p:first-child {
-  margin-block-start: 0;
+.dictionary > p,
+.suggestionPanel h2,
+.suggestionPanel p {
+  margin: 0;
+}
+
+.suggestionPanel {
+  display: grid;
+  gap: 0.65rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.dictionaryEntry {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.dictionaryEntry + .dictionaryEntry {
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.entryDetails {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.translationsInput {
+  resize: vertical;
 }
 
 .aiTranslations {
@@ -84,6 +121,10 @@ button.transcriptionButton[data-filled]:disabled {
 
 .dictionaryButton {
   width: 100%;
+}
+
+.dictionaryButton,
+.suggestionButton {
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -94,12 +135,44 @@ button.dictionaryButton:disabled {
   color: var(--text-muted);
 }
 
+.quietButton {
+  background: transparent;
+}
+
 .choices {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+
+.suggestionButton {
+  min-height: 2.75rem;
+  padding-inline: 0.75rem;
+  border-color: var(--accent);
+  background: var(--bg);
+  text-align: start;
+}
+
+.suggestionButton:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.choiceIcon {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+button.suggestionButton[data-added]:disabled {
+  opacity: 1;
+  border-color: transparent;
+  background: var(--success-bg);
+}
+
+.suggestionButton[data-added] .choiceIcon {
+  color: var(--success);
 }
 
 @media (min-width: 720px) {
@@ -109,11 +182,5 @@ button.dictionaryButton:disabled {
 
   .dictionaryButton {
     width: auto;
-  }
-
-  .choices {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
   }
 }
