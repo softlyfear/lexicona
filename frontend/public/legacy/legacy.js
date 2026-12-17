@@ -66,6 +66,10 @@
         if (code === 429) status.textContent = 'Слишком много попыток. Попробуйте позже.'
         else if (detail === 'not_enough_words' || detail === 'no_matching_words')
           status.textContent = 'Недостаточно слов для этой тренировки.'
+        else if (path === '/words' && method === 'POST' && detail === 'word_exists')
+          status.textContent = 'Такое слово уже есть в словаре.'
+        else if (path === '/words' && method === 'POST' && code === 422)
+          status.textContent = 'Проверьте слово и переводы: до 10 разных переводов по 200 символов.'
         else if (detail === 'session_finished' && session) {
           goHome()
           status.textContent = 'Тренировка уже завершена.'
@@ -84,6 +88,8 @@
     node('query').value = ''
     node('words').textContent = ''
     node('word-count').textContent = ''
+    clearWordEditor()
+    wordNotice('')
     clearExercise()
     node('retry').hidden = true
     node('login').hidden = false
@@ -142,6 +148,62 @@
       : 'Слова не найдены.'
     node('previous').hidden = page === 0
     node('more').hidden = end === words.length
+  }
+
+  function wordNotice(message) {
+    var notice = node('word-notice')
+    notice.hidden = !message
+    notice.textContent = message
+  }
+
+  function clearWordEditor() {
+    node('create-word').reset()
+    node('word-editor').hidden = true
+  }
+
+  function closeWordEditor() {
+    clearWordEditor()
+    node('home').hidden = false
+    node('add-word').focus()
+  }
+
+  function createWord(event) {
+    event.preventDefault()
+    if (busy || !csrf || node('word-editor').hidden) return
+    var headword = node('headword').value.trim()
+    var translations = node('translations')
+      .value.split(/\r?\n/)
+      .map(function (line) {
+        return line.trim()
+      })
+      .filter(Boolean)
+
+    if (!headword || translations.length === 0) {
+      status.textContent = 'Введите слово и хотя бы один перевод.'
+      node(headword ? 'translations' : 'headword').focus()
+      return
+    }
+    if (translations.length > 10) {
+      status.textContent = 'Можно добавить не более 10 переводов.'
+      node('translations').focus()
+      return
+    }
+    request(
+      'POST',
+      '/words',
+      {
+        headword: headword,
+        translations: translations,
+        transcription: node('transcription').value.trim() || null,
+      },
+      201,
+      function () {
+        closeWordEditor()
+        wordNotice('Слово добавлено.')
+        node('query').value = ''
+        loadWords()
+      }
+    )
   }
 
   function goHome() {
@@ -231,8 +293,23 @@
   node('logout').onclick = function () {
     request('POST', '/auth/logout', null, 204, showLogin)
   }
+  node('add-word').onclick = function () {
+    if (busy || !csrf) return
+    wordNotice('')
+    status.textContent = ''
+    node('home').hidden = true
+    node('word-editor').hidden = false
+    node('headword').focus()
+  }
+  node('cancel-word').onclick = function () {
+    if (busy) return
+    status.textContent = ''
+    closeWordEditor()
+  }
+  node('create-word').onsubmit = createWord
   node('search').onsubmit = function (event) {
     event.preventDefault()
+    wordNotice('')
     loadWords()
   }
   node('previous').onclick = function () {

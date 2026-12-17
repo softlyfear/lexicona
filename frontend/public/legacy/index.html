@@ -39,6 +39,8 @@
               <button type="submit">Начать</button>
             </form>
             <h2>Словарь</h2>
+            <button id="add-word" type="button">Добавить слово</button>
+            <p id="word-notice" role="status" hidden></p>
             <form id="search" method="post">
               <label for="query">Слово или перевод</label>
               <input id="query" type="search" maxlength="200" />
@@ -48,6 +50,21 @@
             <p id="word-count" role="status"></p>
             <button id="previous" type="button" hidden>Назад</button>
             <button id="more" type="button" hidden>Вперёд</button>
+          </div>
+          <div id="word-editor" hidden>
+            <h2>Добавить слово</h2>
+            <form id="create-word" method="post">
+              <label for="headword">Слово или фраза (EN)</label>
+              <input id="headword" lang="en" maxlength="200" autocapitalize="off" required />
+              <label for="translations">Переводы (RU), по одному на строку</label>
+              <textarea id="translations" lang="ru" rows="3" required></textarea>
+              <label for="transcription">Транскрипция (необязательно)</label>
+              <input id="transcription" maxlength="300" autocapitalize="off" />
+              <div>
+                <button type="submit">Сохранить</button>
+                <button id="cancel-word" type="button">Отмена</button>
+              </div>
+            </form>
           </div>
           <div id="training" hidden>
             <h2 id="prompt" tabindex="-1"></h2>

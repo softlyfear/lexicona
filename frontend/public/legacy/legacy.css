@@ -24,6 +24,7 @@ fieldset {
 }
 
 input,
+textarea,
 button,
 select {
   box-sizing: border-box;
@@ -31,6 +32,12 @@ select {
   min-height: 44px;
   margin: 0.2em 0;
   font: inherit;
+}
+
+#create-word input,
+#create-word textarea {
+  display: block;
+  width: 100%;
 }
 
 button {
