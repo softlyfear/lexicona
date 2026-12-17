@@ -14,6 +14,12 @@
   tagIds] с sorted/unique ID
   разделяет выдачи, invalidation ['words'] обновляет все порядки и области.
 - Один процесс отдаёт API и собранный frontend. Docker + Caddy — целевая поставка.
+- Браузер без `HTMLScriptElement.noModule` получает `/legacy/`: статический
+  ES5/XHR-клиент для входа, чтения личного словаря и базовых онлайн-занятий
+  choice/input. Он использует штатные cookie, CSRF и серверную проверку ответов,
+  не сохраняет данные между загрузками и не входит в офлайн-кэш. Необязательный
+  `X-CSRF-Token` на `GET /api/words` привязывает чтение к ожидаемой сессии, в том
+  числе при смене аккаунта в другой вкладке.
 - PWA: manifest, standalone, any/maskable PNG и apple-touch icon; install.ts сохраняет
   browser install prompt до открытия настроек. Settings вызывает системную установку
   либо показывает инструкции Android/iOS. Vite выпускает service worker со списком

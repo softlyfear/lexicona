@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/legacy/legacy.css" />
+    <link rel="icon" href="/icons/icon-192.png" type="image/png" />
+    <title>Lexicona — облегчённая версия</title>
+  </head>
+  <body>
+    <main>
+      <h1>Lexicona</h1>
+      <p>Облегчённая онлайн-версия</p>
+      <noscript>Для работы приложения включите JavaScript.</noscript>
+      <p id="status" role="status">Подключение…</p>
+      <button id="retry" type="button" hidden>Повторить подключение</button>
+      <form id="login" method="post" hidden>
+        <fieldset id="login-controls">
+          <label for="username">Логин</label>
+          <input id="username" autocomplete="username" autocapitalize="off" required />
+          <label for="password">Пароль</label>
+          <input id="password" type="password" autocomplete="current-password" required />
+          <button type="submit">Войти</button>
+        </fieldset>
+      </form>
+      <section id="account" hidden>
+        <fieldset id="account-controls">
+          <p><span id="account-name"></span> <button id="logout" type="button">Выйти</button></p>
+          <div id="home">
+            <h2>Тренировка</h2>
+            <form id="start" method="post">
+              <label for="exercise">Тип задания</label>
+              <select id="exercise">
+                <option value="choice:en_ru">Выбор EN → RU</option>
+                <option value="choice:ru_en">Выбор RU → EN</option>
+                <option value="input:en_ru">Письменно EN → RU</option>
+                <option value="input:ru_en">Письменно RU → EN</option>
+              </select>
+              <button type="submit">Начать</button>
+            </form>
+            <h2>Словарь</h2>
+            <form id="search" method="post">
+              <label for="query">Слово или перевод</label>
+              <input id="query" type="search" maxlength="200" />
+              <button type="submit">Найти</button>
+            </form>
+            <ul id="words"></ul>
+            <p id="word-count" role="status"></p>
+            <button id="previous" type="button" hidden>Назад</button>
+            <button id="more" type="button" hidden>Вперёд</button>
+          </div>
+          <div id="training" hidden>
+            <h2 id="prompt" tabindex="-1"></h2>
+            <p id="feedback" aria-live="polite"></p>
+            <div id="options"></div>
+            <form id="typed" method="post" hidden>
+              <label for="answer">Ответ</label>
+              <input
+                id="answer"
+                maxlength="200"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                required
+              />
+              <button type="submit">Проверить</button>
+            </form>
+            <button id="skip" type="button">Пропустить</button>
+            <button id="next" type="button" hidden>Далее</button>
+            <button id="finish" type="button">Завершить</button>
+          </div>
+        </fieldset>
+      </section>
+    </main>
+    <script src="/legacy/legacy.js"></script>
+  </body>
+</html>

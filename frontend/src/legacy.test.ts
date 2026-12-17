@@ -1,0 +1,192 @@
+// Node built-ins are available at test runtime, but not in the app tsconfig.
+// @ts-expect-error TS2591
+import { readFileSync as readNodeFile } from 'node:fs'
+// @ts-expect-error TS2591
+import { runInNewContext as runNodeScript } from 'node:vm'
+import { afterEach, expect, it, vi } from 'vitest'
+
+const readText = (path: string) => readNodeFile(path, 'utf8') as string
+const runScript = runNodeScript as (code: string, sandbox: object) => unknown
+const legacyPath = 'public/legacy/'
+
+afterEach(() => {
+  document.body.textContent = ''
+})
+
+function node<T extends HTMLElement = HTMLElement>(id: string) {
+  return document.getElementById(id) as T
+}
+
+function submit(id: string) {
+  expect(node(id).dispatchEvent(new Event('submit', { cancelable: true }))).toBe(false)
+}
+
+function openLegacy() {
+  const html = readText(legacyPath + 'index.html')
+  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML
+  const requests: FakeXhr[] = []
+  class FakeXhr {
+    method = ''
+    path = ''
+    body = ''
+    status = 0
+    responseText = ''
+    headers: Record<string, string> = {}
+    onload = () => {}
+    ontimeout = () => {}
+
+    open(method: string, path: string) {
+      this.method = method
+      this.path = path
+    }
+
+    setRequestHeader(name: string, value: string) {
+      this.headers[name] = value
+    }
+
+    send(body: string) {
+      this.body = body
+      requests.push(this)
+    }
+
+    respond(status: number, data?: unknown) {
+      this.status = status
+      this.responseText = data === undefined ? '' : JSON.stringify(data)
+      this.onload()
+    }
+  }
+  runScript(readText(legacyPath + 'legacy.js'), {
+    document,
+    XMLHttpRequest: FakeXhr,
+    window: { addEventListener: vi.fn() },
+  })
+  return function take(method: string, path: string) {
+    const request = requests.shift()!
+    expect([request?.method, request?.path]).toEqual([method, '/api' + path])
+    return request
+  }
+}
+
+const auth = { user: { login: 'student' }, csrf_token: 'csrf-test' }
+const word = { headword: '<img src=x>', transcription: '/x/', translations: ['перевод'] }
+
+it('routes only browsers without the module capability to the compatibility page', () => {
+  const shell = readText('index.html')
+  const parsed = new DOMParser().parseFromString(shell, 'text/html')
+  const bootstrap = parsed.querySelector('script:not([src])')!.textContent!
+  const replace = vi.fn()
+  for (const scriptElement of [{}, { noModule: false }]) {
+    runScript(bootstrap, {
+      document: { createElement: () => scriptElement },
+      location: { replace },
+    })
+  }
+  expect(replace.mock.calls).toEqual([['/legacy/']])
+  expect(parsed.querySelector('script[type="module"]')).not.toBeNull()
+})
+
+it('recovers session lookup, signs in, searches safely, pages and clears data on logout', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').ontimeout()
+  expect(node('retry').hidden).toBe(false)
+  node('retry').click()
+  take('GET', '/auth/me').respond(401)
+  expect(node('login').hidden).toBe(false)
+  node<HTMLInputElement>('username').value = 'student'
+  node<HTMLInputElement>('password').value = 'test-password'
+  submit('login')
+  const login = take('POST', '/auth/login')
+  expect(JSON.parse(login.body)).toEqual({ login: 'student', password: 'test-password' })
+  expect(node<HTMLInputElement>('password').value).toBe('')
+  login.respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, Array(26).fill(word))
+  expect(node('words').children).toHaveLength(25)
+  expect(node('words').textContent).toContain('<img src=x> /x/ — перевод')
+  expect(node('words').querySelector('img')).toBeNull()
+  node('more').click()
+  expect(node('words').children).toHaveLength(1)
+  node('previous').click()
+  expect(node('words').children).toHaveLength(25)
+  node<HTMLInputElement>('query').value = 'мир & home'
+  submit('search')
+  take('GET', '/words?training=all&q=' + encodeURIComponent('мир & home')).respond(200, [word])
+  node('logout').click()
+  const logout = take('POST', '/auth/logout')
+  expect(logout.headers['X-CSRF-Token']).toBe(auth.csrf_token)
+  logout.respond(204)
+  expect(node('login').hidden).toBe(false)
+  expect(node('account').hidden).toBe(true)
+  expect(node('words').children).toHaveLength(0)
+})
+
+it('binds dictionary reads to the active session and clears stale account UI on mismatch', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  const words = take('GET', '/words?training=all&q=')
+  expect(words.headers['X-CSRF-Token']).toBe(auth.csrf_token)
+  words.respond(403, { detail: 'csrf_failed' })
+  expect(node('account').hidden).toBe(true)
+  expect(node('account-name').textContent).toBe('')
+  expect(node('login').hidden).toBe(false)
+  expect(node('status').textContent).toBe('Войдите снова.')
+})
+
+it('uses server grading, lets a wrong choice be corrected and finishes after a skip', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [])
+  submit('start')
+  const start = take('POST', '/training/sessions')
+  expect(JSON.parse(start.body)).toEqual({ mode: 'choice', direction: 'en_ru' })
+  expect(start.headers['X-CSRF-Token']).toBe(auth.csrf_token)
+  start.respond(201, {
+    id: 'session',
+    mode: 'choice',
+    items: [
+      { id: 'first', prompt: 'apple', options: ['яблоко', 'груша'] },
+      { id: 'second', prompt: 'pear', options: ['груша', 'яблоко'] },
+    ],
+  })
+  const options = () => node('options').querySelectorAll('button')
+  options()[1].click()
+  const wrong = take('POST', '/training/items/first/answer')
+  expect(JSON.parse(wrong.body)).toEqual({ option: 1 })
+  wrong.respond(200, { outcome: 'answered', correct: false, correct_option: 0 })
+  expect(node('feedback').textContent).toBe('Неверно. Попробуйте ещё раз.')
+  expect(node('next').hidden).toBe(true)
+  options()[0].click()
+  take('POST', '/training/items/first/answer').respond(200, { outcome: 'answered', correct: true })
+  node('next').click()
+  expect(node('prompt').textContent).toContain('pear')
+  node('skip').click()
+  take('POST', '/training/items/second/skip').respond(200, { outcome: 'skipped' })
+  node('next').click()
+  take('POST', '/training/sessions/session/finish').respond(200, { status: 'finished' })
+  take('GET', '/words?training=all&q=').respond(200, [])
+  expect(node('training').hidden).toBe(true)
+})
+
+it('sends a typed answer and hides private data if the session expires', () => {
+  const take = openLegacy()
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [word])
+  node<HTMLSelectElement>('exercise').value = 'input:ru_en'
+  submit('start')
+  const start = take('POST', '/training/sessions')
+  expect(JSON.parse(start.body)).toEqual({ mode: 'input', direction: 'ru_en' })
+  start.respond(201, {
+    id: 'session',
+    mode: 'input',
+    items: [{ id: 'typed', prompt: 'яблоко', options: [] }],
+  })
+  expect(node('typed').hidden).toBe(false)
+  node<HTMLInputElement>('answer').value = ' apple '
+  submit('typed')
+  const answer = take('POST', '/training/items/typed/answer')
+  expect(JSON.parse(answer.body)).toEqual({ text: 'apple' })
+  answer.respond(401)
+  expect(node('login').hidden).toBe(false)
+  expect(node('account').hidden).toBe(true)
+  expect(node('prompt').textContent).toBe('')
+  expect(node('words').textContent).toBe('')
+})

@@ -32,6 +32,19 @@ async def test_create_and_list(alice: Client) -> None:
     assert [w["id"] for w in listed] == [word["id"]]
 
 
+async def test_word_list_can_bind_to_the_expected_session(alice: Client, bob: Client) -> None:
+    word = await add_word(bob, "cat", "кот")
+    # A stale tab sends Alice's token after another tab has switched the cookie to Bob.
+    mismatch = await bob.get("/api/words", headers={"X-CSRF-Token": alice.csrf})
+    assert mismatch.status_code == 403
+    assert mismatch.json() == {"detail": "csrf_failed"}
+    matching = await bob.get("/api/words")
+    assert [row["id"] for row in matching.json()] == [word["id"]]
+    del bob.headers["X-CSRF-Token"]
+    unbound = await bob.get("/api/words")
+    assert [row["id"] for row in unbound.json()] == [word["id"]]
+
+
 @pytest.mark.parametrize("detail", [False, True])
 async def test_word_revision_and_tags_share_a_snapshot(
     alice: Client, monkeypatch: pytest.MonkeyPatch, detail: bool
