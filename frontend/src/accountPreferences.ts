@@ -14,7 +14,12 @@ import {
   isCurrentSession,
   queryClient,
 } from './session'
-import { reportSpeechSyncError, restoreAccentVoices, type SpeechPreferences } from './speech'
+import {
+  isSpeechEngine,
+  reportSpeechSyncError,
+  restoreAccentVoices,
+  type SpeechPreferences,
+} from './speech'
 
 const TAG_ID = /^[A-Za-z0-9_-]{1,32}$/
 const LOCALE = /^en(?:-[A-Za-z0-9]{2,8}){0,3}$/
@@ -29,7 +34,6 @@ const ORDERS = new Set<TrainingPreferences['order']>([
   'progress_desc',
 ])
 const RATES = new Set([0.5, 0.75, 1, 1.25, 1.5])
-const ENGINES = new Set(['auto', 'server', 'browser'])
 
 export const DEFAULT_TRAINING: TrainingPreferences = {
   mode: 'choice',
@@ -168,6 +172,8 @@ export function speechToDto(preferences: SpeechPreferences): SpeechPreferencesDt
     speak_en: preferences.speakEn,
     speak_ru: preferences.speakRu,
     engine_en: preferences.engineEn,
+    engine_en_us: preferences.engineEnUS,
+    engine_en_gb: preferences.engineEnGB,
     engine_ru: preferences.engineRu,
     server_en_us: preferences.serverEnUS,
     server_en_gb: preferences.serverEnGB,
@@ -190,10 +196,10 @@ export function speechFromAccount(value: unknown): SpeechPreferences | null {
     typeof raw.auto_prompt !== 'boolean' ||
     typeof raw.speak_en !== 'boolean' ||
     typeof raw.speak_ru !== 'boolean' ||
-    typeof raw.engine_en !== 'string' ||
-    !ENGINES.has(raw.engine_en) ||
-    typeof raw.engine_ru !== 'string' ||
-    !ENGINES.has(raw.engine_ru) ||
+    !isSpeechEngine(raw.engine_en) ||
+    (raw.engine_en_us !== undefined && !isSpeechEngine(raw.engine_en_us)) ||
+    (raw.engine_en_gb !== undefined && !isSpeechEngine(raw.engine_en_gb)) ||
+    !isSpeechEngine(raw.engine_ru) ||
     !isServerVoice(raw.server_en_us) ||
     !isServerVoice(raw.server_en_gb) ||
     !isServerVoice(raw.server_ru)
@@ -213,8 +219,10 @@ export function speechFromAccount(value: unknown): SpeechPreferences | null {
     autoPrompt: raw.auto_prompt,
     speakEn: raw.speak_en,
     speakRu: raw.speak_ru,
-    engineEn: raw.engine_en as SpeechPreferences['engineEn'],
-    engineRu: raw.engine_ru as SpeechPreferences['engineRu'],
+    engineEn: raw.engine_en,
+    engineEnUS: raw.engine_en_us ?? raw.engine_en,
+    engineEnGB: raw.engine_en_gb ?? raw.engine_en,
+    engineRu: raw.engine_ru,
     serverEnUS: raw.server_en_us,
     serverEnGB: raw.server_en_gb,
     serverRu: raw.server_ru,

@@ -215,6 +215,51 @@ it('saves only edited preferences and preserves the target voice settings', asyn
   })
 })
 
+it('edits independent US, UK and RU sources for a member with legacy speech preferences', async () => {
+  const speech = {
+    ...DEFAULT_SPEECH_DTO,
+    en_locale: 'en-AU',
+    engine_en: 'browser' as const,
+  }
+  delete speech.engine_en_us
+  delete speech.engine_en_gb
+  vi.spyOn(api, 'getAdminUserPreferences').mockResolvedValue({
+    revision: 3,
+    preferences: { speech },
+  })
+  const saved = {
+    ...speech,
+    engine_en_us: 'auto',
+    engine_en_gb: 'server',
+    engine_ru: 'server',
+  } as const
+  const patch = vi.spyOn(api, 'updateAdminUserPreferences').mockResolvedValue({
+    revision: 4,
+    preferences: { speech: saved },
+  })
+  const user = await openMemberPreferences()
+  const us = await screen.findByRole('combobox', { name: 'Источник US' })
+  const uk = screen.getByRole('combobox', { name: 'Источник UK' })
+  const ru = screen.getByRole('combobox', { name: 'Источник RU' })
+  expect(us).toHaveValue('browser')
+  expect(uk).toHaveValue('browser')
+  expect(ru).toHaveValue('auto')
+  await user.selectOptions(us, 'auto')
+  expect(uk).toHaveValue('browser')
+  expect(ru).toHaveValue('auto')
+  await user.selectOptions(uk, 'server')
+  await user.selectOptions(ru, 'server')
+  expect(us).toHaveValue('auto')
+  expect(screen.getByRole('combobox', { name: 'Источник EN' })).toHaveValue('browser')
+  expect(screen.getByRole('combobox', { name: 'Английский акцент' })).toHaveValue('en-AU')
+  await user.click(screen.getByRole('button', { name: 'Сохранить настройки' }))
+  expect(await screen.findByText('Настройки сохранены.')).toBeVisible()
+  expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, { revision: 3, speech: saved })
+  expect(screen.getByRole('combobox', { name: 'Источник US' })).toHaveValue('auto')
+  expect(screen.getByRole('combobox', { name: 'Источник UK' })).toHaveValue('server')
+  expect(screen.getByRole('combobox', { name: 'Источник RU' })).toHaveValue('server')
+})
+
 it('requires a fresh read and a new explicit save after a preference conflict', async () => {
   const get = vi.spyOn(api, 'getAdminUserPreferences')
   get.mockResolvedValueOnce({ revision: 3, preferences: {} })

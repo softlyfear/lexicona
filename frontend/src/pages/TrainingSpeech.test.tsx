@@ -438,7 +438,7 @@ it('browser TTS failure leaves the authorized answer, Next and server progress u
     progress: 25,
   })
   renderPage()
-  act(() => updateSpeechPreferences({ engineEn: 'browser', autoPrompt: false }))
+  act(() => updateSpeechPreferences({ engineEnUS: 'browser', autoPrompt: false }))
   await user.click(screen.getByLabelText('Написание слова: RU → EN'))
   await user.click(screen.getByRole('button', { name: 'Начать' }))
   await user.click(await screen.findByRole('button', { name: 'Показать ответ' }))

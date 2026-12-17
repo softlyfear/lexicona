@@ -20,7 +20,7 @@ RUN python -m lexicona.infrastructure.dictionary build --output /app/dictionarie
     && chmod 0444 /app/dictionaries/eng-rus-2025.11.23.sqlite3
 COPY --from=frontend /app/dist /app/static
 COPY runtime/kokoro/pyproject.toml runtime/kokoro/uv.lock /opt/kokoro/
-# The app environment is Python 3.14. Kokoro stays in its own 3.13 environment.
+# The app environment is Python 3.14. Kokoro and Piper share an isolated 3.13 environment.
 # uv installs that interpreter under UV_PYTHON_INSTALL_DIR. The default is
 # /root/.local, which USER lexicona cannot execute.
 RUN UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_PROJECT_ENVIRONMENT=/opt/kokoro/.venv \

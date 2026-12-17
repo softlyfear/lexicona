@@ -101,6 +101,9 @@ class TrainingPreferences(BaseModel):
         return self
 
 
+SpeechEngine = Literal["auto", "server", "browser"]
+
+
 class SpeechPreferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -113,23 +116,28 @@ class SpeechPreferences(BaseModel):
     auto_prompt: StrictBool
     speak_en: StrictBool
     speak_ru: StrictBool
-    engine_en: Literal["auto", "server", "browser"]
-    engine_ru: Literal["auto", "server", "browser"]
+    engine_en: SpeechEngine
+    engine_en_us: SpeechEngine
+    engine_en_gb: SpeechEngine
+    engine_ru: SpeechEngine
     server_en_us: ServerVoiceId
     server_en_gb: ServerVoiceId
     server_ru: ServerVoiceId
 
     @model_validator(mode="before")
     @classmethod
-    def with_regional_voices(cls, value: Any) -> Any:
+    def with_regional_choices(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        locale = value.get("en_locale")
+        speech = value.copy()
+        if "engine_en" in speech:
+            speech.setdefault("engine_en_us", speech["engine_en"])
+            speech.setdefault("engine_en_gb", speech["engine_en"])
+        locale = speech.get("en_locale")
         if isinstance(locale, str) and locale.lower() in {"en-us", "en-gb"}:
             field = f"{locale.lower().replace('-', '_')}_voice_uri"
-            if field not in value:
-                return {**value, field: value.get("en_voice_uri")}
-        return value
+            speech.setdefault(field, speech.get("en_voice_uri"))
+        return speech
 
 
 class AccountPreferences(BaseModel):

@@ -1,4 +1,4 @@
-.PHONY: install dictionary voices kokoro-install kokoro-voices fmt check check-backend check-frontend check-tooling
+.PHONY: install dictionary voices kokoro-install kokoro-voices piper-voices fmt check check-backend check-frontend check-tooling
 
 install:
 	cd backend && uv sync --locked
@@ -7,13 +7,16 @@ install:
 dictionary:
 	cd backend && uv run --locked python -m lexicona.infrastructure.dictionary build
 
-voices: kokoro-voices
+voices: kokoro-voices piper-voices
 
 kokoro-install:
 	uv sync --locked --project runtime/kokoro --python 3.13
 
 kokoro-voices:
 	cd backend && uv run --locked python -m lexicona.infrastructure.kokoro download
+
+piper-voices:
+	cd backend && uv run --locked python -m lexicona.infrastructure.speech download --provider piper
 
 fmt:
 	cd backend && uv run --locked ruff check --fix ../tests ../scripts && uv run --locked ruff format ../tests ../scripts

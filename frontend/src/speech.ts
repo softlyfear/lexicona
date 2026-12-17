@@ -16,6 +16,8 @@ export type SpeechPreferences = {
   speakEn: boolean
   speakRu: boolean
   engineEn: SpeechEngine
+  engineEnUS: SpeechEngine
+  engineEnGB: SpeechEngine
   engineRu: SpeechEngine
   serverEnUS: string | null
   serverEnGB: string | null
@@ -32,6 +34,8 @@ const defaults: SpeechPreferences = {
   speakEn: true,
   speakRu: true,
   engineEn: 'auto',
+  engineEnUS: 'auto',
+  engineEnGB: 'auto',
   engineRu: 'auto',
   serverEnUS: null,
   serverEnGB: null,
@@ -40,7 +44,7 @@ const defaults: SpeechPreferences = {
 function isSpeechRate(value: unknown): value is SpeechRate {
   return typeof value === 'number' && (SPEECH_RATES as readonly number[]).includes(value)
 }
-function isSpeechEngine(value: unknown): value is SpeechEngine {
+export function isSpeechEngine(value: unknown): value is SpeechEngine {
   return value === 'auto' || value === 'server' || value === 'browser'
 }
 type Snapshot = {
@@ -135,13 +139,20 @@ export function serverVoiceKey(lang: 'en' | 'ru', locale: string) {
   return englishAccentLocale(locale) === 'en-GB' ? 'serverEnGB' : 'serverEnUS'
 }
 
+export function speechEngineKey(lang: 'en' | 'ru', locale: string) {
+  if (lang === 'ru') return 'engineRu'
+  const accent = englishAccentLocale(locale)
+  if (accent === 'en-US') return 'engineEnUS'
+  if (accent === 'en-GB') return 'engineEnGB'
+  return 'engineEn'
+}
+
 export function languageEngine(
   lang: 'en' | 'ru',
   preferences: SpeechPreferences = snapshot.preferences,
+  locale = preferences.enLocale,
 ) {
-  const engine = lang === 'en' ? preferences.engineEn : preferences.engineRu
-  // Russian server voices were removed; a saved explicit server choice uses the browser.
-  return lang === 'ru' && engine === 'server' ? 'browser' : engine
+  return preferences[speechEngineKey(lang, locale)]
 }
 
 export function speechEnabled(
@@ -296,12 +307,16 @@ function readStoredSpeech(
     (p.speakRu !== undefined && typeof p.speakRu !== 'boolean') ||
     (p.engine !== undefined && !isSpeechEngine(p.engine)) ||
     (p.engineEn !== undefined && !isSpeechEngine(p.engineEn)) ||
+    (p.engineEnUS !== undefined && !isSpeechEngine(p.engineEnUS)) ||
+    (p.engineEnGB !== undefined && !isSpeechEngine(p.engineEnGB)) ||
     (p.engineRu !== undefined && !isSpeechEngine(p.engineRu)) ||
     [p.serverEnUS, p.serverEnGB, p.serverRu].some(
       (value) => value !== undefined && value !== null && typeof value !== 'string',
     )
   )
     throw new Error('invalid')
+  const legacyEngine = p.engine ?? 'auto'
+  const engineEn = p.engineEn ?? legacyEngine
   return {
     present: true,
     preferences: {
@@ -313,16 +328,10 @@ function readStoredSpeech(
       autoPrompt: p.autoPrompt,
       speakEn: typeof p.speakEn === 'boolean' ? p.speakEn : true,
       speakRu: typeof p.speakRu === 'boolean' ? p.speakRu : true,
-      engineEn: isSpeechEngine(p.engineEn)
-        ? p.engineEn
-        : isSpeechEngine(p.engine)
-          ? p.engine
-          : 'auto',
-      engineRu: isSpeechEngine(p.engineRu)
-        ? p.engineRu
-        : isSpeechEngine(p.engine)
-          ? p.engine
-          : 'auto',
+      engineEn,
+      engineEnUS: p.engineEnUS ?? engineEn,
+      engineEnGB: p.engineEnGB ?? engineEn,
+      engineRu: p.engineRu ?? legacyEngine,
       serverEnUS: typeof p.serverEnUS === 'string' ? p.serverEnUS : null,
       serverEnGB: typeof p.serverEnGB === 'string' ? p.serverEnGB : null,
       serverRu: typeof p.serverRu === 'string' ? p.serverRu : null,
@@ -458,8 +467,11 @@ export function speak(
 ) {
   if (!options?.force && !speechEnabled(lang)) return
   const browserAccent = options?.source === 'browser-accent'
-  const choice = options?.offline || browserAccent ? 'browser' : languageEngine(lang)
   const locale = lang === 'ru' ? 'ru-RU' : (options?.locale ?? snapshot.preferences.enLocale)
+  const choice =
+    options?.offline || browserAccent
+      ? 'browser'
+      : languageEngine(lang, snapshot.preferences, locale)
   if (audio && readyFingerprint && choice !== 'browser') {
     const voice = selectServerVoice(snapshot.serverVoices, lang, snapshot.preferences, locale)
     const fingerprint = JSON.stringify([text, lang, voice?.id, snapshot.preferences.rate])
@@ -498,6 +510,7 @@ export function speak(
     return
   }
   const exactLocale =
+    lang === 'en' &&
     choice === 'auto' &&
     snapshot.serverState === 'ready' &&
     !englishAccentLocale(locale) &&

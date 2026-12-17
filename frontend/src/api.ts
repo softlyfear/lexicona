@@ -62,6 +62,8 @@ export interface SpeechPreferencesDto {
   speak_en: boolean
   speak_ru: boolean
   engine_en: 'auto' | 'server' | 'browser'
+  engine_en_us?: SpeechPreferencesDto['engine_en']
+  engine_en_gb?: SpeechPreferencesDto['engine_en']
   engine_ru: 'auto' | 'server' | 'browser'
   server_en_us: string | null
   server_en_gb: string | null
