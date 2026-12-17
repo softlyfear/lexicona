@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { type OfflineExercise as Exercise } from '../api'
 import { SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
@@ -88,10 +88,25 @@ function OfflinePackage({
 }) {
   const exercises = offlineExercises(pack).filter(({ items }) => items.length > 0)
   const [selection, setSelection] = useState(() => exercises[0]?.id ?? REVIEW)
+  const [saved, setSaved] = useState<{ itemId: string; skipped: boolean } | null>(null)
+  const saveGeneration = useRef(0)
+  const exerciseHeading = useRef<HTMLHeadingElement>(null)
   const exercise = exercises.find(({ id }) => id === selection)
   const attempted = new Set(attempts.map(({ itemId }) => itemId))
   const position = exercise?.items.findIndex(({ id }) => !attempted.has(id)) ?? -1
   const current = exercise?.items[position]
+  const confirmedSave = saved && attempted.has(saved.itemId) ? saved : null
+
+  useEffect(() => {
+    if (confirmedSave) exerciseHeading.current?.focus()
+  }, [confirmedSave])
+
+  async function save(exerciseId: string, itemId: string, answer: string | number | null) {
+    const generation = ++saveGeneration.current
+    setSaved(null)
+    await onSave(exerciseId, itemId, answer)
+    if (saveGeneration.current === generation) setSaved({ itemId, skipped: answer === null })
+  }
 
   return (
     <>
@@ -102,6 +117,8 @@ function OfflinePackage({
           value={selection}
           onChange={(event) => {
             cancelSpeech()
+            saveGeneration.current += 1
+            setSaved(null)
             setSelection(event.target.value)
           }}
         >
@@ -115,25 +132,39 @@ function OfflinePackage({
           {pack.study.length > 0 && <option value={FLASHCARDS}>Карточки</option>}
         </select>
       </label>
-      {selection === REVIEW ? (
-        <OfflineReview words={pack.study} />
-      ) : selection === FLASHCARDS && pack.study.length > 0 ? (
-        <OfflineFlashcards words={pack.study} />
-      ) : exercise && current ? (
-        <OfflineExercise
-          key={current.id}
-          exercise={exercise}
-          item={current}
-          position={position}
-          total={exercise.items.length}
-          onSave={onSave}
-        />
-      ) : (
-        <section className={ui.card}>
-          <h2>Упражнение закончено</h2>
-          <p>Ответы проверяются после подключения.</p>
-        </section>
-      )}
+      <div>
+        <div aria-live="polite">
+          {confirmedSave && (
+            <p className={css.savedNotice}>
+              {confirmedSave.skipped
+                ? 'Пропуск сохранён на устройстве.'
+                : 'Ответ сохранён на устройстве.'}
+            </p>
+          )}
+        </div>
+        {selection === REVIEW ? (
+          <OfflineReview words={pack.study} />
+        ) : selection === FLASHCARDS && pack.study.length > 0 ? (
+          <OfflineFlashcards words={pack.study} />
+        ) : exercise && current ? (
+          <OfflineExercise
+            key={current.id}
+            exercise={exercise}
+            item={current}
+            position={position}
+            total={exercise.items.length}
+            headingRef={exerciseHeading}
+            onSave={save}
+          />
+        ) : (
+          <section className={ui.card}>
+            <h2 ref={exerciseHeading} tabIndex={-1}>
+              Упражнение закончено
+            </h2>
+            <p>Ответы проверяются после подключения.</p>
+          </section>
+        )}
+      </div>
     </>
   )
 }
@@ -235,12 +266,14 @@ function OfflineExercise({
   item,
   position,
   total,
+  headingRef,
   onSave,
 }: {
   exercise: Omit<Exercise, 'items'>
   item: { id: string; prompt: string; options?: string[] }
   position: number
   total: number
+  headingRef: RefObject<HTMLHeadingElement | null>
   onSave: SaveAnswer
 }) {
   const [answer, setAnswer] = useState('')
@@ -277,7 +310,7 @@ function OfflineExercise({
 
   return (
     <section className={ui.card} aria-labelledby="offline-exercise">
-      <h2 id="offline-exercise">
+      <h2 id="offline-exercise" ref={headingRef} tabIndex={-1}>
         Перевод на {toRussian ? 'русский' : 'английский'} {position + 1} из {total}
       </h2>
       <p className={css.prompt}>

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from 'react'
 import { AiTranslationAccess } from '../aiTranslationAccess'
 import {
@@ -159,6 +160,7 @@ function pronunciationOptions(headword: string, matches: DictionaryLookup['match
 interface Props {
   word?: Omit<Word, 'edit_revision'>
   manualOnly?: boolean
+  compact?: boolean
   pending: boolean
   saveBlocked?: boolean
   error: string | null
@@ -168,6 +170,24 @@ interface Props {
   availableTags: Tag[]
   tagsLoading: boolean
   tagsError: string | null
+}
+
+function OptionalWordSection({
+  compact,
+  label,
+  children,
+}: {
+  compact: boolean
+  label: string
+  children: ReactNode
+}) {
+  if (!compact) return children
+  return (
+    <details className={formCss.optionalSection}>
+      <summary>{label}</summary>
+      <div className={formCss.optionalContent}>{children}</div>
+    </details>
+  )
 }
 
 export function WordForm(props: Props) {
@@ -191,6 +211,7 @@ function PersonalForm(props: Props) {
 function WordFields({
   word,
   manualOnly,
+  compact = false,
   defaultDialect,
   pending,
   saveBlocked,
@@ -709,6 +730,7 @@ function WordFields({
     }
     const existing = availableTags.find((tag) => tagKey(tag.name) === tagKey(name))
     setTags((current) => [...current, existing?.name ?? name])
+    onDirtyChange?.(true)
     setTagInput('')
     setTagError(null)
   }
@@ -882,511 +904,541 @@ function WordFields({
   const message = saveBlocked ? error : (localError ?? error)
   return (
     <form
-      className={`${ui.card} ${css.form}`}
+      className={`${ui.card} ${css.form} ${compact ? formCss.compactForm : ''}`}
       onSubmit={submit}
       onChange={() => onDirtyChange?.(true)}
       aria-label="Слово"
       autoComplete={manualOnly ? 'off' : undefined}
       spellCheck={manualOnly ? false : undefined}
     >
-      <fieldset className={formCss.fields} disabled={checkingDuplicate || (manualOnly && pending)}>
-        <div className={formCss.lookupFields}>
-          <div className={formCss.headword}>
-            <label className={ui.field}>
-              <span className={ui.label}>Слово или выражение (EN)</span>
-              <input
-                className={ui.input}
-                value={headword}
-                aria-describedby={duplicateWarning ? duplicateWarningId : undefined}
-                onChange={(e) => changeHeadword(e.target.value)}
-                maxLength={200}
-                lang="en"
-                autoCapitalize="none"
-                autoFocus
-                required
-              />
-            </label>
-            {!manualOnly && (
-              <SpeakButton text={headword.trim()} lang="en-US" disabled={!headword.trim()} />
-            )}
-          </div>
-          <div className={ui.field}>
-            <label className={ui.label} htmlFor={transcriptionId}>
-              Транскрипция
-            </label>
-            <div className={formCss.transcriptionRow}>
-              <input
-                id={transcriptionId}
-                className={ui.input}
-                value={transcription}
-                aria-describedby={
-                  transcriptionState !== 'idle' ? transcriptionMessageId : undefined
-                }
-                onChange={(event) => {
-                  const value = event.currentTarget.value
-                  invalidateTranscription()
-                  setTranscriptionDraft({ value, savedDialect: null })
-                  setRefs((current) =>
-                    current.filter(
-                      (ref) => ref.field !== 'transcription' || ref.value === value.trim(),
-                    ),
-                  )
-                }}
-                maxLength={300}
-              />
-              {showAi && (showTranscriptionDialect || !trimmedTranscription) && (
-                <button
-                  type="button"
-                  className={`${ui.button} ${formCss.transcriptionButton}`}
-                  data-filled={trimmedTranscription ? '' : undefined}
-                  aria-label={
-                    trimmedTranscription
-                      ? `${currentDialectLabel} — ${transcriptionDialectNames[currentDialect]}`
-                      : `${transcriptionAction} (${defaultDialect})`
-                  }
-                  title={
-                    trimmedTranscription
-                      ? 'Чтобы получить транскрипцию, сначала очистите поле.'
-                      : transcriptionAction
-                  }
-                  disabled={
-                    !headword.trim() ||
-                    !!trimmedTranscription ||
-                    transcriptionState === 'loading' ||
-                    lookupState === 'loading' ||
-                    translationsState === 'loading' ||
-                    pending
-                  }
-                  onClick={() => void generateTranscription()}
-                >
-                  {trimmedTranscription ? currentDialectLabel : defaultDialect}
-                </button>
-              )}
-              {!manualOnly && !showAi && trimmedTranscription && showTranscriptionDialect && (
-                <span title={transcriptionDialectNames[currentDialect]}>{currentDialectLabel}</span>
-              )}
-              {!manualOnly && trimmedTranscription && headword.trim() && (
-                <SpeakButton
-                  text={headword.trim()}
-                  lang="en-US"
-                  locale={transcriptionLocales[spokenDialect]}
-                  aria-label={`Произнести «${headword.trim()}» (${spokenDialect})`}
+      <div className={formCss.fieldArea}>
+        <fieldset
+          className={formCss.fields}
+          disabled={checkingDuplicate || (manualOnly && pending)}
+        >
+          <div className={formCss.lookupFields}>
+            <div className={formCss.headword}>
+              <label className={ui.field}>
+                <span className={ui.label}>Слово или выражение (EN)</span>
+                <input
+                  className={ui.input}
+                  value={headword}
+                  aria-describedby={duplicateWarning ? duplicateWarningId : undefined}
+                  onChange={(e) => changeHeadword(e.target.value)}
+                  maxLength={200}
+                  lang="en"
+                  autoCapitalize="none"
+                  autoFocus
+                  required
                 />
+              </label>
+              {!manualOnly && (
+                <SpeakButton text={headword.trim()} lang="en-US" disabled={!headword.trim()} />
               )}
             </div>
+            <div className={ui.field}>
+              <label className={ui.label} htmlFor={transcriptionId}>
+                Транскрипция
+              </label>
+              <div className={formCss.transcriptionRow}>
+                <input
+                  id={transcriptionId}
+                  className={ui.input}
+                  value={transcription}
+                  aria-describedby={
+                    transcriptionState !== 'idle' ? transcriptionMessageId : undefined
+                  }
+                  onChange={(event) => {
+                    const value = event.currentTarget.value
+                    invalidateTranscription()
+                    setTranscriptionDraft({ value, savedDialect: null })
+                    setRefs((current) =>
+                      current.filter(
+                        (ref) => ref.field !== 'transcription' || ref.value === value.trim(),
+                      ),
+                    )
+                  }}
+                  maxLength={300}
+                />
+                {showAi && (showTranscriptionDialect || !trimmedTranscription) && (
+                  <button
+                    type="button"
+                    className={`${ui.button} ${formCss.transcriptionButton}`}
+                    data-filled={trimmedTranscription ? '' : undefined}
+                    aria-label={
+                      trimmedTranscription
+                        ? `${currentDialectLabel} — ${transcriptionDialectNames[currentDialect]}`
+                        : `${transcriptionAction} (${defaultDialect})`
+                    }
+                    title={
+                      trimmedTranscription
+                        ? 'Чтобы получить транскрипцию, сначала очистите поле.'
+                        : transcriptionAction
+                    }
+                    disabled={
+                      !headword.trim() ||
+                      !!trimmedTranscription ||
+                      transcriptionState === 'loading' ||
+                      lookupState === 'loading' ||
+                      translationsState === 'loading' ||
+                      pending
+                    }
+                    onClick={() => void generateTranscription()}
+                  >
+                    {trimmedTranscription ? currentDialectLabel : defaultDialect}
+                  </button>
+                )}
+                {!manualOnly && !showAi && trimmedTranscription && showTranscriptionDialect && (
+                  <span title={transcriptionDialectNames[currentDialect]}>
+                    {currentDialectLabel}
+                  </span>
+                )}
+                {!manualOnly && trimmedTranscription && headword.trim() && (
+                  <SpeakButton
+                    text={headword.trim()}
+                    lang="en-US"
+                    locale={transcriptionLocales[spokenDialect]}
+                    aria-label={`Произнести «${headword.trim()}» (${spokenDialect})`}
+                  />
+                )}
+              </div>
+            </div>
+            {!manualOnly && (
+              <button
+                type="button"
+                className={`${ui.button} ${formCss.dictionaryButton} ${formCss.lookupButton}`}
+                disabled={
+                  !headword.trim() ||
+                  lookupState === 'loading' ||
+                  transcriptionState === 'loading' ||
+                  translationsState === 'loading'
+                }
+                onClick={() => findSuggestions()}
+              >
+                Подобрать перевод и транскрипцию
+              </button>
+            )}
+            {(dictionaryTranscriptions.size > 1 || transcriptionState !== 'idle') && (
+              <div className={`${ui.field} ${formCss.transcriptionDetails}`}>
+                {dictionaryTranscriptions.size > 1 && (
+                  <label className={ui.field}>
+                    <span className={ui.label}>Варианты транскрипции</span>
+                    <select
+                      className={ui.input}
+                      value={
+                        dictionaryTranscriptions.has(trimmedTranscription)
+                          ? trimmedTranscription
+                          : ''
+                      }
+                      disabled={pending}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value
+                        const entryId = dictionaryTranscriptions.get(value)
+                        if (entryId === undefined || revision.current !== getSessionRevision())
+                          return
+                        invalidateTranscription()
+                        applyTranscription(value, entryId)
+                      }}
+                    >
+                      <option value="" disabled>
+                        Выберите вариант
+                      </option>
+                      {Array.from(dictionaryTranscriptions.keys(), (value) => {
+                        const dialect = dictionaryDialect(value)
+                        const label = dialect ? `${displayDialect(dialect)} · ${value}` : value
+                        return (
+                          <option
+                            key={value}
+                            value={value}
+                            aria-label={
+                              dialect === '≈ US' || dialect === '≈ UK'
+                                ? `${label} — ${transcriptionDialectNames[dialect]}`
+                                : undefined
+                            }
+                          >
+                            {label}
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </label>
+                )}
+                {transcriptionState !== 'idle' && (
+                  <p
+                    id={transcriptionMessageId}
+                    className={transcriptionState === 'error' ? ui.error : ui.muted}
+                    role={transcriptionState === 'error' ? 'alert' : 'status'}
+                  >
+                    {transcriptionState === 'loading'
+                      ? 'Получаем транскрипцию…'
+                      : transcriptionState === 'error'
+                        ? transcriptionError
+                        : 'Транскрипция добавлена в черновик. Проверьте её и сохраните слово.'}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
-          {!manualOnly && (
-            <button
-              type="button"
-              className={`${ui.button} ${formCss.dictionaryButton} ${formCss.lookupButton}`}
-              disabled={
-                !headword.trim() ||
-                lookupState === 'loading' ||
-                transcriptionState === 'loading' ||
-                translationsState === 'loading'
-              }
-              onClick={() => findSuggestions()}
-            >
-              Подобрать перевод и транскрипцию
-            </button>
+          <div className={formCss.dictionary}>
+            {duplicateWarning && (
+              <p id={duplicateWarningId} role="status" className={ui.error}>
+                {errorMessage(new ApiError(409, 'word_exists'))}
+              </p>
+            )}
+            {lookupState === 'loading' && <p role="status">Ищем в словаре…</p>}
+            {lookupState === 'error' && (
+              <p role="alert">
+                {lookupError ??
+                  'Словарь недоступен. Попробуйте ещё раз или введите данные вручную.'}
+              </p>
+            )}
+            {lookup &&
+              lookup.matches.length === 0 &&
+              lookup.spelling_suggestions &&
+              lookup.spelling_suggestions.length > 0 && (
+                <section aria-label="Возможные исправления" className={formCss.suggestionPanel}>
+                  <h2 className={ui.label}>Возможные исправления</h2>
+                  <p className={ui.muted}>Точного совпадения нет.</p>
+                  <div className={formCss.choices}>
+                    {lookup.spelling_suggestions.map((value) => (
+                      <button
+                        type="button"
+                        className={`${ui.button} ${formCss.suggestionButton}`}
+                        key={value}
+                        disabled={
+                          transcriptionState === 'loading' || translationsState === 'loading'
+                        }
+                        onClick={() => selectSpelling(value)}
+                      >
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            {lookup &&
+              lookup.matches.length === 0 &&
+              !lookup.spelling_suggestions?.length &&
+              (machine ? (
+                <p role="status">
+                  Слова нет в локальном словаре. Проверьте написание или используйте машинный
+                  перевод.
+                </p>
+              ) : (
+                <p role="status">
+                  Слово не найдено. Проверьте написание или введите перевод вручную.
+                </p>
+              ))}
+            {machine && machineChoices.length > 0 && (
+              <section aria-label="Машинный перевод" className={formCss.suggestionPanel}>
+                <h2 className={ui.label}>
+                  Машинный перевод ·{' '}
+                  {machine.provider === 'deepl' ? 'DeepL' : 'DeepSeek · OpenRouter'}
+                </h2>
+                <div className={formCss.choices}>
+                  {machineChoices.map((value) => translationChoice(value, null))}
+                </div>
+              </section>
+            )}
+            {lookup && lookup.matches.length > 0 && (
+              <section aria-labelledby={dictionaryHeadingId} className={formCss.suggestionPanel}>
+                <h2 id={dictionaryHeadingId} className={ui.label}>
+                  Варианты из словаря
+                </h2>
+                {savedDialect &&
+                  lookup.machine_transcription?.trim() === trimmedTranscription &&
+                  dictionaryTranscriptions.size === 0 && (
+                    <p className={ui.muted}>
+                      В словаре нет транскрипции — показана{' '}
+                      {savedDialect === 'UK' ? 'британская' : 'американская'}.
+                    </p>
+                  )}
+                {lookup.matches.map((match) => (
+                  <section
+                    key={match.entry_id}
+                    className={formCss.dictionaryEntry}
+                    aria-label={`${match.headword}${match.part_of_speech ? `, ${partOfSpeech(match.part_of_speech)}` : ''}`}
+                  >
+                    <p className={formCss.entryDetails}>
+                      <strong>{match.headword}</strong>
+                      {match.part_of_speech && (
+                        <span className={ui.muted}>{partOfSpeech(match.part_of_speech)}</span>
+                      )}
+                      {match.match === 'normalized' && (
+                        <small className={ui.muted}>нормализованное совпадение</small>
+                      )}
+                    </p>
+                    <div className={formCss.choices}>
+                      {match.translations.map((value) => translationChoice(value, match.entry_id))}
+                    </div>
+                  </section>
+                ))}
+              </section>
+            )}
+            {choiceError && (
+              <p role="alert" className={ui.error}>
+                {choiceError}
+              </p>
+            )}
+          </div>
+          <label className={ui.field}>
+            <span className={ui.label}>Переводы — по одному в строке, первый основной</span>
+            <textarea
+              ref={translationsInput}
+              className={`${ui.input} ${formCss.translationsInput}`}
+              value={translations}
+              onChange={(e) => {
+                changeTranslations(e.target.value)
+                const values = parseTranslations(e.target.value)
+                setRefs((current) =>
+                  current.filter(
+                    (ref) => ref.field !== 'translation' || values.includes(ref.value),
+                  ),
+                )
+              }}
+              rows={5}
+              lang="ru"
+              required
+            />
+          </label>
+          {showAi && (
+            <div className={formCss.aiTranslations}>
+              <button
+                ref={aiButton}
+                type="button"
+                className={`${ui.button} ${formCss.dictionaryButton} ${formCss.quietButton}`}
+                disabled={
+                  !headword.trim() ||
+                  pending ||
+                  lookupState === 'loading' ||
+                  transcriptionState === 'loading' ||
+                  translationsState === 'loading' ||
+                  selectedTranslations.size >= 10
+                }
+                onClick={() => void generateTranslations()}
+                aria-describedby={translationsHelpId}
+              >
+                Заполнить с помощью ИИ
+              </button>
+              <p id={translationsHelpId} className={ui.muted}>
+                3–5 распространённых значений
+              </p>
+              {(translationsState === 'loading' || translationsMessage) && (
+                <p
+                  role={translationsState === 'error' ? 'alert' : 'status'}
+                  className={translationsState === 'error' ? ui.error : ui.muted}
+                >
+                  {translationsState === 'loading' ? 'ИИ подбирает переводы…' : translationsMessage}
+                </p>
+              )}
+              {aiSuggestions.length > 0 && (
+                <section aria-label="Предложенные переводы ИИ" className={formCss.suggestionPanel}>
+                  <h2 className={ui.label}>Предложенные переводы ИИ</h2>
+                  <div className={formCss.choices}>
+                    {aiSuggestions.map((value) => translationChoice(value, null, true))}
+                  </div>
+                </section>
+              )}
+            </div>
           )}
-          {(dictionaryTranscriptions.size > 1 || transcriptionState !== 'idle') && (
-            <div className={`${ui.field} ${formCss.transcriptionDetails}`}>
-              {dictionaryTranscriptions.size > 1 && (
+          {aiDeniedMessage && (
+            <p role="alert" className={ui.error}>
+              {aiDeniedMessage}
+            </p>
+          )}
+          <OptionalWordSection
+            compact={compact}
+            label={tags.length ? `Теги · ${tags.length}` : 'Теги'}
+          >
+            <fieldset className={css.tagField}>
+              <legend className={compact ? 'visually-hidden' : ui.label}>Теги</legend>
+              <p className={ui.muted}>До 20 тегов, каждый — до 80 символов.</p>
+              {tagsLoading && (
+                <p role="status" className={ui.muted}>
+                  Загружаем теги…
+                </p>
+              )}
+              {tagsError && (
+                <p role="alert" className={ui.error}>
+                  {tagsError} Можно ввести тег вручную.
+                </p>
+              )}
+              {availableTags.length > 0 && (
                 <label className={ui.field}>
-                  <span className={ui.label}>Варианты транскрипции</span>
+                  <span className={ui.label}>Выбрать существующий тег</span>
                   <select
                     className={ui.input}
-                    value={
-                      dictionaryTranscriptions.has(trimmedTranscription) ? trimmedTranscription : ''
-                    }
-                    disabled={pending}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value
-                      const entryId = dictionaryTranscriptions.get(value)
-                      if (entryId === undefined || revision.current !== getSessionRevision()) return
-                      invalidateTranscription()
-                      applyTranscription(value, entryId)
-                    }}
+                    value=""
+                    onChange={(event) => addTag(event.target.value)}
                   >
-                    <option value="" disabled>
-                      Выберите вариант
-                    </option>
-                    {Array.from(dictionaryTranscriptions.keys(), (value) => {
-                      const dialect = dictionaryDialect(value)
-                      const label = dialect ? `${displayDialect(dialect)} · ${value}` : value
-                      return (
-                        <option
-                          key={value}
-                          value={value}
-                          aria-label={
-                            dialect === '≈ US' || dialect === '≈ UK'
-                              ? `${label} — ${transcriptionDialectNames[dialect]}`
-                              : undefined
-                          }
-                        >
-                          {label}
-                        </option>
+                    <option value="">Выберите тег</option>
+                    {availableTags
+                      .filter(
+                        (tag) => !tags.some((selected) => tagKey(selected) === tagKey(tag.name)),
                       )
-                    })}
+                      .map((tag) => (
+                        <option key={tag.id} value={tag.name}>
+                          {tag.name}
+                        </option>
+                      ))}
                   </select>
                 </label>
               )}
-              {transcriptionState !== 'idle' && (
-                <p
-                  id={transcriptionMessageId}
-                  className={transcriptionState === 'error' ? ui.error : ui.muted}
-                  role={transcriptionState === 'error' ? 'alert' : 'status'}
-                >
-                  {transcriptionState === 'loading'
-                    ? 'Получаем транскрипцию…'
-                    : transcriptionState === 'error'
-                      ? transcriptionError
-                      : 'Транскрипция добавлена в черновик. Проверьте её и сохраните слово.'}
+              <div className={css.tagEntry}>
+                <label className={ui.field}>
+                  <span className={ui.label}>Новый тег</span>
+                  <input
+                    className={ui.input}
+                    value={tagInput}
+                    onChange={(event) => setTagInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        addTag(tagInput)
+                      }
+                    }}
+                  />
+                </label>
+                <button type="button" className={ui.button} onClick={() => addTag(tagInput)}>
+                  Добавить тег
+                </button>
+              </div>
+              {tagError && (
+                <p role="alert" className={ui.error}>
+                  {tagError}
                 </p>
               )}
-            </div>
-          )}
-        </div>
-        <div className={formCss.dictionary}>
-          {duplicateWarning && (
-            <p id={duplicateWarningId} role="status" className={ui.error}>
-              {errorMessage(new ApiError(409, 'word_exists'))}
-            </p>
-          )}
-          {lookupState === 'loading' && <p role="status">Ищем в словаре…</p>}
-          {lookupState === 'error' && (
-            <p role="alert">
-              {lookupError ?? 'Словарь недоступен. Попробуйте ещё раз или введите данные вручную.'}
-            </p>
-          )}
-          {lookup &&
-            lookup.matches.length === 0 &&
-            lookup.spelling_suggestions &&
-            lookup.spelling_suggestions.length > 0 && (
-              <section aria-label="Возможные исправления" className={formCss.suggestionPanel}>
-                <h2 className={ui.label}>Возможные исправления</h2>
-                <p className={ui.muted}>Точного совпадения нет.</p>
-                <div className={formCss.choices}>
-                  {lookup.spelling_suggestions.map((value) => (
+              <div className={css.tagList}>
+                {tags.map((tag) => (
+                  <span className={css.tag} key={tag}>
+                    {tag}
                     <button
                       type="button"
-                      className={`${ui.button} ${formCss.suggestionButton}`}
-                      key={value}
-                      disabled={transcriptionState === 'loading' || translationsState === 'loading'}
-                      onClick={() => selectSpelling(value)}
+                      className={ui.ghost}
+                      aria-label={`Снять тег «${tag}»`}
+                      onClick={() => {
+                        setTags((current) => current.filter((item) => item !== tag))
+                        onDirtyChange?.(true)
+                        setTagError(null)
+                      }}
                     >
-                      {value}
+                      ✕
                     </button>
-                  ))}
-                </div>
-              </section>
-            )}
-          {lookup &&
-            lookup.matches.length === 0 &&
-            !lookup.spelling_suggestions?.length &&
-            (machine ? (
-              <p role="status">
-                Слова нет в локальном словаре. Проверьте написание или используйте машинный перевод.
-              </p>
-            ) : (
-              <p role="status">
-                Слово не найдено. Проверьте написание или введите перевод вручную.
-              </p>
-            ))}
-          {machine && machineChoices.length > 0 && (
-            <section aria-label="Машинный перевод" className={formCss.suggestionPanel}>
-              <h2 className={ui.label}>
-                Машинный перевод ·{' '}
-                {machine.provider === 'deepl' ? 'DeepL' : 'DeepSeek · OpenRouter'}
-              </h2>
-              <div className={formCss.choices}>
-                {machineChoices.map((value) => translationChoice(value, null))}
+                  </span>
+                ))}
               </div>
-            </section>
-          )}
-          {lookup && lookup.matches.length > 0 && (
-            <section aria-labelledby={dictionaryHeadingId} className={formCss.suggestionPanel}>
-              <h2 id={dictionaryHeadingId} className={ui.label}>
-                Варианты из словаря
-              </h2>
-              {savedDialect &&
-                lookup.machine_transcription?.trim() === trimmedTranscription &&
-                dictionaryTranscriptions.size === 0 && (
-                  <p className={ui.muted}>
-                    В словаре нет транскрипции — показана{' '}
-                    {savedDialect === 'UK' ? 'британская' : 'американская'}.
+            </fieldset>
+          </OptionalWordSection>
+          <OptionalWordSection compact={compact} label="Примеры">
+            {showAi && (
+              <div>
+                <div className={css.actions}>
+                  {exampleGenerated ? (
+                    <>
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={!headword.trim() || exampleState === 'loading'}
+                        onClick={() => addExample('append')}
+                      >
+                        Добавить ещё 1 пример
+                      </button>
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={!headword.trim() || exampleState === 'loading'}
+                        onClick={() => addExample('replace')}
+                      >
+                        Заменить все примеры
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={ui.button}
+                      disabled={!headword.trim() || exampleState === 'loading'}
+                      onClick={() => addExample()}
+                    >
+                      Добавить пример с помощью ИИ
+                    </button>
+                  )}
+                </div>
+                {exampleState === 'loading' && <p role="status">DeepSeek составляет пример…</p>}
+                {exampleState === 'error' && (
+                  <p role="alert" className={ui.error}>
+                    {exampleError ??
+                      'Не удалось составить пример. Попробуйте ещё раз или введите его вручную.'}
                   </p>
                 )}
-              {lookup.matches.map((match) => (
-                <section
-                  key={match.entry_id}
-                  className={formCss.dictionaryEntry}
-                  aria-label={`${match.headword}${match.part_of_speech ? `, ${partOfSpeech(match.part_of_speech)}` : ''}`}
-                >
-                  <p className={formCss.entryDetails}>
-                    <strong>{match.headword}</strong>
-                    {match.part_of_speech && (
-                      <span className={ui.muted}>{partOfSpeech(match.part_of_speech)}</span>
-                    )}
-                    {match.match === 'normalized' && (
-                      <small className={ui.muted}>нормализованное совпадение</small>
-                    )}
-                  </p>
-                  <div className={formCss.choices}>
-                    {match.translations.map((value) => translationChoice(value, match.entry_id))}
-                  </div>
-                </section>
-              ))}
-            </section>
-          )}
-          {choiceError && (
-            <p role="alert" className={ui.error}>
-              {choiceError}
-            </p>
-          )}
-        </div>
-        <label className={ui.field}>
-          <span className={ui.label}>Переводы — по одному в строке, первый основной</span>
-          <textarea
-            ref={translationsInput}
-            className={`${ui.input} ${formCss.translationsInput}`}
-            value={translations}
-            onChange={(e) => {
-              changeTranslations(e.target.value)
-              const values = parseTranslations(e.target.value)
-              setRefs((current) =>
-                current.filter((ref) => ref.field !== 'translation' || values.includes(ref.value)),
-              )
-            }}
-            rows={5}
-            lang="ru"
-            required
-          />
-        </label>
-        {showAi && (
-          <div className={formCss.aiTranslations}>
-            <button
-              ref={aiButton}
-              type="button"
-              className={`${ui.button} ${formCss.dictionaryButton} ${formCss.quietButton}`}
-              disabled={
-                !headword.trim() ||
-                pending ||
-                lookupState === 'loading' ||
-                transcriptionState === 'loading' ||
-                translationsState === 'loading' ||
-                selectedTranslations.size >= 10
-              }
-              onClick={() => void generateTranslations()}
-              aria-describedby={translationsHelpId}
-            >
-              Заполнить с помощью ИИ
-            </button>
-            <p id={translationsHelpId} className={ui.muted}>
-              3–5 распространённых значений
-            </p>
-            {(translationsState === 'loading' || translationsMessage) && (
-              <p
-                role={translationsState === 'error' ? 'alert' : 'status'}
-                className={translationsState === 'error' ? ui.error : ui.muted}
-              >
-                {translationsState === 'loading' ? 'ИИ подбирает переводы…' : translationsMessage}
-              </p>
+              </div>
             )}
-            {aiSuggestions.length > 0 && (
-              <section aria-label="Предложенные переводы ИИ" className={formCss.suggestionPanel}>
-                <h2 className={ui.label}>Предложенные переводы ИИ</h2>
-                <div className={formCss.choices}>
-                  {aiSuggestions.map((value) => translationChoice(value, null, true))}
-                </div>
-              </section>
-            )}
-          </div>
-        )}
-        {aiDeniedMessage && (
-          <p role="alert" className={ui.error}>
-            {aiDeniedMessage}
-          </p>
-        )}
-        <fieldset className={css.tagField}>
-          <legend className={ui.label}>Теги</legend>
-          <p className={ui.muted}>До 20 тегов, каждый — до 80 символов.</p>
-          {tagsLoading && (
-            <p role="status" className={ui.muted}>
-              Загружаем теги…
-            </p>
-          )}
-          {tagsError && (
-            <p role="alert" className={ui.error}>
-              {tagsError} Можно ввести тег вручную.
-            </p>
-          )}
-          {availableTags.length > 0 && (
+            <div className={css.formRow}>
+              <label className={ui.field}>
+                <span className={ui.label}>Пример (EN)</span>
+                <textarea
+                  className={ui.input}
+                  value={exampleEn}
+                  onChange={(e) => setExampleEn(e.target.value)}
+                  rows={6}
+                  maxLength={2000}
+                  lang="en"
+                />
+              </label>
+              <label className={ui.field}>
+                <span className={ui.label}>Перевод примера</span>
+                <textarea
+                  className={ui.input}
+                  value={exampleRu}
+                  onChange={(e) => setExampleRu(e.target.value)}
+                  rows={6}
+                  maxLength={2000}
+                  lang="ru"
+                />
+              </label>
+            </div>
+          </OptionalWordSection>
+          <OptionalWordSection compact={compact} label="Заметка">
             <label className={ui.field}>
-              <span className={ui.label}>Выбрать существующий тег</span>
-              <select
+              <span className={compact ? 'visually-hidden' : ui.label}>Заметка</span>
+              <textarea
                 className={ui.input}
-                value=""
-                onChange={(event) => addTag(event.target.value)}
-              >
-                <option value="">Выберите тег</option>
-                {availableTags
-                  .filter((tag) => !tags.some((selected) => tagKey(selected) === tagKey(tag.name)))
-                  .map((tag) => (
-                    <option key={tag.id} value={tag.name}>
-                      {tag.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          <div className={css.tagEntry}>
-            <label className={ui.field}>
-              <span className={ui.label}>Новый тег</span>
-              <input
-                className={ui.input}
-                value={tagInput}
-                onChange={(event) => setTagInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    addTag(tagInput)
-                  }
-                }}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={2}
+                maxLength={4000}
               />
             </label>
-            <button type="button" className={ui.button} onClick={() => addTag(tagInput)}>
-              Добавить тег
-            </button>
-          </div>
-          {tagError && (
-            <p role="alert" className={ui.error}>
-              {tagError}
-            </p>
-          )}
-          <div className={css.tagList}>
-            {tags.map((tag) => (
-              <span className={css.tag} key={tag}>
-                {tag}
-                <button
-                  type="button"
-                  className={ui.ghost}
-                  aria-label={`Снять тег «${tag}»`}
-                  onClick={() => {
-                    setTags((current) => current.filter((item) => item !== tag))
-                    setTagError(null)
-                  }}
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
-          </div>
+          </OptionalWordSection>
         </fieldset>
-        {showAi && (
-          <div>
-            <div className={css.actions}>
-              {exampleGenerated ? (
-                <>
-                  <button
-                    type="button"
-                    className={ui.button}
-                    disabled={!headword.trim() || exampleState === 'loading'}
-                    onClick={() => addExample('append')}
-                  >
-                    Добавить ещё 1 пример
-                  </button>
-                  <button
-                    type="button"
-                    className={ui.button}
-                    disabled={!headword.trim() || exampleState === 'loading'}
-                    onClick={() => addExample('replace')}
-                  >
-                    Заменить все примеры
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className={ui.button}
-                  disabled={!headword.trim() || exampleState === 'loading'}
-                  onClick={() => addExample()}
-                >
-                  Добавить пример с помощью ИИ
-                </button>
-              )}
-            </div>
-            {exampleState === 'loading' && <p role="status">DeepSeek составляет пример…</p>}
-            {exampleState === 'error' && (
-              <p role="alert" className={ui.error}>
-                {exampleError ??
-                  'Не удалось составить пример. Попробуйте ещё раз или введите его вручную.'}
-              </p>
-            )}
-          </div>
+      </div>
+      <div className={formCss.saveBar}>
+        {message && (
+          <p className={ui.error} role="alert">
+            {message}
+          </p>
         )}
-        <div className={css.formRow}>
-          <label className={ui.field}>
-            <span className={ui.label}>Пример (EN)</span>
-            <textarea
-              className={ui.input}
-              value={exampleEn}
-              onChange={(e) => setExampleEn(e.target.value)}
-              rows={6}
-              maxLength={2000}
-              lang="en"
-            />
-          </label>
-          <label className={ui.field}>
-            <span className={ui.label}>Перевод примера</span>
-            <textarea
-              className={ui.input}
-              value={exampleRu}
-              onChange={(e) => setExampleRu(e.target.value)}
-              rows={6}
-              maxLength={2000}
-              lang="ru"
-            />
-          </label>
+        <div className={css.actions}>
+          <button
+            className={ui.primary}
+            disabled={
+              pending ||
+              saveBlocked ||
+              checkingDuplicate ||
+              transcriptionState === 'loading' ||
+              translationsState === 'loading'
+            }
+          >
+            {word ? 'Сохранить' : compact ? 'Сохранить слово' : 'Добавить'}
+          </button>
+          <button
+            type="button"
+            className={ui.button}
+            disabled={manualOnly && pending}
+            onClick={cancel}
+          >
+            Отмена
+          </button>
         </div>
-        <label className={ui.field}>
-          <span className={ui.label}>Заметка</span>
-          <textarea
-            className={ui.input}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            rows={2}
-            maxLength={4000}
-          />
-        </label>
-      </fieldset>
-      {message && (
-        <p className={ui.error} role="alert">
-          {message}
-        </p>
-      )}
-      <div className={css.actions}>
-        <button
-          className={ui.primary}
-          disabled={
-            pending ||
-            saveBlocked ||
-            checkingDuplicate ||
-            transcriptionState === 'loading' ||
-            translationsState === 'loading'
-          }
-        >
-          {word ? 'Сохранить' : 'Добавить'}
-        </button>
-        <button
-          type="button"
-          className={ui.button}
-          disabled={manualOnly && pending}
-          onClick={cancel}
-        >
-          Отмена
-        </button>
       </div>
     </form>
   )

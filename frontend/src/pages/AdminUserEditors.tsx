@@ -17,6 +17,7 @@ import {
 } from '../api'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
+import { AdminDraftGuard } from './AdminAccountSelection'
 import { useAdminScope } from './adminAccess'
 import admin from './AdminUsersPage.module.css'
 
@@ -110,6 +111,7 @@ export function ProfileEditor({
       disabled={!changed}
       onSubmit={submit}
     >
+      <AdminDraftGuard dirty={changed} />
       <label className={ui.field}>
         <span className={ui.label}>Отображаемое имя</span>
         <input
@@ -176,6 +178,7 @@ export function PasswordPanel({
   const [load, setLoad] = useState<CurrentPasswordState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
+  const [dirty, setDirty] = useState(false)
 
   useLayoutEffect(() => {
     scopeRef.current = scope
@@ -220,6 +223,7 @@ export function PasswordPanel({
       if (confirmation.current) confirmation.current.value = ''
       if (secret.current) secret.current.textContent = ''
       setError('')
+      setDirty(false)
       setLoad({ status: 'cleared' })
     }
     window.addEventListener('pagehide', clearSensitive)
@@ -252,12 +256,14 @@ export function PasswordPanel({
         activeRequest.current?.abort()
         setLoad({ status: 'cleared' })
         event.currentTarget.reset()
+        setDirty(false)
       }
     }
   }
 
   return (
     <section className={`${admin.editor} ${admin.passwordPanel}`} aria-labelledby={heading}>
+      <AdminDraftGuard dirty={dirty} />
       <h3 id={heading}>Пароль · {account.login}</h3>
       <div className={admin.currentPassword}>
         <span className={ui.label}>Текущий пароль</span>
@@ -300,6 +306,7 @@ export function PasswordPanel({
         method="post"
         aria-labelledby={heading}
         className={admin.passwordForm}
+        onChange={() => setDirty(Boolean(next.current?.value || confirmation.current?.value))}
         onSubmit={submit}
         noValidate
       >

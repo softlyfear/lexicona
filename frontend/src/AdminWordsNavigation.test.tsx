@@ -227,6 +227,81 @@ it('opens the tab by keyboard, requires a target, searches all states and pagina
   )
 })
 
+it.each(['new', 'edit', 'status', 'tag'])(
+  'abandons an unsaved %s word draft only after confirming the target switch',
+  async (kind) => {
+    rememberSession(actor)
+    const user = userEvent.setup()
+    const search = vi
+      .spyOn(api, 'searchAdminWords')
+      .mockImplementation(async (id) => page(id === 'one' ? first : second))
+    vi.spyOn(api, 'getAdminWord').mockResolvedValue(
+      kind === 'tag' ? { ...first, tags: [tag] } : first,
+    )
+    const confirm = vi.mocked(window.confirm)
+    mountApp(true)
+    await selectTarget()
+    if (kind === 'new') {
+      await user.click(await screen.findByRole('button', { name: 'Добавить слово' }))
+    } else {
+      await edit()
+    }
+    const field = screen.getByRole('textbox', { name: /Слово или выражение/ })
+    if (kind === 'status') await user.click(stateForm().learned)
+    else if (kind === 'tag')
+      await user.click(screen.getByRole('button', { name: `Снять тег «${tag.name}»` }))
+    else fireEvent.change(field, { target: { value: 'private draft' } })
+
+    const selector = screen.getByRole('combobox', { name: 'Аккаунт' })
+    confirm.mockReturnValueOnce(false)
+    await user.selectOptions(selector, '')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Несохранённые'))
+    expect(selector).toHaveValue('one')
+    if (kind === 'status') expect(stateForm().learned).not.toBeChecked()
+    else if (kind === 'tag')
+      expect(
+        screen.queryByRole('button', { name: `Снять тег «${tag.name}»` }),
+      ).not.toBeInTheDocument()
+    else expect(field).toBeVisible()
+    expect(field).toHaveValue(
+      kind === 'status' || kind === 'tag' ? first.headword : 'private draft',
+    )
+    expect(search).not.toHaveBeenCalledWith('two', expect.anything(), expect.anything())
+
+    await user.selectOptions(selector, 'two')
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(selector).toHaveValue('two')
+    expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
+    expect(field).not.toBeInTheDocument()
+    await user.selectOptions(selector, 'one')
+    expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
+    expect(confirm).toHaveBeenCalledTimes(2)
+  },
+)
+
+it('keeps the admin word draft when cancelling tab or brand navigation', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const confirm = vi.mocked(window.confirm)
+  confirm.mockReturnValueOnce(false).mockReturnValueOnce(false)
+  const user = userEvent.setup()
+  mountApp(true)
+  await selectTarget()
+  await user.click(await screen.findByRole('button', { name: 'Добавить слово' }))
+  const field = screen.getByRole('textbox', { name: /Слово или выражение/ })
+  await user.type(field, 'unsaved')
+  const tabs = screen.getByRole('navigation', { name: 'Администрирование' })
+  const tags = within(tabs).getByRole('link', { name: 'Теги' })
+  await user.click(tags)
+  await user.click(screen.getByRole('link', { name: 'Lexicona' }))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(field).toHaveValue('unsaved')
+
+  await user.click(tags)
+  expect(await screen.findByRole('heading', { name: 'Теги аккаунтов' })).toBeVisible()
+  expect(field).not.toBeInTheDocument()
+})
+
 it('preserves a saved speech preference and does not reload voice metadata across an admin words visit', async () => {
   window.history.replaceState(null, '', '/settings')
   const speech = {
@@ -620,8 +695,13 @@ it('probes for role loss while an editor is open and aborts in-flight target rea
   fireEvent.change(screen.getByRole('combobox', { name: 'Аккаунт' }), { target: { value: 'one' } })
   fireEvent.click(screen.getByRole('button', { name: 'Добавить слово' }))
   expect(screen.getByRole('heading', { name: 'Новое слово · owner-one' })).toBeVisible()
+  fireEvent.change(screen.getByRole('textbox', { name: /Слово или выражение/ }), {
+    target: { value: 'private draft' },
+  })
   await act(async () => vi.advanceTimersByTimeAsync(30_001))
   expect(screen.getByRole('heading', { name: 'Словарь' })).toBeVisible()
+  expect(screen.queryByDisplayValue('private draft')).not.toBeInTheDocument()
+  expect(window.confirm).not.toHaveBeenCalled()
   expect(vi.mocked(api.listAdminTags).mock.calls[0]?.[1].aborted).toBe(true)
   await act(async () => tags.resolve([tag]))
   expect(screen.queryByText(tag.name)).not.toBeInTheDocument()
@@ -637,6 +717,24 @@ function stateForm() {
     save: panel.getByRole('button', { name: 'Сохранить статус обучения' }),
   }
 }
+
+it('does not silently discard a separate status draft on cancelling the word form', async () => {
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
+  const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
+  mountApp()
+  await selectTarget()
+  await edit()
+  fireEvent.click(stateForm().learned)
+  const cancel = screen.getByRole('button', { name: 'Отмена' })
+  fireEvent.click(cancel)
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(stateForm().learned).not.toBeChecked()
+  fireEvent.click(cancel)
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
+})
 
 it('saves reviewed flags separately by keyboard, without submitting or discarding the content draft', async () => {
   rememberSession(actor)
@@ -660,6 +758,13 @@ it('saves reviewed flags separately by keyboard, without submitting or discardin
   await user.tab()
   expect(excluded).toHaveFocus()
   await user.keyboard(' ')
+  const contents = screen.getByRole('form', { name: 'Слово' })
+  expect(within(contents).getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Чтобы сохранить слово, сначала сохраните статус обучения или верните прежние значения.',
+  )
+  fireEvent.submit(contents)
+  expect(put).not.toHaveBeenCalled()
   await user.tab()
   expect(save).toHaveFocus()
   await user.keyboard('{Enter}')
@@ -875,6 +980,25 @@ it.each(['target', 'session', 'offline', 'denial'])(
 const scoreField = () => screen.getByRole('spinbutton', { name: 'Новый балл (0–100)' })
 const scoreSave = () => screen.getByRole('button', { name: 'Сохранить балл' })
 const scoreForm = () => screen.getByRole('form', { name: 'Изменение видимого прогресса' })
+
+it('preserves an unsaved score when the target switch is cancelled', async () => {
+  rememberSession(actor)
+  mockProgress()
+  const save = vi.spyOn(api, 'updateAdminWordProgress')
+  const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
+  mountApp()
+  await selectTarget()
+  await openProgress()
+  fireEvent.change(scoreField(), { target: { value: '41' } })
+  await selectTarget('two')
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('heading', { name: 'Прогресс · owner-one' })).toBeVisible()
+  expect(scoreField()).toHaveValue(41)
+  await selectTarget('two')
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+  expect(save).not.toHaveBeenCalled()
+})
 
 it('validates the integer bound and changes only the visible score on explicit save', async () => {
   rememberSession(actor)

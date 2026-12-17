@@ -111,8 +111,9 @@ Backend/схема прежние; voice localService и ограничения
 
 Вкладка `/sounds`: UK 12 гласных + 8 дифтонгов + 24 согласных, US 12 + 5 + 24.
 На телефоне четыре колонки квадратных карточек; от 720 px таблица занимает всю
-ширину страницы, шесть колонок. На карточке символ IPA шрифтом Gentium (OFL, `src/assets/fonts`) и под ним короткое
-слово: буквы этого звука заменены тем же символом и выделены. Вся карточка — кнопка.
+ширину страницы, шесть колонок. На карточке символ IPA шрифтом Gentium (OFL,
+`src/assets/fonts`) и обычное написание короткого слова с выделенными целевыми буквами.
+Вся карточка — кнопка с видимым клавиатурным фокусом.
 Локальный переключатель начинается
 с `preferences.enLocale`, не меняет настройки и останавливает прежнюю речь.
 Sound cards read a short word using only browser speech for the accent selected
@@ -431,7 +432,9 @@ for an admin. An admin is the actor, never the target's impersonated session.
   persistent storage, offline packs, or queued writes. Scope queries and late
   mutation callbacks by actor/session revision, target and view generation;
   cancel reads, drop previous data/drafts, and hide content on switch,
-  logout, observed role loss or offline/suspended state. Revalidate online
+  logout, observed role loss or offline/suspended state. Voluntary account
+  and navigation changes confirm before discarding dirty drafts. Loss of
+  authorization or connectivity still hides the editor without prompting. Revalidate online
   access on focus and periodically while visible; no claim of instant
   revocation in the browser or recall of data already delivered. On `412`,
   offer fresh details and require explicit reapply/reconfirmation, never silently
@@ -463,8 +466,8 @@ word_training_version. Eligibility проверяется в write path: нес�
 UI показывает реальный процент, визуальную шкалу и aria-valuenow ограничивает 100,
 а aria-valuetext сообщает фактическое значение.
 
-Dictionary filters use a native details disclosure with the current sort, training
-scope and selected tags visible in its summary. Each word has a keyboard-accessible
+Dictionary filters use a native details disclosure with an active count and show
+non-default sort, scope, and removable selected tags outside it. Each word has a keyboard-accessible
 ellipsis disclosure containing labeled learned/exclude/restore/edit/delete actions;
 learned and excluded statuses remain visible when it is closed. Static tag badges
 are separate from interactive tag selectors. The word list scrolls in Layout.main;
@@ -483,6 +486,9 @@ replay for 24 hours. Mixed-owner or missing IDs apply no changes. The UI
 does not automatically retry or queue bulk writes offline.
 Создание и редактирование слова открывают отдельный редактор внутри страницы, скрывая
 выдачу/фильтры; отмена или успешное сохранение возвращают прежние q/sort/training/tag_id из URL.
+Optional fields in the dictionary editor are disclosures. Its mobile action bar
+sits outside the scrolling fields. The save notice can open the returned word
+snapshot even when it does not match the current filters.
 Личный редактор (в словаре и тренировке) отправляет `If-Match` исходной ревизии
 `edit_revision`. Несовпадение даёт `412 word_changed` и не стирает черновик.
 Начисление прогресса не меняет эту ревизию. Старые API-клиенты могут опустить заголовок.
@@ -567,9 +573,9 @@ answer/reveal/skip и Run сохраняют поддержку legacy snapshots
 TrainingItem.outcome хранит терминальный answered/assisted/skipped/unavailable; NULL — открытый
 item, включая исправляемую первую ошибку. В choice/input/legacy cloze первая ошибка применяет
 дельту и SRS один раз; последующие ответы имеют delta=0, не меняют SRS, а правильный закрывает item.
-answered_at фиксирует первую попытку, CAS разделяет первую и повторные. UI не показывает ответ
-или Далее после ошибки до исправления, reveal/skip остаются доступны. Первый правильный ответ,
-терминальные reveal/skip и карточная самооценка завершаются по-прежнему. Итог учитывает terminal
+answered_at фиксирует первую попытку, CAS разделяет первую и повторные. При исправляемой
+ошибке UI показывает обратную связь без правильного ответа; переход «Далее» вторичен.
+Подтверждённый или явно раскрытый сервером ответ показывается текстом. Итог учитывает terminal
 outcomes; промежуточные ошибки не добавляются как отдельные завершённые задания.
 
 `srs.py` и one-to-one `WordProgress` хранят отдельное от видимого процента расписание:

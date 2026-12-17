@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, type Word } from '../api'
+import ui from '../components/ui.module.css'
 import * as speech from '../speech'
 import { parseTranslations } from '../words'
 import { Run, TrainingPage } from './TrainingPage'
@@ -242,6 +243,36 @@ describe('TrainingPage', () => {
     expect(api.answer).not.toHaveBeenCalled()
   })
 
+  it('restores focus to a choice when a retry becomes available', async () => {
+    const user = userEvent.setup()
+    let resolve!: (result: Awaited<ReturnType<typeof api.answer>>) => void
+    vi.mocked(api.answer).mockReturnValueOnce(new Promise((done) => (resolve = done)))
+    renderPage()
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    const option = await screen.findByRole('button', { name: 'лиса' })
+    option.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(option).toBeDisabled())
+    // jsdom retains focus on disabled controls; model the browser's fallback.
+    document.body.tabIndex = -1
+    document.body.focus()
+    document.body.removeAttribute('tabindex')
+    expect(document.body).toHaveFocus()
+    await act(async () =>
+      resolve({
+        outcome: 'answered',
+        correct: false,
+        correct_option: 1,
+        chosen_option: 2,
+        delta: -4,
+        progress: 0,
+      }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Неверно')
+    expect(option).toBeEnabled()
+    expect(option).toHaveFocus()
+  })
+
   it('ignores choice shortcuts while offline practice covers the online exercise', () => {
     const client = new QueryClient()
     const view = (paused: boolean) => (
@@ -301,6 +332,7 @@ describe('TrainingPage', () => {
     await user.click(screen.getByRole('button', { name: /кот/ }))
     expect(api.answer).toHaveBeenCalledWith('i1', 1)
     expect(await screen.findByRole('status')).toHaveTextContent('Верно (+4) · прогресс 4%')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
     expect(screen.getByRole('button', { name: /собака/ })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Далее' }))
@@ -308,12 +340,20 @@ describe('TrainingPage', () => {
 
     await user.keyboard('3')
     expect(api.answer).toHaveBeenLastCalledWith('i2', 2)
-    expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4)')
-    expect(screen.getByRole('button', { name: 'Далее' })).toBeEnabled()
+    const feedback = await screen.findByRole('status')
+    expect(feedback).toHaveTextContent('Неверно (-4)')
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    const next = screen.getByRole('button', { name: 'Далее' })
+    expect(next).toBeEnabled()
+    expect(next).toHaveClass(ui.button)
+    expect(next).not.toHaveClass(ui.primary)
+    const options = screen.getByRole('group', { name: 'Варианты ответа' })
+    expect(feedback.compareDocumentPosition(options)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
     expect(api.answer).toHaveBeenCalledTimes(2)
     await user.keyboard('1')
     expect(await screen.findByRole('status')).toHaveTextContent('Верно (0)')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: собака')
     await user.keyboard('{Enter}')
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('Верно1')

@@ -78,7 +78,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('показывает британские группы 12 + 8 + 24 и только IPA в карточках без иконок', () => {
+it('показывает британские группы 12 + 8 + 24, IPA и обычное написание без иконок', () => {
   render(<SoundsPage />)
 
   expect(screen.getByRole('heading', { name: 'Звуки' })).toBeInTheDocument()
@@ -88,13 +88,12 @@ it('показывает британские группы 12 + 8 + 24 и тол
   expect(screen.getAllByText('iː').length).toBeGreaterThan(0)
   expect(screen.getAllByText('əʊ').length).toBeGreaterThan(0)
   expect(screen.getAllByText('ɒ').length).toBeGreaterThan(0)
-  expect(screen.queryByText(/sheep|green|chair/)).not.toBeInTheDocument()
   expect(document.querySelector('details')).not.toBeInTheDocument()
   const fleece = screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' })
-  expect(fleece.querySelector('[class*="hit"]')).toHaveTextContent('iː')
-  expect(fleece).toHaveTextContent('siː')
-  const key = screen.getByRole('button', { name: 'Прослушать /k/, британский акцент' })
-  expect(key).toHaveTextContent('key')
+  expect(within(fleece).getByText('iː')).toBeInTheDocument()
+  expect(fleece).toHaveAccessibleDescription('see')
+  expect(fleece.querySelector('[class*="word"]')?.textContent).toBe('see')
+  expect(fleece.querySelector('[class*="hit"]')?.textContent).toBe('ee')
 
   for (const button of screen.getAllByRole('button', { name: /^Прослушать / })) {
     const card = button.closest('li')!
@@ -106,19 +105,58 @@ it('показывает британские группы 12 + 8 + 24 и тол
   }
 })
 
-it.each(['en-GB', 'en-US'] as const)('даёт каждому звуку короткое слово %s', (locale) => {
-  const groups: readonly PhonemeGroup[] = PHONEME_GROUPS[locale]
-  const sounds = groups.flatMap((group) => group.sounds)
-  expect(sounds).toHaveLength(locale === 'en-GB' ? 44 : 41)
-  expect(new Set(sounds.map((sound) => sound.id)).size).toBe(sounds.length)
-  for (const sound of sounds) {
-    expect(sound.speech).toMatch(/^[a-z]{2,6}$/)
-    expect(sound.speech.startsWith(sound.before)).toBe(true)
-    expect(sound.speech.endsWith(sound.after)).toBe(true)
-    expect(sound.before.length + sound.after.length).toBeLessThan(sound.speech.length)
-  }
-  expect(new Set(sounds.map((sound) => sound.speech)).size).toBe(sounds.length)
-})
+it.each([
+  {
+    locale: 'en-GB',
+    accent: 'британский',
+    examples: [
+      ['ɒ', 'hot', 'o'],
+      ['ɪə', 'ear', 'ear'],
+      ['ʊə', 'tour', 'our'],
+      ['θ', 'thin', 'th'],
+      ['ʒ', 'beige', 'ge'],
+    ],
+  },
+  {
+    locale: 'en-US',
+    accent: 'американский',
+    examples: [
+      ['i', 'see', 'ee'],
+      ['ɝ', 'her', 'er'],
+      ['ɚ', 'water', 'er'],
+      ['oʊ', 'go', 'o'],
+      ['ŋ', 'sing', 'ng'],
+    ],
+  },
+] as const)(
+  'показывает написание и выделяет буквы каждого звука $locale',
+  ({ locale, accent, examples }) => {
+    act(() => updateSpeechPreferences({ enLocale: locale }))
+    render(<SoundsPage />)
+    const groups: readonly PhonemeGroup[] = PHONEME_GROUPS[locale]
+    const sounds = groups.flatMap((group) => group.sounds)
+    expect(sounds).toHaveLength(locale === 'en-GB' ? 44 : 41)
+    expect(new Set(sounds.map((sound) => sound.id)).size).toBe(sounds.length)
+
+    const card = (symbol: string) =>
+      screen.getByRole('button', { name: `Прослушать /${symbol}/, ${accent} акцент` })
+    for (const { symbol, speech, before, after } of sounds) {
+      expect(speech).toMatch(/^[a-z]{2,6}$/)
+      expect(speech.startsWith(before)).toBe(true)
+      expect(speech.endsWith(after)).toBe(true)
+      const word = card(symbol).querySelector('[class*="word"]')
+      expect(word?.textContent).toBe(speech)
+      expect(word).toHaveAttribute('lang', locale)
+      expect(word?.querySelector('[class*="hit"]')?.textContent).toMatch(/^[a-z]+$/)
+    }
+    expect(new Set(sounds.map((sound) => sound.speech)).size).toBe(sounds.length)
+    for (const [symbol, speech, target] of examples) {
+      const word = card(symbol).querySelector('[class*="word"]')
+      expect(word?.textContent).toBe(speech)
+      expect(word?.querySelector('[class*="hit"]')?.textContent).toBe(target)
+    }
+  },
+)
 
 it('переключается на американский набор 12 + 5 + 24 и останавливает прежнюю речь', async () => {
   const user = userEvent.setup()
@@ -257,31 +295,34 @@ it('сообщает об отсутствии британского голос
   expect(result.current.notice).toBe('')
 })
 
-it('запускает речь символом и всей карточкой и поддерживает клавиатуру', async () => {
+it('запускает речь с клавиатуры, по буквам и по всей карточке', async () => {
   const user = userEvent.setup()
   const browser = installSpeech()
   render(<SoundsPage />)
   const playback = screen.getByRole('button', {
     name: 'Прослушать /iː/, британский акцент',
   })
-  const symbol = playback.querySelector('[class*="hit"]')!
+  const letters = playback.querySelector('[class*="hit"]')!
 
   expect(playback.tagName).toBe('BUTTON')
   expect(playback).not.toHaveAttribute('data-playing')
-  await user.click(symbol)
+  await user.tab()
+  expect(screen.getByRole('radio', { name: 'Британский' })).toHaveFocus()
+  await user.tab()
+  expect(playback).toHaveFocus()
+  await user.keyboard('{Enter}')
   expect(FakeUtterance.instances).toHaveLength(1)
   expect(browser.speak).toHaveBeenCalledTimes(1)
   expect(playback).toHaveAttribute('data-playing', 'true')
 
-  await user.click(playback)
+  await user.keyboard(' ')
   expect(FakeUtterance.instances).toHaveLength(2)
   expect(browser.cancel).toHaveBeenCalled()
   expect(playback).toHaveAttribute('data-playing', 'true')
 
-  playback.focus()
-  await user.keyboard('{Enter}')
+  await user.click(letters)
   expect(FakeUtterance.instances).toHaveLength(3)
-  await user.keyboard(' ')
+  await user.click(playback)
   expect(FakeUtterance.instances).toHaveLength(4)
   expect(playback).toHaveAttribute('data-playing', 'true')
   expect(api.synthesizeSpeech).not.toHaveBeenCalled()

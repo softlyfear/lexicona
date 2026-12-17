@@ -34,7 +34,7 @@ function page() {
   )
 }
 
-it('показывает ошибки и повтор, итоги и доступную таблицу графика, меняет период', async () => {
+it('показывает ошибку начальной загрузки, повтор, итоги и доступную таблицу графика', async () => {
   vi.mocked(api.statistics)
     .mockReset()
     .mockRejectedValueOnce(new TypeError('offline'))
@@ -51,11 +51,71 @@ it('показывает ошибки и повтор, итоги и досту�
   expect(summary).toHaveTextContent('Достоверная история первых ответов начинается')
   await user.click(screen.getByText('Таблица по дням'))
   expect(within(screen.getByRole('table')).getByText('2026-11-01')).toBeInTheDocument()
-  await user.click(screen.getByLabelText('Год'))
-  expect(await screen.findByText('Всего слов')).toBeInTheDocument()
-  expect(api.statistics).toHaveBeenCalledWith('year')
-  await user.click(screen.getByLabelText('Всё время'))
-  expect(api.statistics).toHaveBeenCalledWith('all')
+})
+
+it('сохраняет итоги, но скрывает график и таблицу во время загрузки и ошибки нового периода', async () => {
+  let rejectYear!: (reason: Error) => void
+  let finishYear!: (value: Statistics) => void
+  vi.mocked(api.statistics)
+    .mockReset()
+    .mockResolvedValueOnce(stats)
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectYear = reject
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishYear = resolve
+      }),
+    )
+    .mockResolvedValueOnce({ ...stats, period: 'all', days: [] })
+  const user = userEvent.setup()
+  page()
+
+  const summary = await screen.findByRole('region', { name: 'Итоги за всё время' })
+  const graph = within(screen.getByRole('region', { name: 'График' }))
+  const chartName = /График первых ответов/
+  expect(graph.getByRole('group', { name: 'Период графика' })).toBeInTheDocument()
+  expect(within(summary).queryByRole('radio')).not.toBeInTheDocument()
+  expect(graph.getByRole('img', { name: chartName })).toHaveTextContent('02.11.26')
+  await user.click(graph.getByText('Таблица по дням'))
+  expect(graph.getByRole('table')).toHaveTextContent('2026-11-02')
+
+  await user.click(graph.getByRole('radio', { name: '30 дней' }))
+  await user.keyboard('{ArrowRight}')
+  expect(graph.getByRole('radio', { name: 'Год' })).toBeChecked()
+  expect(vi.mocked(api.statistics).mock.calls).toEqual([['30d'], ['year']])
+  expect(graph.getByRole('status')).toHaveTextContent('Загружаем график')
+  expect(graph.queryByRole('img', { name: chartName })).not.toBeInTheDocument()
+  expect(graph.queryByText('Таблица по дням')).not.toBeInTheDocument()
+  expect(summary).toHaveTextContent('Всего слов5')
+
+  rejectYear(new TypeError('offline'))
+  expect(await graph.findByRole('alert')).toHaveTextContent(
+    'Не удалось загрузить график за выбранный период.',
+  )
+  expect(graph.queryByRole('img', { name: chartName })).not.toBeInTheDocument()
+  expect(summary).toHaveTextContent('Всего слов5')
+  expect(within(summary).queryByRole('alert')).not.toBeInTheDocument()
+
+  await user.click(graph.getByRole('button', { name: 'Повторить' }))
+  expect(vi.mocked(api.statistics).mock.calls).toEqual([['30d'], ['year'], ['year']])
+  expect(graph.getByRole('status')).toHaveTextContent('Загружаем график')
+  expect(graph.queryByRole('button', { name: 'Повторить' })).not.toBeInTheDocument()
+  finishYear({
+    ...stats,
+    period: 'year',
+    total_words: 6,
+    days: [{ date: '2026-01-03', answers: 4, correct: 3 }],
+  })
+  expect(await graph.findByRole('img', { name: chartName })).toHaveTextContent('03.01.26')
+  expect(graph.queryByRole('status')).not.toBeInTheDocument()
+  expect(summary).toHaveTextContent('Всего слов6')
+
+  await user.click(graph.getByRole('radio', { name: 'Всё время' }))
+  expect(api.statistics).toHaveBeenLastCalledWith('all')
+  expect(await graph.findByText('За этот период ответов нет.')).toBeInTheDocument()
 })
 
 it('показывает видимую единственную точку и подписи осей за один день', async () => {

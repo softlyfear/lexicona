@@ -1,9 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
+import { confirmDraftLeave, setDraftDirty } from '../drafts'
 import admin from './AdminUsersPage.module.css'
 import { ADMIN_REVALIDATE_MS, adminReadOptions, useAdminScope } from './adminAccess'
+
+// Only the active editor registers a dirty flag; its contents stay with the editor.
+export function AdminDraftGuard({ dirty }: { dirty: boolean }) {
+  useLayoutEffect(() => {
+    if (!dirty) return
+    setDraftDirty(true)
+    return () => setDraftDirty(false)
+  }, [dirty])
+  return null
+}
 
 export function AdminAccountSelection({
   area,
@@ -57,7 +68,10 @@ export function AdminAccountSelection({
         <select
           className={ui.input}
           value={account?.id ?? ''}
-          onChange={(event) => setAccountId(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value
+            if (next !== accountId && scope.current() && confirmDraftLeave()) setAccountId(next)
+          }}
         >
           <option value="">Выберите аккаунт</option>
           {accounts.data.map(({ id, login, display_name, is_blocked }) => (

@@ -39,9 +39,19 @@ function registrationError(error: unknown): FormError {
 }
 
 const authFields = [
-  { name: 'login', label: 'Логин', autoComplete: 'username' },
-  { name: 'display_name', label: 'Отображаемое имя', autoComplete: 'nickname' },
-  { name: 'password', label: 'Пароль', autoComplete: 'new-password' },
+  {
+    name: 'login',
+    label: 'Логин',
+    autoComplete: 'username',
+    hint: 'От 3 до 32 символов: латинские буквы, цифры и знак _.',
+  },
+  { name: 'display_name', label: 'Отображаемое имя', autoComplete: 'nickname', hint: null },
+  {
+    name: 'password',
+    label: 'Пароль',
+    autoComplete: 'new-password',
+    hint: 'От 12 до 128 символов. Пробелы разрешены.',
+  },
 ] as const
 
 export function LoginPage() {
@@ -158,27 +168,43 @@ export function LoginPage() {
         </p>
         {authFields
           .filter(({ name }) => registering || name !== 'display_name')
-          .map(({ name, label, autoComplete }) => (
-            <label key={name} className={ui.field}>
-              <span className={ui.label}>{label}</span>
-              <input
-                className={ui.input}
-                name={name}
-                type={name === 'password' ? 'password' : 'text'}
-                autoComplete={
-                  name === 'password' && !registering ? 'current-password' : autoComplete
-                }
-                autoCapitalize={name === 'login' ? 'none' : undefined}
-                autoCorrect={name === 'login' ? 'off' : undefined}
-                spellCheck={name === 'login' ? false : undefined}
-                defaultValue={name === 'login' ? login : undefined}
-                aria-invalid={error?.field === name || undefined}
-                aria-describedby={error?.field === name ? 'auth-error' : undefined}
-                readOnly={pending}
-                required
-              />
-            </label>
-          ))}
+          .map(({ name, label, autoComplete, hint }) => {
+            const id = `auth-${name}`
+            const hintId = registering && hint ? `${id}-hint` : undefined
+            const invalid = error?.field === name
+            const description = [invalid ? 'auth-error' : undefined, hintId]
+              .filter(Boolean)
+              .join(' ')
+            return (
+              <div key={name} className={ui.field}>
+                <label htmlFor={id} className={ui.label}>
+                  {label}
+                </label>
+                <input
+                  className={ui.input}
+                  id={id}
+                  name={name}
+                  type={name === 'password' ? 'password' : 'text'}
+                  autoComplete={
+                    name === 'password' && !registering ? 'current-password' : autoComplete
+                  }
+                  autoCapitalize={name === 'login' ? 'none' : undefined}
+                  autoCorrect={name === 'login' ? 'off' : undefined}
+                  spellCheck={name === 'login' ? false : undefined}
+                  defaultValue={name === 'login' ? login : undefined}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={description || undefined}
+                  readOnly={pending}
+                  required
+                />
+                {hintId && (
+                  <small id={hintId} className={ui.muted}>
+                    {hint}
+                  </small>
+                )}
+              </div>
+            )
+          })}
         {error && (
           <p className={ui.error} id="auth-error" role="alert" tabIndex={-1} ref={errorMessageBox}>
             {error.message}

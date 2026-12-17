@@ -76,6 +76,12 @@ function params() {
   return new URLSearchParams(screen.getByTestId('url').textContent ?? '')
 }
 
+function optionalWordSection(label: string | RegExp) {
+  return within(screen.getByRole('form', { name: 'Слово' })).getByText(label, {
+    selector: 'summary',
+  })
+}
+
 function renderDictionary(url = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -404,6 +410,7 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByLabelText('Действия со словом «book»'))
     await user.click(screen.getByRole('button', { name: 'Изменить «book»' }))
     expect(screen.getByTitle('американская транскрипция')).toHaveTextContent('US')
+    await user.click(optionalWordSection('Заметка'))
     await user.type(screen.getByLabelText('Заметка'), 'Новая заметка')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     expect(api.updateWord).toHaveBeenCalledWith(
@@ -431,6 +438,7 @@ describe('сортировка словаря', () => {
     const { client } = renderPage()
     await user.click(await screen.findByLabelText('Действия со словом «book»'))
     await user.click(screen.getByRole('button', { name: 'Изменить «book»' }))
+    await user.click(optionalWordSection('Заметка'))
     await user.type(screen.getByLabelText('Заметка'), 'Несохранённая заметка')
     vi.mocked(api.listWords).mockResolvedValue([current])
     await act(async () => client.invalidateQueries({ queryKey: ['words'] }))
@@ -648,13 +656,15 @@ describe('сортировка словаря', () => {
           screen.getByLabelText('Переводы — по одному в строке, первый основной'),
           'кошки',
         )
+        await user.click(optionalWordSection(/^Теги/))
         await user.selectOptions(
           screen.getByRole('combobox', { name: 'Выбрать существующий тег' }),
           'Дом',
         )
-        await user.click(screen.getByRole('button', { name: 'Добавить' }))
+        await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
       } else if (action === 'edit') {
         await user.click(screen.getByRole('button', { name: 'Изменить «cat»' }))
+        await user.click(optionalWordSection(/^Теги/))
         await user.click(screen.getByRole('button', { name: 'Снять тег «Дом»' }))
         await user.click(screen.getByRole('button', { name: 'Сохранить' }))
       } else {
@@ -1299,7 +1309,7 @@ describe('сортировка словаря', () => {
       screen.getByLabelText('Переводы — по одному в строке, первый основной'),
       'кошки',
     )
-    await user.click(screen.getByRole('button', { name: 'Добавить' }))
+    await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи с сервером')
     expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('cats')
     expect(screen.getByLabelText('Переводы — по одному в строке, первый основной')).toHaveValue(
@@ -1308,10 +1318,46 @@ describe('сортировка словаря', () => {
     vi.mocked(api.listWords).mockImplementation(async (q) =>
       q === 'cats' ? [] : [word('3', 'cats')],
     )
-    await user.click(screen.getByRole('button', { name: 'Добавить' }))
+    await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     expect(await screen.findByText('cats')).toBeInTheDocument()
     expect(params().toString()).toBe('q=cat&sort=progress_desc&training=all')
     expect(api.listWords).toHaveBeenLastCalledWith('cat', 'progress_desc', 'all', [])
+  })
+
+  it('подтверждает быстрое сохранение и открывает слово, скрытое фильтром', async () => {
+    const tag = { id: 'work', name: 'Работа' }
+    const saved = { ...word('3', 'tension'), translations: ['напряжение'], edit_revision: 4 }
+    vi.mocked(api.listTags).mockResolvedValue([tag])
+    vi.mocked(api.listWords).mockResolvedValue([])
+    vi.mocked(api.createWord).mockResolvedValue(saved)
+    const user = userEvent.setup()
+    renderPage('/?tag_id=work')
+    const filter = await screen.findByRole('button', { name: 'Снять фильтр «Работа»' })
+    expect(filter).toBeVisible()
+    expect(screen.getByText('Фильтры').closest('summary')).toHaveTextContent('Активные фильтры: 1')
+
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    for (const label of ['Теги', 'Примеры', 'Заметка']) {
+      expect(optionalWordSection(label).closest('details')).not.toHaveAttribute('open')
+    }
+    const headword = screen.getByLabelText('Слово или выражение (EN)')
+    const translation = screen.getByLabelText('Переводы — по одному в строке, первый основной')
+    await user.type(headword, 'tension')
+    await user.type(translation, 'напряжение')
+    await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
+    expect(await screen.findByText('Слово добавлено.')).toHaveAttribute('role', 'status')
+    expect(params().getAll('tag_id')).toEqual(['work'])
+    expect(screen.queryByText('tension')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Открыть' }))
+    expect(screen.getByRole('heading', { name: 'Редактировать слово' })).toBeVisible()
+    expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('tension')
+    expect(screen.getByLabelText('Переводы — по одному в строке, первый основной')).toHaveValue(
+      'напряжение',
+    )
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    await user.click(screen.getByRole('button', { name: 'Снять фильтр «Работа»' }))
+    expect(params().getAll('tag_id')).toEqual([])
+    expect(screen.getByText('Фильтры').closest('summary')).toHaveFocus()
   })
 
   it('совмещает фильтр любого тега с URL и историей и позволяет снять пустой результат', async () => {
@@ -1362,6 +1408,7 @@ describe('сортировка словаря', () => {
       screen.getByLabelText('Переводы — по одному в строке, первый основной'),
       'кошки',
     )
+    await user.click(optionalWordSection(/^Теги/))
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Выбрать существующий тег' }),
       'Работа',
@@ -1373,7 +1420,7 @@ describe('сортировка словаря', () => {
     await user.clear(input)
     await user.type(input, ' Дом{Enter}')
     await user.click(screen.getByRole('button', { name: 'Снять тег «Работа»' }))
-    await user.click(screen.getByRole('button', { name: 'Добавить' }))
+    await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     await waitFor(() =>
       expect(api.createWord).toHaveBeenCalledWith(expect.objectContaining({ tags: ['Дом'] })),
     )
@@ -1387,6 +1434,7 @@ describe('сортировка словаря', () => {
     renderPage()
     await screen.findByText('cat')
     await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.click(optionalWordSection(/^Теги/))
     expect(await screen.findByText(/Можно ввести тег вручную/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cats')
     await user.type(
@@ -1394,7 +1442,7 @@ describe('сортировка словаря', () => {
       'кошки',
     )
     await user.type(screen.getByRole('textbox', { name: 'Новый тег' }), 'Работа{Enter}')
-    await user.click(screen.getByRole('button', { name: 'Добавить' }))
+    await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     await waitFor(() =>
       expect(api.createWord).toHaveBeenCalledWith(expect.objectContaining({ tags: ['Работа'] })),
     )
@@ -1412,6 +1460,7 @@ describe('сортировка словаря', () => {
     const row = (await screen.findByText('cat')).closest('li')!
     expect(within(row).getByText('Дом')).toBeInTheDocument()
     await user.click(within(row).getByRole('button', { name: 'Изменить «cat»' }))
+    await user.click(optionalWordSection(/^Теги/))
     await user.click(screen.getByRole('button', { name: 'Снять тег «Дом»' }))
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     await waitFor(() =>
@@ -1429,6 +1478,7 @@ describe('сортировка словаря', () => {
     renderPage()
     await screen.findByText('cat')
     await user.click(screen.getByRole('button', { name: 'Изменить «cat»' }))
+    await user.click(optionalWordSection(/^Теги/))
     const input = screen.getByRole('textbox', { name: 'Новый тег' })
     await user.type(input, 'x'.repeat(81))
     await user.click(screen.getByRole('button', { name: 'Добавить тег' }))
@@ -1464,8 +1514,11 @@ describe('сортировка словаря', () => {
     renderDictionary('/')
     await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
+    await user.click(screen.getByRole('link', { name: 'Lexicona' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('cat')
     await user.click(screen.getByRole('link', { name: 'Тренировка' }))
-    expect(confirm).toHaveBeenCalled()
+    expect(confirm).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('heading', { name: 'Добавить слово' })).toBeInTheDocument()
   })
 })

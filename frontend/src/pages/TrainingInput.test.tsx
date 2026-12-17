@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api } from '../api'
+import ui from '../components/ui.module.css'
 import { TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -107,15 +108,24 @@ describe('письменная тренировка', () => {
     expect(api.answer).not.toHaveBeenCalled()
     await user.keyboard('{Enter}')
     expect(api.answerText).toHaveBeenCalledWith('i1', 'кот 1')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (+8) · прогресс 8%')
+    const feedback = await screen.findByRole('status')
+    expect(feedback).toHaveTextContent('Верно (+8) · прогресс 8%')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот, кошка')
     expect(input).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Проверить' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     expect(await screen.findByText('dog')).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Введите перевод' }), 'волк{Enter}')
-    expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4) · прогресс 0%')
+    const retryFeedback = await screen.findByRole('status')
+    expect(retryFeedback).toHaveTextContent('Неверно (-4) · прогресс 0%')
     expect(screen.getByRole('button', { name: 'Далее' })).toBeEnabled()
-    expect(screen.getByRole('status')).not.toHaveTextContent('Ответ: собака')
+    expect(screen.getByRole('button', { name: 'Далее' })).toHaveClass(ui.button)
+    expect(screen.getByRole('button', { name: 'Далее' })).not.toHaveClass(ui.primary)
+    expect(
+      retryFeedback.compareDocumentPosition(screen.getByRole('button', { name: 'Проверить' })),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    expect(screen.queryByText('собака')).not.toBeInTheDocument()
     const retry = screen.getByRole('textbox', { name: 'Введите перевод' })
     expect(retry).toBeEnabled()
     await user.clear(retry)
@@ -254,11 +264,11 @@ describe('письменная тренировка', () => {
     await waitFor(() => expect(api.answerText).toHaveBeenCalledWith('i1', 'кот'), { timeout: 4000 })
   })
 
-  it('заполняет поле раскрытым ответом и не дублирует его отдельной плашкой', async () => {
+  it('показывает раскрытые ответы отдельным текстом и не подставляет их в поле', async () => {
     const user = userEvent.setup()
     vi.mocked(api.revealAnswer).mockResolvedValue({
       outcome: 'revealed',
-      expected_answers: ['moved her stuff out today'],
+      expected_answers: ['moved her stuff out today', 'carried her things out'],
     })
     vi.mocked(api.startTraining).mockResolvedValue({
       id: 's',
@@ -274,10 +284,13 @@ describe('письменная тренировка', () => {
     await user.click(screen.getByLabelText('Написание слова: RU → EN'))
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     const input = await screen.findByRole('textbox', { name: 'Введите слово' })
+    await user.type(input, 'my draft')
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
-    expect(input).toHaveValue('moved her stuff out today')
-    expect(screen.queryByText(/^Ответ:/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent(
+      'Ответ: moved her stuff out today, carried her things out',
+    )
+    expect(input).toHaveValue('my draft')
+    expect(input).toBeDisabled()
     vi.mocked(api.skipItem).mockResolvedValue({ outcome: 'skipped', delta: 0, progress: 0 })
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     expect(api.skipItem).toHaveBeenCalledExactlyOnceWith('i')
@@ -324,6 +337,54 @@ describe('письменная тренировка', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Верно')
     expect(api.answerText).toHaveBeenCalledTimes(2)
   })
+
+  it.each(['wrong', 'request failure', 'moved focus'] as const)(
+    'restores answer focus after %s only when focus was lost',
+    async (scenario) => {
+      const user = userEvent.setup()
+      let resolve!: (result: Awaited<ReturnType<typeof api.answerText>>) => void
+      let reject!: (error: Error) => void
+      vi.mocked(api.answerText).mockReturnValueOnce(
+        new Promise((done, fail) => {
+          resolve = done
+          reject = fail
+        }),
+      )
+      renderPage()
+      render(<button type="button">Другая часть страницы</button>)
+      await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+      await user.click(screen.getByRole('button', { name: 'Начать' }))
+      const input = await screen.findByRole('textbox', { name: 'Введите перевод' })
+      await user.type(input, 'кит{Enter}')
+      await waitFor(() => expect(input).toBeDisabled())
+      // Disabling a focused control blurs it in a browser but not in jsdom.
+      document.body.tabIndex = -1
+      document.body.focus()
+      document.body.removeAttribute('tabindex')
+      expect(document.body).toHaveFocus()
+      const elsewhere = screen.getByRole('button', { name: 'Другая часть страницы' })
+      if (scenario === 'moved focus') await user.click(elsewhere)
+      if (scenario === 'request failure') {
+        await act(async () => reject(new TypeError('offline')))
+        expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи')
+      } else {
+        await act(async () =>
+          resolve({
+            outcome: 'answered',
+            correct: false,
+            submitted_text: 'кит',
+            expected_answers: ['кот'],
+            delta: -4,
+            progress: 0,
+          }),
+        )
+        expect(await screen.findByRole('status')).toHaveTextContent('Неверно')
+      }
+      expect(input).toBeEnabled()
+      expect(input).toHaveValue('кит')
+      expect(scenario === 'moved focus' ? elsewhere : input).toHaveFocus()
+    },
+  )
 
   it('объясняет, что для ввода достаточно одного слова', async () => {
     vi.mocked(api.startTraining).mockRejectedValue(new ApiError(409, 'not_enough_words'))

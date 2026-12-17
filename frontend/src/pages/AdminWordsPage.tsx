@@ -11,7 +11,8 @@ import {
 } from '../api'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
-import { AdminAccountSelection } from './AdminAccountSelection'
+import { confirmDraftLeave } from '../drafts'
+import { AdminAccountSelection, AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { AdminWordProgressPanel } from './AdminWordProgressPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
@@ -287,6 +288,7 @@ function EditorSnapshot({
   const locked = useRef(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<{ message: string; review: boolean }>()
+  const [contentDirty, setContentDirty] = useState(false)
   const [stateDraft, setStateDraft] = useState<AdminWordState>()
   const [stateNotice, setStateNotice] = useState<{ message: string; error: boolean }>()
   const detailKey = [...scope.key, 'detail', account.id, wordId]
@@ -397,6 +399,7 @@ function EditorSnapshot({
       detail.isError ||
       detail.isFetching ||
       failure?.review ||
+      (word && stateChanged) ||
       !scope.current()
     )
       return
@@ -464,6 +467,7 @@ function EditorSnapshot({
 
   return (
     <>
+      <AdminDraftGuard dirty={contentDirty || Boolean(stateChanged)} />
       <h2 ref={heading} tabIndex={-1}>
         {deleting ? 'Удаление слова' : wordId ? 'Редактирование слова' : 'Новое слово'} ·{' '}
         {account.login}
@@ -508,13 +512,22 @@ function EditorSnapshot({
             manualOnly
             word={snapshot}
             pending={pending || detail.isFetching || needsFreshDetail || failure?.review === true}
+            saveBlocked={stateChanged}
             error={failure?.message ?? null}
             availableTags={tags.data ?? []}
             tagsLoading={tags.isPending}
             tagsError={tags.isError ? errorMessage(tags.error) : null}
+            onDirtyChange={setContentDirty}
             onSubmit={(word) => void write(word)}
-            onCancel={close}
+            onCancel={() => {
+              if (!stateChanged || confirmDraftLeave()) close()
+            }}
           />
+          {stateChanged && !pending && !failure?.review && (
+            <p className={rows.notice} role="status">
+              Чтобы сохранить слово, сначала сохраните статус обучения или верните прежние значения.
+            </p>
+          )}
           {view.kind === 'edit' && snapshot && state && (
             <form
               aria-label="Статус обучения"

@@ -15,6 +15,7 @@ import {
   type TerminalResult,
   type NewTrainingMode,
   type ResumedItem,
+  type ResumedSession,
   type TrainingFilters,
   type TrainingOrder,
   type TrainingPreferences,
@@ -27,9 +28,10 @@ import { wordEditOutcome } from '../wordEdit'
 import { SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { cancelSpeech, speak, speechEnabled, speechGeneration, useSpeech } from '../speech'
-import { MatchingRun } from './MatchingRun'
+import { MatchingResumePosition, MatchingRun } from './MatchingRun'
 import { TrainingSummary } from './TrainingSummary'
 import { resumedResult } from './resume'
+import experience from './TrainingExperience.module.css'
 import css from './pages.module.css'
 import { useAutoAdvance } from './useAutoAdvance'
 import { getSessionRevision } from '../session'
@@ -58,6 +60,29 @@ const CARD_GRADES: { value: CardGrade; label: string }[] = [
   { value: 'good', label: 'Хорошо' },
   { value: 'easy', label: 'Легко' },
 ]
+
+function resumePosition(session: ResumedSession) {
+  if (session.resume_error) return null
+  const { items } = session
+  if (items.every((item) => item.state === 'done')) return `Заданий пройдено: ${items.length}`
+  if (session.mode === 'matching') return <MatchingResumePosition items={items} />
+  return `Задание ${items.findIndex((item) => item.state !== 'done') + 1} / ${items.length}`
+}
+
+function resumeMode({ mode, direction }: ResumedSession) {
+  const modeName = MODES.find((option) => option.mode === mode && option.direction === direction)
+  if (modeName) return modeName.label
+  const fallbackModes = {
+    cards: 'Карточки',
+    cloze: 'Заполнение пропусков',
+    choice: 'Выбор ответа',
+    input: 'Письменное задание',
+    matching: 'Сопоставление пар',
+  }
+  const directionLabel =
+    direction === 'en_en' ? 'EN → EN' : direction === 'en_ru' ? 'EN → RU' : 'RU → EN'
+  return `${fallbackModes[mode]}: ${directionLabel}`
+}
 
 export function TrainingPage({
   userId,
@@ -156,10 +181,15 @@ export function TrainingPage({
         </button>
       </section>
     )
-  if (!setup && latest.data?.status === 'active')
+  if (!setup && latest.data?.status === 'active') {
+    const position = resumePosition(latest.data)
     return (
       <section className={`${ui.card} ${css.stack}`}>
         <h1>Последнее занятие</h1>
+        <p>
+          <strong>{resumeMode(latest.data)}</strong>
+          {position && <span className={ui.muted}> · {position}</span>}
+        </p>
         <p>
           {latest.data.resume_error
             ? 'Занятие нельзя продолжить из-за повреждённых данных.'
@@ -202,6 +232,7 @@ export function TrainingPage({
         {finish.isPending && <p role="status">Завершаем занятие…</p>}
       </section>
     )
+  }
   return (
     <Setup
       userId={userId}
@@ -332,6 +363,28 @@ function Setup({
   if (shuffle) filters.shuffle = true
   if (includeLearned) filters.include_learned = true
   const activeFilters = Object.keys(filters).length ? filters : undefined
+  const filterSummary: string[] = []
+  if (selectedTagIds.length) {
+    const tagNames = tags.data
+      ?.filter((tag) => selectedTagIds.includes(tag.id))
+      .map((tag) => tag.name)
+    filterSummary.push(`Теги: ${tagNames?.join(', ') || selectedTagIds.length}`)
+  }
+  if (minimum || maximum) {
+    const bounds = [
+      min !== null && min !== undefined ? `от ${min}%` : '',
+      max !== null && max !== undefined ? `до ${max}%` : '',
+    ]
+    filterSummary.push(
+      validBounds ? `Прогресс ${bounds.filter(Boolean).join(' ')}` : 'Проверьте границы прогресса',
+    )
+  }
+  if (order !== 'random') {
+    const orderLabel = WORD_ORDERS.find((item) => item.value === order)
+    if (orderLabel) filterSummary.push(orderLabel.label)
+  }
+  if (shuffle) filterSummary.push('Перемешивание')
+  if (includeLearned) filterSummary.push('С выученными')
   const preview = useQuery({
     queryKey: [
       'training',
@@ -408,7 +461,7 @@ function Setup({
         <div className={css.pageHead}>
           <h1 className={css.title}>Тренировка</h1>
           <div className={css.previewControls}>
-            <span className={ui.muted}>
+            <span className={ui.muted} aria-live="polite">
               {!validSetup ? (
                 'Проверьте параметры'
               ) : preview.isError ? (
@@ -596,10 +649,13 @@ function Setup({
               </p>
             </fieldset>
           </div>
-          <div className={css.group}>
-            <h2 className={css.sectionTitle} id="training-filters-title">
-              Фильтры слов
-            </h2>
+          <details className={`${css.group} ${experience.filters}`}>
+            <summary className={experience.filterSummary} id="training-filters-title">
+              <strong>Фильтры слов ({filterSummary.length})</strong>
+              {filterSummary.length > 0 && (
+                <span className={ui.muted}>{filterSummary.join(' · ')}</span>
+              )}
+            </summary>
             <fieldset
               className={css.choices}
               disabled={start.isPending}
@@ -726,7 +782,7 @@ function Setup({
                 </button>
               </div>
             </fieldset>
-          </div>
+          </details>
           {start.isError && (
             <p ref={startErrorRef} className={`${ui.error} ${css.startError}`} role="alert">
               {mode !== 'choice' &&
@@ -795,10 +851,14 @@ export function Run({
   const speechRequest = useRef<{ generation: number; revision: number } | null>(null)
   const [nextPending, setNextPending] = useState(false)
   const locked = useRef(false)
+  const answerInput = useRef<HTMLInputElement>(null)
+  const choiceOptions = useRef<HTMLDivElement>(null)
+  const retryFocus = useRef<HTMLElement | null>(null)
   const item = session.items[index]
   const result = attempt ?? undefined
   const done = index >= session.items.length
   const canRetry = result?.outcome === 'answered' && 'correct' in result && !result.correct
+  const objectiveReveal = session.mode !== 'cards' && revealed !== null
   const itemKey = item ? `${session.id}:${item.id}` : null
   const { cancel: cancelAuto, pending: autoPending } = useAutoAdvance(
     itemKey && autoCandidate === itemKey ? itemKey : null,
@@ -825,8 +885,7 @@ export function Run({
       if (!active.current || speechRequest.current?.revision !== getSessionRevision()) return
       if (data.outcome === 'revealed') {
         setRevealed(data.expected_answers)
-        if (session.mode === 'input' || session.mode === 'cloze')
-          setText(data.expected_answers[0] ?? '')
+        if (session.mode !== 'cards') setAttempt(null)
         locked.current = false
         return
       }
@@ -837,7 +896,6 @@ export function Run({
           (data.outcome === 'answered' && 'correct' in data && data.correct)) &&
         'expected_answers' in data
       ) {
-        if (data.outcome === 'assisted') setText(data.expected_answers[0] ?? '')
         const language = session.direction === 'en_ru' ? 'ru' : 'en'
         const request = speechRequest.current
         if (
@@ -865,15 +923,41 @@ export function Run({
 
   useEffect(() => {
     active.current = true
+    // Disabling the submitted control can drop focus to the body; focusing another
+    // control while the request runs is an intentional move and must take priority.
+    function movedFocus(event: FocusEvent) {
+      if (event.target !== document.body && event.target !== retryFocus.current)
+        retryFocus.current = null
+    }
+    document.addEventListener('focusin', movedFocus)
     return () => {
       active.current = false
+      document.removeEventListener('focusin', movedFocus)
       cancelSpeech()
       void queryClient.invalidateQueries({ queryKey: ['words'] })
     }
   }, [queryClient])
 
   const busy = action.isPending || nextPending
-  const disabled = busy || hintPending || (!!result && !canRetry)
+  const disabled = busy || hintPending || objectiveReveal || (!!result && !canRetry)
+
+  useEffect(() => {
+    if (action.isPending) return
+    const target = retryFocus.current
+    retryFocus.current = null
+    if (
+      target?.isConnected &&
+      (canRetry || action.isError) &&
+      !disabled &&
+      !paused &&
+      !finishing &&
+      !editingId &&
+      speechRequest.current?.revision === getSessionRevision() &&
+      document.activeElement === document.body
+    ) {
+      target.focus()
+    }
+  }, [action.isPending, action.isError, canRetry, disabled, editingId, finishing, paused])
 
   const performRef = useRef(perform)
   useEffect(() => {
@@ -911,7 +995,27 @@ export function Run({
   ])
 
   function perform(value: Action) {
-    if (paused || finishing || locked.current || (result && !canRetry)) return
+    if (paused || finishing || locked.current || objectiveReveal || (result && !canRetry)) return
+    const focused = document.activeElement
+    const input = answerInput.current
+    retryFocus.current = null
+    if (
+      value.kind === 'text' &&
+      input &&
+      (focused === input ||
+        (focused instanceof HTMLButtonElement &&
+          focused.type === 'submit' &&
+          focused.form === input.form))
+    ) {
+      retryFocus.current = input
+    } else if (
+      value.kind === 'choice' &&
+      focused instanceof HTMLButtonElement &&
+      focused.classList.contains(css.optionHit) &&
+      choiceOptions.current?.contains(focused)
+    ) {
+      retryFocus.current = focused
+    }
     typedSinceHint.current = false
     setHintError('')
     cancelSpeech()
@@ -1052,6 +1156,18 @@ export function Run({
       ? null
       : (revealed ??
         (result?.outcome === 'answered' && 'grade' in result ? result.expected_answers : null))
+  let objectiveAnswer: string[] | null = null
+  if (session.mode !== 'cards') {
+    if (!result) objectiveAnswer = revealed
+    else if (result.outcome === 'assisted') objectiveAnswer = result.expected_answers
+    else if (result.outcome === 'answered' && 'correct' in result && result.correct) {
+      if ('expected_answers' in result) objectiveAnswer = result.expected_answers
+      else if ('correct_option' in result) {
+        const option = item.options[result.correct_option]
+        if (option !== undefined) objectiveAnswer = [option]
+      }
+    }
+  }
   let label = ''
   if (result) {
     if (result.outcome === 'unavailable')
@@ -1152,8 +1268,41 @@ export function Run({
             )}
           </div>
           {editNote && <p className={ui.muted}>{editNote}</p>}
+          {(result || !!objectiveAnswer?.length) && (
+            <div className={`${css.stack} ${experience.exerciseFeedback}`} role="status">
+              {result && (
+                <div className={css.feedback}>
+                  <span
+                    className={
+                      result.outcome === 'answered' && 'correct' in result
+                        ? result.correct
+                          ? css.good
+                          : css.bad
+                        : undefined
+                    }
+                  >
+                    {label} ({result.delta > 0 ? '+' : ''}
+                    {result.delta}){result.progress !== null && <> · прогресс {result.progress}%</>}
+                  </span>
+                </div>
+              )}
+              {canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
+              {!!objectiveAnswer?.length && (
+                <p className={css.answerText} role="group" aria-label="Ответ">
+                  <span className={css.answerLabel}>Ответ: </span>
+                  <span lang={answerLang}>{objectiveAnswer.join(', ')}</span>
+                </p>
+              )}
+            </div>
+          )}
           {session.mode === 'choice' && (
-            <div className={css.options} role="group" aria-label="Варианты ответа" key={item.id}>
+            <div
+              ref={choiceOptions}
+              className={css.options}
+              role="group"
+              aria-label="Варианты ответа"
+              key={item.id}
+            >
               {item.options.map((option, i) => {
                 let state = ''
                 if (
@@ -1212,6 +1361,7 @@ export function Run({
                       : 'Введите слово'}
                 </span>
                 <input
+                  ref={answerInput}
                   className={ui.input}
                   type="text"
                   lang={answerLang}
@@ -1291,7 +1441,7 @@ export function Run({
             {(result || revealed) && !autoPending && (
               <button
                 type="button"
-                className={ui.primary}
+                className={canRetry ? ui.button : ui.primary}
                 onClick={() => void next()}
                 disabled={busy || hintPending}
                 autoFocus={!canRetry}
@@ -1311,25 +1461,6 @@ export function Run({
             <p className={ui.error} role="alert">
               {hintError} Попробуйте ещё раз.
             </p>
-          )}
-          {result && (
-            <div className={css.stack} role="status">
-              <div className={css.feedback}>
-                <span
-                  className={
-                    result.outcome === 'answered' && 'correct' in result
-                      ? result.correct
-                        ? css.good
-                        : css.bad
-                      : undefined
-                  }
-                >
-                  {label} ({result.delta > 0 ? '+' : ''}
-                  {result.delta}){result.progress !== null && <> · прогресс {result.progress}%</>}
-                </span>
-              </div>
-              {canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
-            </div>
           )}
         </>
       )}

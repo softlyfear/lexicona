@@ -436,6 +436,43 @@ function expectNoStoredSecret(secret: string) {
   }
 }
 
+it.each(['profile', 'preferences', 'password'])(
+  'keeps a %s draft in the same account until the switch is confirmed',
+  async (editor) => {
+    rememberSession(admin)
+    vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member])
+    vi.spyOn(api, 'listAdminTags').mockResolvedValue([])
+    vi.spyOn(api, 'getAdminUserPreferences').mockResolvedValue({
+      revision: 1,
+      preferences: { speech: DEFAULT_SPEECH_DTO },
+    })
+    const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
+    const [label, field, value] =
+      editor === 'profile'
+        ? ['Изменить профиль', 'Отображаемое имя', 'Черновик профиля']
+        : editor === 'preferences'
+          ? ['Настройки', 'Скорость речи', '1.25']
+          : ['Пароль', 'Новый пароль пользователя', nextPassword]
+    const user = userEvent.setup()
+    mountApp()
+    const current = await screen.findByRole('button', { name: `${label}: member` })
+    await user.click(current)
+    const input = await screen.findByLabelText(field)
+    fireEvent.change(input, { target: { value } })
+    const next = screen.getByRole('button', { name: 'Изменить профиль: manager' })
+    await user.click(next)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Несохранённые'))
+    expect(current).toHaveAttribute('aria-expanded', 'true')
+    expect(next).toHaveAttribute('aria-expanded', 'false')
+    expect(input).toHaveValue(value)
+    if (editor === 'password') expectNoStoredSecret(value)
+    await user.click(next)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(next).toHaveAttribute('aria-expanded', 'true')
+    expect(input).not.toBeInTheDocument()
+  },
+)
+
 it('loads and shows the current password in the password panel without caching it', async () => {
   rememberSession(admin)
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member])

@@ -32,6 +32,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.2rem;
+  min-inline-size: 0;
   margin: 0;
   padding: 0.22rem;
   border: 1px solid var(--border);
@@ -63,6 +64,7 @@
   color: var(--text-muted);
   font-size: 0.92rem;
   font-weight: 650;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
@@ -144,9 +146,9 @@
   background: var(--surface-raised);
 }
 
-.card:focus,
 .card:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .card:active {
@@ -161,12 +163,14 @@
 }
 
 .phoneme {
+  max-width: 100%;
   font-family: 'Lexicona Phonetic', 'Gentium', 'Noto Sans', var(--font);
   font-size: clamp(1.55rem, 6.2vw, 1.9rem);
   font-weight: 400;
   font-variant-ligatures: none;
   line-height: 1;
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
 }
 
 .word {
@@ -178,13 +182,14 @@
   font-variant-ligatures: none;
   line-height: 1.15;
   letter-spacing: 0.01em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .hit {
   color: var(--accent-strong);
-  font-family: 'Lexicona Phonetic', 'Gentium', 'Noto Sans', var(--font);
-  font-weight: 650;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
 }
 
 .card[data-playing] .word,

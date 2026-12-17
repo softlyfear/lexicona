@@ -17,11 +17,35 @@ import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
 import css from './pages.module.css'
 import { resumedResult } from './resume'
+import experience from './TrainingExperience.module.css'
 import { TrainingSummary } from './TrainingSummary'
 import { useAutoAdvance } from './useAutoAdvance'
 
 function isTerminal(result: TerminalResult | undefined): result is TerminalResult {
   return !!result && (result.outcome !== 'answered' || !('correct' in result) || result.correct)
+}
+
+function matchingBatches(items: TrainingItem[]): TrainingItem[][] {
+  const batches: TrainingItem[][] = []
+  for (let offset = 0; offset < items.length;) {
+    const size = Math.max(1, items[offset].options.length)
+    batches.push(items.slice(offset, offset + size))
+    offset += size
+  }
+  return batches
+}
+
+function firstOpenBatch(batches: TrainingItem[][]) {
+  return batches.findIndex((batch) => batch.some((item) => (item as ResumedItem).state !== 'done'))
+}
+
+export function MatchingResumePosition({ items }: { items: ResumedItem[] }) {
+  const batches = matchingBatches(items)
+  return (
+    <>
+      Группа {firstOpenBatch(batches) + 1} / {batches.length}
+    </>
+  )
 }
 
 type MatchingAction =
@@ -44,15 +68,8 @@ export function MatchingRun({
   paused?: boolean
 }) {
   const queryClient = useQueryClient()
-  const batches: TrainingItem[][] = []
-  for (let offset = 0; offset < session.items.length;) {
-    const size = Math.max(1, session.items[offset].options.length)
-    batches.push(session.items.slice(offset, offset + size))
-    offset += size
-  }
-  const firstBatch = batches.findIndex((batch) =>
-    batch.some((item) => (item as ResumedItem).state !== 'done'),
-  )
+  const batches = matchingBatches(session.items)
+  const firstBatch = firstOpenBatch(batches)
   const [batchIndex, setBatchIndex] = useState(
     firstBatch < 0 ? Math.max(0, batches.length - 1) : firstBatch,
   )
@@ -211,82 +228,93 @@ export function MatchingRun({
         <>
           <p className={ui.muted}>Выберите английское слово, а затем его русский перевод.</p>
           {busy && <p role="status">Проверяем…</p>}
-          <div
-            className={`${ui.card} ${css.matchingGrid}`}
-            key={batchKey}
-            style={{
-              gridTemplateRows: `repeat(${Math.max(batch.length, batch[0]?.options.length ?? 0, 1)}, auto)`,
-            }}
-          >
-            <div className={css.matchingColumn} role="group" aria-label="Английские слова">
-              {batch.map((item) => {
-                const result = answers[item.id]
-                const answered =
-                  result?.outcome === 'answered' && 'correct' in result ? result : undefined
-                const state = answered
-                  ? answered.correct
-                    ? css.right
-                    : css.wrong
-                  : selectedId === item.id
-                    ? css.selected
-                    : ''
-                const wordButton = (
-                  <button
-                    type="button"
-                    className={`${ui.button} ${css.matchingCell} ${state}`}
-                    aria-pressed={selectedId === item.id}
-                    disabled={busy || isTerminal(result)}
-                    onClick={() => {
-                      cancelSpeech()
-                      action.reset()
-                      setSelectedId(item.id)
-                      setNotice('')
-                    }}
-                    lang="en"
-                    autoFocus={item.id === batch[0].id}
-                  >
-                    {item.prompt}
-                  </button>
-                )
-                if (!item.word_id) return <Fragment key={item.id}>{wordButton}</Fragment>
-                return (
-                  <div key={item.id} className={css.matchingWord}>
-                    {wordButton}
-                    <EditWordButton
-                      name={item.prompt}
-                      disabled={busy}
-                      onEdit={() => {
-                        cancelAuto()
+          <div className={ui.card}>
+            <p id="matching-selection" className={experience.matchingSelection} aria-live="polite">
+              <span className={ui.muted}>Выбрано: </span>
+              {selected ? <strong lang="en">{selected.prompt}</strong> : '—'}
+            </p>
+            <div
+              className={css.matchingGrid}
+              key={batchKey}
+              style={{
+                gridTemplateRows: `repeat(${Math.max(batch.length, batch[0]?.options.length ?? 0, 1)}, auto)`,
+              }}
+            >
+              <div className={css.matchingColumn} role="group" aria-label="Английские слова">
+                {batch.map((item) => {
+                  const result = answers[item.id]
+                  const answered =
+                    result?.outcome === 'answered' && 'correct' in result ? result : undefined
+                  const state = answered
+                    ? answered.correct
+                      ? css.right
+                      : css.wrong
+                    : selectedId === item.id
+                      ? css.selected
+                      : ''
+                  const wordButton = (
+                    <button
+                      type="button"
+                      className={`${ui.button} ${css.matchingCell} ${state}`}
+                      aria-pressed={selectedId === item.id}
+                      disabled={busy || isTerminal(result)}
+                      onClick={() => {
                         cancelSpeech()
-                        setEditingId(item.word_id ?? null)
+                        action.reset()
+                        setSelectedId(item.id)
+                        setNotice('')
                       }}
-                    />
-                  </div>
-                )
-              })}
-            </div>
-            <div className={css.matchingColumn} role="group" aria-label="Русские переводы">
-              {batch[0]?.options.map((option, index) => {
-                const matched = usedOptions.has(index)
-                const wrong =
-                  !matched &&
-                  selectedResult?.outcome === 'answered' &&
-                  'chosen_option' in selectedResult &&
-                  !selectedResult.correct &&
-                  selectedResult.chosen_option === index
-                return (
-                  <button
-                    key={index}
-                    type="button"
-                    className={`${ui.button} ${css.matchingCell} ${wrong ? css.wrong : matched ? css.right : ''}`}
-                    disabled={busy || matched}
-                    onClick={() => chooseTranslation(index)}
-                    lang="ru"
-                  >
-                    {option}
-                  </button>
-                )
-              })}
+                      lang="en"
+                      autoFocus={item.id === batch[0].id}
+                    >
+                      {item.prompt}
+                    </button>
+                  )
+                  if (!item.word_id) return <Fragment key={item.id}>{wordButton}</Fragment>
+                  return (
+                    <div key={item.id} className={css.matchingWord}>
+                      {wordButton}
+                      <EditWordButton
+                        name={item.prompt}
+                        disabled={busy}
+                        onEdit={() => {
+                          cancelAuto()
+                          cancelSpeech()
+                          setEditingId(item.word_id ?? null)
+                        }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+              <div
+                className={css.matchingColumn}
+                role="group"
+                aria-label="Русские переводы"
+                aria-describedby="matching-selection"
+              >
+                {batch[0]?.options.map((option, index) => {
+                  const matched = usedOptions.has(index)
+                  const wrong =
+                    !matched &&
+                    selectedResult?.outcome === 'answered' &&
+                    'chosen_option' in selectedResult &&
+                    !selectedResult.correct &&
+                    selectedResult.chosen_option === index
+                  return (
+                    <button
+                      key={index}
+                      type="button"
+                      className={`${ui.button} ${css.matchingCell} ${wrong ? css.wrong : matched ? css.right : ''}`}
+                      disabled={busy || matched}
+                      onClick={() => chooseTranslation(index)}
+                      lang="ru"
+                    >
+                      {option}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
           <div className={css.trainingActions}>

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
+import { AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
@@ -77,6 +78,7 @@ export function AdminWordProgressPanel({
     draft && draft.token === snapshot?.state.reset_token
       ? draft.value
       : String(snapshot?.state.progress ?? '')
+  const scoreChanged = Boolean(snapshot && value !== String(snapshot.state.progress))
 
   async function write(kind: 'save' | 'reset') {
     if (
@@ -146,6 +148,7 @@ export function AdminWordProgressPanel({
   const schedule = snapshot?.state.schedule
   return (
     <>
+      <AdminDraftGuard dirty={scoreChanged} />
       <h2 ref={heading} tabIndex={-1}>
         Прогресс · {account.login}
       </h2>
@@ -214,7 +217,7 @@ export function AdminWordProgressPanel({
             <button
               type="submit"
               className={ui.primary}
-              disabled={Boolean(pending) || value === String(snapshot.state.progress)}
+              disabled={Boolean(pending) || !scoreChanged}
             >
               Сохранить балл
             </button>

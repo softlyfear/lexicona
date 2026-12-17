@@ -3,6 +3,7 @@ import { useRef, useState, type MouseEvent } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
+import { confirmDraftLeave } from '../drafts'
 import { updateSessionAiAccess } from '../session'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
 import { AdminPreferencesEditor } from './AdminPreferencesEditor'
@@ -93,6 +94,7 @@ export function AdminUsersPage() {
 
   function select(kind: EditorKind, user: AdminUser, event: MouseEvent<HTMLButtonElement>) {
     if (busy || locked.current || !scope.current()) return
+    if (editor && !confirmDraftLeave()) return
     if (editor?.kind === kind && editor.id === user.id) closeEditor()
     else setEditor({ kind, id: user.id, trigger: event.currentTarget })
     setNotice(undefined)

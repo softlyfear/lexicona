@@ -88,13 +88,17 @@ it('plays the selected choice once, keeps each exercise position, and reviews ca
   })
   expect(onSave).toHaveBeenCalledExactlyOnceWith('choice-en', 'choice-en-1', 0)
   expect(speak).toHaveBeenCalledExactlyOnceWith('перо', 'ru', { offline: true })
+  expect(screen.queryByText(/сохранён на устройстве/i)).not.toBeInTheDocument()
   record.attempts.push({ itemId: 'choice-en-1', text: null, option: 0, result: 'pending' })
   rerender(page())
   await act(async () => complete())
   expect(screen.getByText('table')).toBeVisible()
+  expect(screen.getByText('Ответ сохранён на устройстве.')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Перевод на русский 2 из 2' })).toHaveFocus()
   expect(cancel).not.toHaveBeenCalled()
 
   await user.selectOptions(section, screen.getByRole('option', { name: 'Выбор RU → EN' }))
+  expect(screen.queryByText('Ответ сохранён на устройстве.')).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Перевод на английский 1 из 1' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Произнести RU «кошка»' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'cat' }))
@@ -134,4 +138,63 @@ it('plays the selected choice once, keeps each exercise position, and reviews ca
   record.pack.study = []
   rerender(page())
   expect(screen.queryByRole('option', { name: 'Карточки' })).not.toBeInTheDocument()
+})
+
+it('retains the input on write failure and focuses completion after a saved skip', async () => {
+  const record: OfflineRecord = {
+    ownerId: 'owner',
+    key: 'key',
+    nextKey: null,
+    preparedAt: Date.now(),
+    pack: {
+      id: 'pack',
+      version: 3,
+      owner_id: 'owner',
+      expires_at: '2027-08-02T00:00:00Z',
+      requested_size: 10,
+      study: [],
+      exercises: [
+        {
+          id: 'written',
+          mode: 'input',
+          direction: 'ru_en',
+          items: [{ id: 'written-1', prompt: 'чернила', options: [] }],
+        },
+      ],
+    },
+    attempts: [],
+    report: null,
+  }
+  const onSave = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('write failed'))
+    .mockResolvedValue(undefined)
+  const page = () => (
+    <OfflinePage
+      record={record}
+      loading={false}
+      message=""
+      onLogout={vi.fn()}
+      onSave={onSave}
+      ownsSpeech={false}
+    />
+  )
+  const { rerender } = render(page())
+  const user = userEvent.setup()
+  const input = screen.getByRole('textbox', { name: 'Ответ' })
+  await user.type(input, 'ink{Enter}')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось сохранить')
+  expect(input).toHaveValue('ink')
+  expect(input).toBeEnabled()
+  expect(screen.queryByText(/сохранён на устройстве/i)).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Пропустить' }))
+  expect(onSave).toHaveBeenLastCalledWith('written', 'written-1', null)
+  expect(screen.queryByText(/сохранён на устройстве/i)).not.toBeInTheDocument()
+  record.attempts.push({ itemId: 'written-1', text: null, result: 'pending' })
+  rerender(page())
+  expect(screen.getByText('Пропуск сохранён на устройстве.')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Упражнение закончено' })).toHaveFocus()
+  expect(screen.getByText('Ответы проверяются после подключения.')).toBeVisible()
+  expect(screen.queryByText(/верно|прогресс/i)).not.toBeInTheDocument()
 })

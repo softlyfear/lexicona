@@ -28,6 +28,7 @@
           <p><span id="account-name"></span> <button id="logout" type="button">Выйти</button></p>
           <div id="home">
             <h2>Тренировка</h2>
+            <p id="training-notice" role="status" tabindex="-1" hidden></p>
             <form id="start" method="post">
               <label for="exercise">Тип задания</label>
               <select id="exercise">
@@ -85,7 +86,7 @@
             </form>
             <button id="skip" type="button">Пропустить</button>
             <button id="next" type="button" hidden>Далее</button>
-            <button id="finish" type="button">Завершить</button>
+            <button id="finish" type="button">Завершить досрочно</button>
           </div>
         </fieldset>
       </section>

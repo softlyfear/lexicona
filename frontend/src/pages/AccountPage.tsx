@@ -1,7 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
 import { ApiError, errorMessage, type User } from '../api'
-import { InstallSettings } from '../components/InstallSettings'
 import ui from '../components/ui.module.css'
 import {
   changePasswordSession,
@@ -79,7 +78,6 @@ export function AccountPage({ user }: { user: User }) {
       <p>
         Логин: <strong>{user.login}</strong>
       </p>
-      <InstallSettings />
       <form className={`${ui.card} ${css.form}`} onSubmit={submitPassword} noValidate>
         <h2>Смена пароля</h2>
         <fieldset className={css.choices} disabled={change.isPending}>

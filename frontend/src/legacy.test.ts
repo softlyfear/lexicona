@@ -21,7 +21,7 @@ function submit(id: string) {
   expect(node(id).dispatchEvent(new Event('submit', { cancelable: true }))).toBe(false)
 }
 
-function openLegacy() {
+function openLegacy(confirm = vi.fn<(message: string) => boolean>().mockReturnValue(true)) {
   const html = readText(legacyPath + 'index.html')
   document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML
   const requests: FakeXhr[] = []
@@ -58,7 +58,7 @@ function openLegacy() {
   runScript(readText(legacyPath + 'legacy.js'), {
     document,
     XMLHttpRequest: FakeXhr,
-    window: { addEventListener: vi.fn() },
+    window: { addEventListener: vi.fn(), confirm },
   })
   return function take(method: string, path: string) {
     const request = requests.shift()!
@@ -211,8 +211,9 @@ it('clears a private word draft if its session is no longer valid', () => {
   expect(node<HTMLTextAreaElement>('translations').value).toBe('')
 })
 
-it('uses server grading, lets a wrong choice be corrected and finishes after a skip', () => {
-  const take = openLegacy()
+it('uses server grading, lets a wrong choice be corrected and shows one final action after a skip', () => {
+  const confirm = vi.fn<(message: string) => boolean>()
+  const take = openLegacy(confirm)
   take('GET', '/auth/me').respond(200, auth)
   take('GET', '/words?training=all&q=').respond(200, [])
   submit('start')
@@ -234,16 +235,68 @@ it('uses server grading, lets a wrong choice be corrected and finishes after a s
   wrong.respond(200, { outcome: 'answered', correct: false, correct_option: 0 })
   expect(node('feedback').textContent).toBe('Неверно. Попробуйте ещё раз.')
   expect(node('next').hidden).toBe(true)
+  expect(node('finish').hidden).toBe(false)
   options()[0].click()
   take('POST', '/training/items/first/answer').respond(200, { outcome: 'answered', correct: true })
   node('next').click()
   expect(node('prompt').textContent).toContain('pear')
   node('skip').click()
   take('POST', '/training/items/second/skip').respond(200, { outcome: 'skipped' })
+  expect(node('finish').hidden).toBe(true)
+  expect(node('next').hidden).toBe(false)
+  expect(node('next').textContent).toBe('Завершить тренировку')
+  expect(node('next')).toHaveFocus()
   node('next').click()
-  take('POST', '/training/sessions/session/finish').respond(200, { status: 'finished' })
-  take('GET', '/words?training=all&q=').respond(200, [])
+  const finish = take('POST', '/training/sessions/session/finish')
+  node('next').click()
+  expect(confirm).not.toHaveBeenCalled()
+  finish.respond(200, { id: 'session', status: 'finished' })
   expect(node('training').hidden).toBe(true)
+  expect(node('home').hidden).toBe(false)
+  expect(node('training-notice')).toHaveFocus()
+  expect(node('training-notice')).toBeVisible()
+  expect(node('training-notice').textContent).toBe('Тренировка завершена.')
+  take('GET', '/words?training=all&q=').respond(200, [])
+  expect(node('training-notice').textContent).toBe('Тренировка завершена.')
+})
+
+it('confirms early finish separately and does not show success without a matching response', () => {
+  const confirm = vi
+    .fn<(message: string) => boolean>()
+    .mockReturnValueOnce(false)
+    .mockReturnValue(true)
+  const take = openLegacy(confirm)
+  take('GET', '/auth/me').respond(200, auth)
+  take('GET', '/words?training=all&q=').respond(200, [])
+  node<HTMLSelectElement>('exercise').value = 'input:ru_en'
+  submit('start')
+  take('POST', '/training/sessions').respond(201, {
+    id: 'early',
+    mode: 'input',
+    items: [{ id: 'typed', prompt: 'яблоко', options: [] }],
+  })
+  node<HTMLInputElement>('answer').value = 'apple'
+  const early = node('finish')
+  expect(early.textContent).toBe('Завершить досрочно')
+  early.click()
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('досрочно'))
+  expect(node('training').hidden).toBe(false)
+  expect(node<HTMLInputElement>('answer').value).toBe('apple')
+  submit('typed')
+  take('POST', '/training/items/typed/answer').respond(200, { outcome: 'answered', correct: false })
+
+  early.click()
+  take('POST', '/training/sessions/early/finish').respond(200, { id: 'other', status: 'finished' })
+  expect(node('status').textContent).toContain('Не удалось подтвердить завершение.')
+  expect(node('training-notice').hidden).toBe(true)
+  expect(early).toBeVisible()
+
+  early.click()
+  take('POST', '/training/sessions/early/finish').respond(200, { id: 'early', status: 'finished' })
+  take('GET', '/words?training=all&q=').ontimeout()
+  expect(confirm).toHaveBeenCalledTimes(3)
+  expect(node('training').hidden).toBe(true)
+  expect(node('training-notice')).toHaveTextContent('Тренировка завершена.')
 })
 
 it('sends a typed answer and hides private data if the session expires', () => {
