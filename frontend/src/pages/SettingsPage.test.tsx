@@ -181,6 +181,41 @@ describe('профиль и смена пароля', () => {
     await user.click(toggle)
     expect(update).toHaveBeenCalledExactlyOnceWith({ training_auto_check: true })
     await waitFor(() => expect(toggle).toBeChecked())
+    expect(screen.getByRole('spinbutton', { name: 'Пауза перед автопроверкой, сек.' })).toHaveValue(
+      2,
+    )
+  })
+
+  it('saves a custom input-check delay and keeps it when reopening settings', async () => {
+    rememberSession({
+      ...initial,
+      user: { ...initial.user, preferences: { training_auto_check: true } },
+    })
+    const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({
+      ...initial.user,
+      preferences: { training_auto_check: true, training_auto_check_seconds: 7 },
+    })
+    const user = userEvent.setup()
+    const view = renderSettings()
+    const label = 'Пауза перед автопроверкой, сек.'
+    const input = screen.getByRole('spinbutton', { name: label })
+    const save = screen.getByRole('button', { name: 'Сохранить паузу' })
+    expect(save).toBeDisabled()
+    fireEvent.change(input, { target: { value: '61' } })
+    await user.click(save)
+    expect(update).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '7' } })
+    await user.click(save)
+    expect(update).toHaveBeenCalledExactlyOnceWith({ training_auto_check_seconds: 7 })
+    await waitFor(() =>
+      expect(queryClient.getQueryData<Session>(['session'])?.user.preferences).toEqual({
+        training_auto_check: true,
+        training_auto_check_seconds: 7,
+      }),
+    )
+    view.unmount()
+    renderSettings()
+    expect(screen.getByRole('spinbutton', { name: label })).toHaveValue(7)
   })
 
   it('keeps the confirmed automatic-next flag on save failure and allows retry', async () => {
