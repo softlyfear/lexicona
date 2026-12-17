@@ -4,8 +4,8 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from lexicona.infrastructure import kokoro
-from lexicona.interfaces.http.deps import AppSettings, CurrentAuth
+from lexicona.infrastructure import speech
+from lexicona.interfaces.http.deps import AppSettings, CurrentAuth, Db
 
 router = APIRouter(prefix="/speech", tags=["speech"])
 SPEECH_RATES = (0.5, 0.75, 1, 1.25, 1.5)
@@ -33,7 +33,7 @@ class SpeechIn(BaseModel):
     @field_validator("voice_id")
     @classmethod
     def known_voice(cls, value: str) -> str:
-        if value not in kokoro.VOICES:
+        if value not in speech.VOICE_PROVIDERS:
             raise HTTPException(422, "invalid_voice")
         return value
 
@@ -46,34 +46,34 @@ class SpeechIn(BaseModel):
 
 
 @router.get("/voices")
-async def list_voices(auth: CurrentAuth, settings: AppSettings) -> dict[str, object]:
-    available_voices = kokoro.voices(settings.tts_dir)
-    available = bool(available_voices) and await asyncio.to_thread(
-        kokoro.runtime_available, settings.kokoro_python
+async def list_voices(auth: CurrentAuth, settings: AppSettings, db: Db) -> dict[str, object]:
+    # Release the authentication read before model and runtime checks.
+    await db.rollback()
+    available_voices = await asyncio.to_thread(
+        speech.voices, settings.tts_dir, settings.kokoro_python
     )
     return {
         "voices": available_voices,
-        "available": available,
+        "available": bool(available_voices),
     }
 
 
 @router.post("/synthesize")
-async def synthesize(body: SpeechIn, auth: CurrentAuth, settings: AppSettings) -> Response:
+async def synthesize(body: SpeechIn, auth: CurrentAuth, settings: AppSettings, db: Db) -> Response:
+    await db.rollback()
     try:
-        if body.voice_id not in kokoro.VOICES:
-            raise HTTPException(422, "invalid_voice")
         data = await asyncio.to_thread(
-            kokoro.synthesize,
+            speech.synthesize,
             settings.tts_dir,
             settings.kokoro_python,
             body.voice_id,
             body.text,
             float(body.rate),
         )
-    except kokoro.SpeechBusy:
+    except speech.SpeechBusy:
         raise HTTPException(503, "speech_busy") from None
-    except kokoro.SpeechTimeout:
+    except speech.SpeechTimeout:
         raise HTTPException(504, "speech_timeout") from None
-    except kokoro.SpeechError:
+    except speech.SpeechError:
         raise HTTPException(503, "speech_unavailable") from None
     return Response(data, media_type="audio/wav")

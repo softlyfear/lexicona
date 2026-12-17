@@ -67,7 +67,7 @@ beforeEach(async () => {
   vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
   await act(async () => {
     setSpeechOwner('a')
-    updateSpeechPreferences({ enLocale: 'en-GB', engineEn: 'server' })
+    updateSpeechPreferences({ enLocale: 'en-GB', engineEnGB: 'server' })
   })
 })
 
@@ -216,7 +216,7 @@ it('использует голос устройства для обоих ак�
     rate: 0.75,
   })
 
-  act(() => updateSpeechPreferences({ engineEn: 'browser' }))
+  act(() => updateSpeechPreferences({ engineEnUS: 'browser', engineEnGB: 'browser' }))
   await user.click(screen.getByRole('button', { name: 'Прослушать /iː/, британский акцент' }))
   expect(FakeUtterance.instances.at(-1)).toMatchObject({ voice: { voiceURI: 'gb-default' } })
   act(() => speak('hello', 'en', { force: true }))

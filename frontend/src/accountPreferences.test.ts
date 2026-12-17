@@ -22,6 +22,8 @@ const speech: SpeechPreferences = {
   speakEn: true,
   speakRu: false,
   engineEn: 'server',
+  engineEnUS: 'browser',
+  engineEnGB: 'auto',
   engineRu: 'browser',
   serverEnUS: 'en_US-lessac-high',
   serverEnGB: null,
@@ -59,11 +61,28 @@ describe('настройки аккаунта', () => {
     expect(dto.en_locale).toBe('en-AU')
     expect(dto.en_us_voice_uri).toBe('browser-us')
     expect(dto.en_gb_voice_uri).toBe('browser-gb')
+    expect(dto.engine_en_us).toBe('browser')
+    expect(dto.engine_en_gb).toBe('auto')
     expect(dto.rate).toBe(1)
     expect(speechFromAccount(dto)).toEqual(speech)
     expect(speechFromAccount({ ...dto, en_locale: 'fr-FR' })).toBeNull()
     expect(speechFromAccount({ ...dto, en_voice_uri: '' })).toBeNull()
     expect(speechFromAccount({ ...dto, rate: 2 })).toBeNull()
+    expect(speechFromAccount({ ...dto, engine_en_gb: null })).toBeNull()
+  })
+
+  it('применяет старый источник EN только к отсутствующим региональным полям', () => {
+    const legacy = speechToDto(speech)
+    delete legacy.engine_en_us
+    delete legacy.engine_en_gb
+    expect(speechFromAccount(legacy)).toMatchObject({
+      engineEnUS: 'server',
+      engineEnGB: 'server',
+    })
+    expect(speechFromAccount({ ...legacy, engine_en_gb: 'browser' })).toMatchObject({
+      engineEnUS: 'server',
+      engineEnGB: 'browser',
+    })
   })
 
   it.each(['US', 'GB', 'AU'])(

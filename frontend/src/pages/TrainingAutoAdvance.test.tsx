@@ -104,7 +104,7 @@ function browser() {
   })
   act(() => {
     setSpeechOwner('a')
-    updateSpeechPreferences({ engineEn: 'browser', autoPrompt: false })
+    updateSpeechPreferences({ engineEnUS: 'browser', autoPrompt: false })
   })
   return utterances
 }
@@ -136,7 +136,7 @@ beforeEach(() => {
   })
   act(() => {
     setSpeechOwner('a')
-    updateSpeechPreferences({ engineEn: 'browser', engineRu: 'browser', autoPrompt: false })
+    updateSpeechPreferences({ engineEnUS: 'browser', engineRu: 'browser', autoPrompt: false })
   })
 })
 afterEach(() => {
@@ -441,7 +441,7 @@ it.each(['autoplay', 'watchdog'] as const)(
     )
     act(() => {
       setSpeechOwner('a')
-      updateSpeechPreferences({ engineEn: 'server', autoPrompt: false })
+      updateSpeechPreferences({ engineEnUS: 'server', autoPrompt: false })
     })
     await tick()
     run()

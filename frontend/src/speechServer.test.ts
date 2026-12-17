@@ -73,7 +73,7 @@ describe('серверная речь', () => {
     vi.stubGlobal('SpeechSynthesisUtterance', class {})
     await owner()
     act(() =>
-      updateSpeechPreferences({ engineEn: 'server', enLocale: 'en-GB', enGBVoiceURI: 'remote' }),
+      updateSpeechPreferences({ engineEnGB: 'server', enLocale: 'en-GB', enGBVoiceURI: 'remote' }),
     )
 
     act(() => speak('hello', 'en', { offline: true }))
@@ -150,6 +150,26 @@ describe('серверная речь', () => {
     } finally {
       Reflect.deleteProperty(window, 'speechSynthesis')
     }
+  })
+
+  it('при отсутствии серверного RU использует браузерный голос ru без региона', async () => {
+    vi.mocked(api.listSpeechVoices).mockResolvedValue({
+      available: true,
+      voices: serverVoices.filter((voice) => voice.language !== 'ru-RU'),
+    })
+    const ru = { lang: 'ru', voiceURI: 'browser-ru', localService: true }
+    const browser = {
+      getVoices: () => [ru],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      cancel: vi.fn(),
+      speak: vi.fn(),
+    }
+    vi.stubGlobal('speechSynthesis', browser)
+    vi.stubGlobal('SpeechSynthesisUtterance', class {})
+    await owner()
+    act(() => speak('словарь', 'ru'))
+    expect(browser.speak).toHaveBeenCalledWith(expect.objectContaining({ voice: ru, lang: 'ru' }))
   })
 
   it('отменяет запрос и игнорирует опоздавший WAV', async () => {
@@ -354,7 +374,7 @@ describe('серверная речь', () => {
     Reflect.deleteProperty(window, 'speechSynthesis')
   })
 
-  it('оставляет английский на сервере, когда русский переключён на браузер', async () => {
+  it('раздельно применяет источники US, UK и RU и оставляет браузер в офлайне', async () => {
     const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
     const russian = {
       lang: 'ru-RU',
@@ -363,9 +383,10 @@ describe('серверная речь', () => {
       default: true,
       localService: true,
     } as SpeechSynthesisVoice
+    const british = { ...russian, lang: 'en-GB', voiceURI: 'browser-gb' }
     let spoken: SpeechSynthesisUtterance | undefined
     const browser = {
-      getVoices: () => [russian],
+      getVoices: () => [russian, british],
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       cancel: vi.fn(),
@@ -387,17 +408,33 @@ describe('серверная речь', () => {
       },
     )
     await owner()
-    act(() => updateSpeechPreferences({ engineEn: 'server', engineRu: 'browser', rate: 1.25 }))
+    act(() =>
+      updateSpeechPreferences({
+        engineEnUS: 'server',
+        engineEnGB: 'browser',
+        engineRu: 'browser',
+        rate: 1.25,
+      }),
+    )
     await act(async () => {
       speak('hello', 'en')
       await Promise.resolve()
     })
     expect(synthesize).toHaveBeenCalledWith('hello', 'us', 1.25, expect.any(AbortSignal))
     expect(browser.speak).not.toHaveBeenCalled()
+    act(() => speak('hello', 'en', { locale: 'en-GB' }))
+    expect(spoken).toMatchObject({ text: 'hello', voice: british, lang: 'en-GB' })
     act(() => speak('кот', 'ru'))
     expect(synthesize).toHaveBeenCalledOnce()
-    expect(browser.speak).toHaveBeenCalledOnce()
     expect(spoken).toMatchObject({ text: 'кот', rate: 1.25, lang: 'ru-RU' })
+
+    act(() => updateSpeechPreferences({ engineRu: 'server', serverRu: 'ru' }))
+    await act(async () => speak('кошка', 'ru'))
+    expect(synthesize).toHaveBeenNthCalledWith(2, 'кошка', 'ru', 1.25, expect.any(AbortSignal))
+    expect(browser.speak).toHaveBeenCalledTimes(2)
+    act(() => speak('словарь', 'ru', { offline: true }))
+    expect(synthesize).toHaveBeenCalledTimes(2)
+    expect(spoken).toMatchObject({ text: 'словарь', voice: russian })
     Reflect.deleteProperty(window, 'speechSynthesis')
   })
 })

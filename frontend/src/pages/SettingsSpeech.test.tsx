@@ -6,6 +6,20 @@ import { api } from '../api'
 import { setSpeechOwner } from '../speech'
 import { SettingsPage } from './SettingsPage'
 
+function mockBrowserVoices(
+  voices: Pick<SpeechSynthesisVoice, 'lang' | 'voiceURI' | 'name' | 'localService'>[],
+) {
+  Object.defineProperty(window, 'speechSynthesis', {
+    configurable: true,
+    value: {
+      getVoices: () => voices,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      cancel: vi.fn(),
+    },
+  })
+}
+
 afterEach(() => {
   act(() => setSpeechOwner(null))
   vi.restoreAllMocks()
@@ -15,18 +29,10 @@ afterEach(() => {
 
 it('shows the local EN and RU voice availability when offline practice is enabled', async () => {
   vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({ available: false, voices: [] })
-  Object.defineProperty(window, 'speechSynthesis', {
-    configurable: true,
-    value: {
-      getVoices: () => [
-        { lang: 'en_US', voiceURI: 'local', name: 'English', localService: true },
-        { lang: 'ru_RU', voiceURI: 'remote', name: 'Russian', localService: false },
-      ],
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      cancel: vi.fn(),
-    },
-  })
+  mockBrowserVoices([
+    { lang: 'en_US', voiceURI: 'local', name: 'English', localService: true },
+    { lang: 'ru_RU', voiceURI: 'remote', name: 'Russian', localService: false },
+  ])
   await act(async () => setSpeechOwner('a'))
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -59,7 +65,7 @@ it('shows the local EN and RU voice availability when offline practice is enable
   ).toBeInTheDocument()
 })
 
-it('показывает установленные голоса по акценту и позволяет явно выбрать браузер', async () => {
+it('выбирает и сохраняет источник и голос отдельно для US, UK и RU', async () => {
   vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({
     available: true,
     voices: [
@@ -69,6 +75,12 @@ it('показывает установленные голоса по акцен
       { id: 'ru', name: 'Denis', language: 'ru-RU', gender: 'male' },
     ],
   })
+  mockBrowserVoices([
+    { lang: 'en-US', voiceURI: 'browser-us', name: 'American', localService: true },
+    { lang: 'en-GB', voiceURI: 'browser-gb', name: 'British', localService: true },
+    { lang: 'ru-RU', voiceURI: 'browser-ru', name: 'Russian', localService: true },
+  ])
+  const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockRejectedValue(new Error('unavailable'))
   await act(async () => {
     setSpeechOwner('a')
     await Promise.resolve()
@@ -88,15 +100,16 @@ it('показывает установленные голоса по акцен
     </QueryClientProvider>,
   )
   const user = userEvent.setup()
+  const us = screen.getByRole('combobox', { name: 'Источник US' })
+  const uk = screen.getByRole('combobox', { name: 'Источник UK' })
+  const ru = screen.getByRole('combobox', { name: 'Источник RU' })
+  const accent = screen.getByRole('combobox', { name: 'Вариант английского' })
   expect(screen.queryByText(/в этом браузере/)).not.toBeInTheDocument()
-  expect(screen.getByLabelText('Источник EN')).toHaveValue('auto')
-  expect(screen.getByLabelText('Источник RU')).toHaveValue('auto')
-  expect(
-    within(screen.getByLabelText('Источник EN')).getByRole('option', { name: 'Сервер' }),
-  ).toBeInTheDocument()
-  expect(
-    within(screen.getByLabelText('Источник RU')).queryByRole('option', { name: 'Сервер' }),
-  ).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Источник EN' })).not.toBeInTheDocument()
+  for (const source of [us, uk, ru]) {
+    expect(source).toHaveValue('auto')
+    expect(within(source).getByRole('option', { name: 'Сервер' })).toBeEnabled()
+  }
   expect(screen.queryByRole('button', { name: 'Остановить речь' })).not.toBeInTheDocument()
   expect(
     within(screen.getByLabelText('Голос US')).getByRole('option', {
@@ -123,42 +136,77 @@ it('показывает установленные голоса по акцен
   ).not.toBeInTheDocument()
   await user.selectOptions(screen.getByLabelText('Голос US'), 'sam')
   await user.selectOptions(screen.getByLabelText('Голос UK'), 'gb')
-  await user.selectOptions(screen.getByLabelText('Вариант английского'), 'en-GB')
-  expect(JSON.parse(localStorage.getItem('lexicona:speech:v1:a')!)).toMatchObject({
-    serverEnUS: 'sam',
-    serverEnGB: 'gb',
-  })
+  await user.selectOptions(accent, 'en-GB')
+  await user.selectOptions(us, 'browser')
+  expect(uk).toHaveValue('auto')
+  expect(ru).toHaveValue('auto')
+  expect(accent).toHaveValue('en-GB')
+  const usVoice = screen.getByLabelText('Голос US')
+  expect(within(usVoice).queryByRole('option', { name: /British|Lessac/ })).not.toBeInTheDocument()
+  await user.selectOptions(usVoice, 'browser-us')
+  await user.selectOptions(uk, 'browser')
+  expect(us).toHaveValue('browser')
+  expect(ru).toHaveValue('auto')
+  expect(accent).toHaveValue('en-GB')
+  const ukVoice = screen.getByLabelText('Голос UK')
+  expect(within(ukVoice).queryByRole('option', { name: /American|Alan/ })).not.toBeInTheDocument()
+  await user.selectOptions(ukVoice, 'browser-gb')
+  await user.selectOptions(uk, 'server')
+  expect(screen.getByLabelText('Голос UK')).toHaveValue('gb')
+  await user.selectOptions(ru, 'browser')
+  await user.selectOptions(screen.getByLabelText('Голос RU'), 'browser-ru')
+  await user.selectOptions(ru, 'server')
+  expect(us).toHaveValue('browser')
+  expect(uk).toHaveValue('server')
+  expect(accent).toHaveValue('en-GB')
+  await user.selectOptions(screen.getByLabelText('Голос RU'), 'ru')
   expect(screen.getByRole('option', { name: 'Очень медленная' })).toBeInTheDocument()
   expect(screen.getByRole('option', { name: 'Быстрая' })).toBeInTheDocument()
   await user.selectOptions(screen.getByLabelText('Скорость'), '1.5')
-  expect(JSON.parse(localStorage.getItem('lexicona:speech:v1:a')!).rate).toBe(1.5)
-  await user.selectOptions(screen.getByLabelText('Источник RU'), 'browser')
-  expect(screen.getByLabelText('Источник EN')).toHaveValue('auto')
-  expect(screen.getByLabelText('Источник RU')).toHaveValue('browser')
-  expect(screen.getByLabelText('Голос US')).toHaveValue('sam')
-  expect(screen.getByLabelText('Голос UK')).toHaveValue('gb')
   expect(screen.getByLabelText('Английский')).toBeChecked()
   expect(screen.getByLabelText('Русский')).toBeChecked()
   await user.click(screen.getByLabelText('Русский'))
   expect(screen.getByLabelText('Русский')).not.toBeChecked()
-  expect(JSON.parse(localStorage.getItem('lexicona:speech:v1:a')!).speakRu).toBe(false)
-  expect(screen.getByRole('button', { name: 'Проверить RU' })).toBeEnabled()
+  await user.selectOptions(accent, 'en-US')
+  await user.click(screen.getByRole('button', { name: 'Проверить UK' }))
+  const previewRu = screen.getByRole('button', { name: 'Проверить RU' })
+  previewRu.focus()
+  await user.keyboard('{Enter}')
+  expect(synthesize.mock.calls.map(([, id]) => id)).toEqual(['gb', 'ru'])
+  expect(await screen.findByText(/Не удалось озвучить текст/)).toBeVisible()
+  expect(JSON.parse(localStorage.getItem('lexicona:speech:v1:a')!)).toMatchObject({
+    enLocale: 'en-US',
+    engineEn: 'auto',
+    engineEnUS: 'browser',
+    engineEnGB: 'server',
+    engineRu: 'server',
+    enUSVoiceURI: 'browser-us',
+    enGBVoiceURI: 'browser-gb',
+    ruVoiceURI: 'browser-ru',
+    serverEnUS: 'sam',
+    serverEnGB: 'gb',
+    serverRu: 'ru',
+    rate: 1.5,
+    speakRu: false,
+  })
+  await act(async () => {
+    setSpeechOwner(null)
+    setSpeechOwner('a')
+  })
+  expect(us).toHaveValue('browser')
+  expect(uk).toHaveValue('server')
+  expect(ru).toHaveValue('server')
+  expect(screen.getByLabelText('Голос US')).toHaveValue('browser-us')
+  expect(screen.getByLabelText('Голос UK')).toHaveValue('gb')
+  expect(screen.getByLabelText('Голос RU')).toHaveValue('ru')
 })
 
 it('сохраняет два браузерных голоса при смене варианта английского', async () => {
   vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({ available: false, voices: [] })
-  Object.defineProperty(window, 'speechSynthesis', {
-    configurable: true,
-    value: {
-      getVoices: () => [
-        { lang: 'en-US', voiceURI: 'browser-us', name: 'American', localService: true },
-        { lang: 'en-GB', voiceURI: 'browser-gb', name: 'British', localService: true },
-      ],
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      cancel: vi.fn(),
-    },
-  })
+  mockBrowserVoices([
+    { lang: 'en-US', voiceURI: 'browser-us', name: 'American', localService: true },
+    { lang: 'en-GB', voiceURI: 'browser-gb', name: 'British', localService: true },
+  ])
   await act(async () => setSpeechOwner('a'))
   const client = new QueryClient()
   render(
@@ -175,7 +223,10 @@ it('сохраняет два браузерных голоса при смен�
     </QueryClientProvider>,
   )
   const user = userEvent.setup()
-  await user.selectOptions(screen.getByLabelText('Источник EN'), 'browser')
+  await user.selectOptions(screen.getByLabelText('Источник US'), 'browser')
+  await user.selectOptions(screen.getByLabelText('Источник UK'), 'browser')
+  await user.selectOptions(screen.getByLabelText('Источник RU'), 'browser')
+  expect(screen.queryByText(/Серверные голоса недоступны/)).not.toBeInTheDocument()
   const us = screen.getByLabelText('Голос US')
   const uk = screen.getByLabelText('Голос UK')
   expect(within(us).queryByRole('option', { name: /British/ })).not.toBeInTheDocument()
@@ -192,7 +243,7 @@ it('сохраняет два браузерных голоса при смен�
   })
 })
 
-it('показывает браузерный en-AU и серверный RU для старых настроек', async () => {
+it('при неполном каталоге блокирует недоступный сервер и сохраняет предыдущий выбор', async () => {
   localStorage.setItem(
     'lexicona:speech:v1:a',
     JSON.stringify({
@@ -202,26 +253,26 @@ it('показывает браузерный en-AU и серверный RU д�
       ruVoiceURI: null,
       rate: 1,
       autoPrompt: true,
+      engineEnGB: 'server',
     }),
   )
-  vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({
-    available: true,
-    voices: [
-      { id: 'us', name: 'Lessac', language: 'en-US', gender: 'female' },
-      { id: 'ru', name: 'Denis', language: 'ru-RU', gender: 'male' },
-    ],
-  })
-  Object.defineProperty(window, 'speechSynthesis', {
-    configurable: true,
-    value: {
-      getVoices: () => [
-        { lang: 'en-AU', voiceURI: 'au', name: 'Australian', default: true, localService: true },
-      ],
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      cancel: vi.fn(),
-    },
-  })
+  let loadCatalog!: () => void
+  vi.spyOn(api, 'listSpeechVoices')
+    .mockResolvedValueOnce({ available: false, voices: [] })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        loadCatalog = () =>
+          resolve({
+            available: true,
+            voices: [{ id: 'us', name: 'Lessac', language: 'en-US', gender: 'female' }],
+          })
+      }),
+    )
+  mockBrowserVoices([
+    { lang: 'en-AU', voiceURI: 'au', name: 'Australian', localService: true },
+    { lang: 'en-GB', voiceURI: 'gb-browser', name: 'British', localService: true },
+    { lang: 'ru', voiceURI: 'ru-browser', name: 'Russian', localService: true },
+  ])
   await act(async () => {
     setSpeechOwner('a')
     await Promise.resolve()
@@ -240,7 +291,28 @@ it('показывает браузерный en-AU и серверный RU д�
       />
     </QueryClientProvider>,
   )
+  const user = userEvent.setup()
   expect(screen.getByLabelText('Вариант английского')).toHaveValue('en-AU')
+  const us = screen.getByRole('combobox', { name: 'Источник US' })
+  const uk = screen.getByRole('combobox', { name: 'Источник UK' })
+  const ru = screen.getByRole('combobox', { name: 'Источник RU' })
+  const custom = screen.getByRole('combobox', { name: 'Источник EN' })
+  expect(uk).toHaveValue('server')
+  expect(within(us).getByRole('option', { name: 'Сервер' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Повторить загрузку голосов' }))
+  expect(screen.getByRole('status')).toHaveTextContent('Загружаем серверные голоса…')
+  expect(uk).toHaveValue('server')
+  expect(within(us).getByRole('option', { name: 'Сервер' })).toBeDisabled()
+  await act(async () => loadCatalog())
+  expect(within(us).getByRole('option', { name: 'Сервер' })).toBeEnabled()
+  for (const source of [uk, ru, custom]) {
+    expect(within(source).getByRole('option', { name: 'Сервер' })).toBeDisabled()
+  }
+  expect(uk).toHaveValue('server')
+  expect(uk).toHaveAccessibleDescription('Для UK нет серверного голоса.')
+  expect(screen.queryByLabelText('Голос UK')).not.toBeInTheDocument()
+  expect(custom).toHaveValue('auto')
+  expect(ru).toHaveValue('auto')
   expect(screen.getByLabelText('Голос EN')).toHaveValue('au')
   expect(
     within(screen.getByLabelText('Голос EN')).getByRole('option', {
@@ -249,10 +321,27 @@ it('показывает браузерный en-AU и серверный RU д�
   ).toBeInTheDocument()
   expect(
     within(screen.getByLabelText('Голос RU')).getByRole('option', {
-      name: 'Denis (ru-RU, мужской)',
+      name: 'Russian (ru, локальный)',
     }),
   ).toBeInTheDocument()
+  await user.selectOptions(custom, 'browser')
+  expect(uk).toHaveValue('server')
+  expect(JSON.parse(localStorage.getItem('lexicona:speech:v1:a')!)).toMatchObject({
+    engineEn: 'browser',
+    engineEnUS: 'auto',
+    engineEnGB: 'server',
+    engineRu: 'auto',
+  })
+  await user.selectOptions(uk, 'auto')
+  expect(uk).toHaveValue('auto')
+  await user.selectOptions(uk, 'server')
+  expect(uk).toHaveValue('auto')
   expect(
-    screen.getByText('Для этого языка нет серверного голоса. Используется голос браузера.'),
+    within(screen.getByLabelText('Голос UK')).getByRole('option', {
+      name: 'British (en-GB, локальный)',
+    }),
   ).toBeInTheDocument()
+  expect(us).toHaveValue('auto')
+  expect(ru).toHaveValue('auto')
+  expect(screen.getByLabelText('Вариант английского')).toHaveValue('en-AU')
 })

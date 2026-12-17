@@ -688,6 +688,9 @@ async def test_preferences_project_only_validated_data_and_reset_sections_indepe
         **SPEECH,
         "en_us_voice_uri": "target US device voice",
         "en_gb_voice_uri": "target UK device voice",
+        "engine_en_us": "browser",
+        "engine_en_gb": "auto",
+        "engine_ru": "server",
     }
     initial = await alice.put(
         "/api/auth/settings",

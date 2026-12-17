@@ -82,8 +82,10 @@ users.preferences (миграция b7d4e1a83c90) и приходят в UserOut
 Если серверный раздел валиден, он побеждает. Если его нет, локальная копия один раз
 заполняет аккаунт; ошибка записи оставляет выбор на этом устройстве. Следующее открытие
 на другом устройстве читает аккаунт. Установка PWA и фильтры словаря не синхронизируются.
-Голоса US и UK выбираются раздельно для обоих источников. Старый URI браузера используется
-для исходного en_locale, если отдельное значение для этого региона еще отсутствует.
+Источники и голоса для US, UK и RU выбираются раздельно. Старый общий `engine_en` заполняет
+отсутствующие `engine_en_us` и `engine_en_gb` и остаётся источником для других английских
+вариантов. Старый URI браузера используется для исходного en_locale, если отдельное значение
+для этого региона ещё отсутствует.
 При недоступном URI сначала выбирается голос нужного акцента, затем другой голос того же
 языка. EN-US default,
 rate 0.5/0.75/1/1.25/1.5, autoPrompt default on; недоступность и фактическая замена явно
@@ -586,21 +588,23 @@ User.statistics_started_at отмечает границу достоверно�
 GET /statistics?period=30d|year|all считает московские дни (UTC+3), нулевые дни и all-time
 счётчики. Word.progress>=100 означает выученное в этих счётчиках, без исключения из занятий.
 
-Kokoro is the only server speech provider; Russian uses the browser.
+Server speech uses local Kokoro for US/UK and Piper (Denis) for RU.
 GET /speech/voices and POST /speech/synthesize preserve auth/CSRF/no-store,
-the fixed 28-voice English allowlist, text<=2000, and five supported speech rates.
+the fixed allowlist (28 EN, 1 RU), text<=2000, and five supported speech rates.
+The catalog includes each provider independently, with its installed model and runtime.
 The isolated Python 3.13 runtime serves the Python 3.14 backend and is included
-in Docker. infrastructure/kokoro.py manages one CPU worker over stdin/stdout,
+in Docker. infrastructure/speech.py manages one CPU worker over stdin/stdout,
 bounded by a semaphore, a 30-second timeout and a 16 MiB WAV limit; failure
-kills/reaps the worker. Explicit make kokoro-voices downloads SHA-256-pinned
-models into tts/kokoro; synthesis never downloads models. Heart/Emma are the
-automatic US/GB defaults.
+kills/reaps the worker. Explicit `make voices` downloads SHA-256-pinned models into
+`tts/kokoro` and `tts/piper`; synthesis never downloads models. Heart/Emma/Denis
+are the automatic US/GB/RU server defaults.
 
 speech.ts keeps fetch/audio/Blob URLs in memory with generation/owner cancellation.
 Blocked autoplay retains ready audio for synchronous manual replay without fetch;
 cancel clears it. Settings shows full speech status; other pages show actionable
-errors. Automatic unsupported locales use a browser voice of the same locale;
-explicit unavailable server voices are not silently substituted.
+errors. Automatic unsupported English variants outside US/UK require a browser
+voice of the same locale. Russian falls back to any Russian browser voice.
+Explicit unavailable server voices are not silently substituted.
 
 Owner-scoped GET /training/sessions/{id}/summary returns completion counts
 separately from first-submission accuracy. Immutable
@@ -662,8 +666,8 @@ SpaFiles marks hashed /assets/* immutable and every other static response no-cac
 so a new deploy cannot serve an old shell against removed bundles. /api/* stays
 no-store. A missing dictionary index keeps the machine fallback; a present but
 corrupt index returns 503 dictionary_unavailable and never spends paid provider
-calls. Lookup and notices run off the event loop. The Kokoro replay cache holds at
-most 32 clips and 64 MiB in total. A BEGIN IMMEDIATE lock timeout maps to 503
+calls. Lookup and notices run off the event loop. The server speech replay cache
+holds at most 32 clips and 64 MiB in total. A BEGIN IMMEDIATE lock timeout maps to 503
 database_busy. Invalid stored preference sections are dropped on the next
 preference write instead of being silently carried forward.
 

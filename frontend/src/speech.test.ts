@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 function browserSpeak(text: string, lang: 'en' | 'ru') {
-  updateSpeechPreferences({ engineEn: 'browser', engineRu: 'browser' })
+  updateSpeechPreferences({ engineEnUS: 'browser', engineEnGB: 'browser', engineRu: 'browser' })
   speak(text, lang)
 }
 
@@ -72,7 +72,7 @@ describe('браузерная речь', () => {
     voices = [voice('en_US', 'android-us', true), remote, local]
     setSpeechOwner('a')
     act(() =>
-      updateSpeechPreferences({ enLocale: 'en-US', enGBVoiceURI: null, engineEn: 'browser' }),
+      updateSpeechPreferences({ enLocale: 'en-US', enGBVoiceURI: null, engineEnGB: 'browser' }),
     )
     speak('see', 'en', { locale: 'en-GB' })
     expect(current.voice).toBe(local)
@@ -173,6 +173,8 @@ describe('браузерная речь', () => {
       speakEn: true,
       speakRu: true,
       engineEn: 'auto',
+      engineEnUS: 'auto',
+      engineEnGB: 'auto',
       engineRu: 'auto',
       serverEnUS: null,
       serverEnGB: null,
@@ -203,7 +205,11 @@ describe('браузерная речь', () => {
       }),
     )
     setSpeechOwner('a')
-    updateSpeechPreferences({ engineEn: 'browser', enUSVoiceURI: savedUs.voiceURI })
+    updateSpeechPreferences({
+      engineEnUS: 'browser',
+      engineEnGB: 'browser',
+      enUSVoiceURI: savedUs.voiceURI,
+    })
     speak('first', 'en', { locale: 'en-US' })
     expect(current.voice).toBe(savedUs)
     speak('second', 'en')
@@ -250,7 +256,9 @@ describe('браузерная речь', () => {
     voices = [voice('ru-RU', 'ru'), voice('en-US', 'en')]
     setSpeechOwner('a')
     const { result } = renderHook(() => useSpeech())
-    act(() => updateSpeechPreferences({ engineEn: 'browser', engineRu: 'browser', speakRu: false }))
+    act(() =>
+      updateSpeechPreferences({ engineEnUS: 'browser', engineRu: 'browser', speakRu: false }),
+    )
     act(() => speak('кот', 'ru'))
     expect(engine.speak).not.toHaveBeenCalled()
     expect(result.current.status).toBe('')
@@ -278,6 +286,8 @@ describe('браузерная речь', () => {
     setSpeechOwner('a')
     const { result } = renderHook(() => useSpeech())
     expect(result.current.preferences.engineEn).toBe('browser')
+    expect(result.current.preferences.engineEnUS).toBe('browser')
+    expect(result.current.preferences.engineEnGB).toBe('browser')
     expect(result.current.preferences.engineRu).toBe('browser')
     expect(result.current.storageError).toBe(false)
   })
@@ -400,6 +410,8 @@ describe('синхронизация озвучивания', () => {
     speakEn: true,
     speakRu: false,
     engineEn: 'browser',
+    engineEnUS: 'browser',
+    engineEnGB: 'browser',
     engineRu: 'browser',
     serverEnUS: null,
     serverEnGB: null,
@@ -472,6 +484,8 @@ describe('серверный голос', () => {
     speakEn: true,
     speakRu: true,
     engineEn: 'server',
+    engineEnUS: 'server',
+    engineEnGB: 'browser',
     engineRu: 'server',
     serverEnUS: 'en_US-lessac-high',
     serverEnGB: null,
@@ -497,9 +511,10 @@ describe('серверный голос', () => {
     expect(selected?.id).toBe('kokoro-af_heart')
   })
 
-  it('сохранённый серверный источник русского читается как браузер', () => {
-    expect(languageEngine('ru', preferences)).toBe('browser')
+  it('возвращает сохранённый источник конкретного акцента или языка', () => {
+    expect(languageEngine('ru', preferences)).toBe('server')
     expect(languageEngine('en', preferences)).toBe('server')
+    expect(languageEngine('en', preferences, 'en_GB')).toBe('browser')
   })
 
   it('не выбирает серверный русский голос, когда моделей нет', () => {

@@ -262,9 +262,18 @@ async def test_speech_saves_regional_voices_and_seeds_legacy_voice(
         **legacy,
         "en_us_voice_uri": us,
         "en_gb_voice_uri": gb,
+        "engine_en_us": "server",
+        "engine_en_gb": "server",
     }
 
-    selected = {**legacy, "en_us_voice_uri": "American", "en_gb_voice_uri": "British"}
+    selected = {
+        **legacy,
+        "en_us_voice_uri": "American",
+        "en_gb_voice_uri": "British",
+        "engine_en_us": "browser",
+        "engine_en_gb": "server",
+        "engine_ru": "server",
+    }
     response = await alice.put(path, json={"speech": selected})
     assert response.status_code == 200
     assert response.json()["preferences"]["speech"] == selected
@@ -274,6 +283,10 @@ async def test_speech_saves_regional_voices_and_seeds_legacy_voice(
     assert response.status_code == 200
     assert (await alice.get("/api/auth/me")).json()["user"]["preferences"]["speech"] == cleared
     assert (await bob.get("/api/auth/me")).json()["user"]["preferences"]["speech"] is None
+
+    invalid = await alice.put(path, json={"speech": {**cleared, "engine_en_gb": None}})
+    assert invalid.status_code == 422
+    assert (await alice.get("/api/auth/me")).json()["user"]["preferences"]["speech"] == cleared
 
 
 async def test_preferences_merge_per_account(alice: Client, bob: Client, app: object) -> None:

@@ -1,6 +1,6 @@
 import type { SpeechPreferencesDto, Tag, TrainingPreferences } from '../api'
 import ui from '../components/ui.module.css'
-import { SPEECH_RATES } from '../speech'
+import { englishAccentLocale, SPEECH_RATES } from '../speech'
 import type { TrainingDraft } from './adminPreferenceDraft'
 import admin from './AdminUsersPage.module.css'
 
@@ -239,27 +239,37 @@ export function SpeechPreferenceFields({
         </select>
       </label>
       <Choice
-        label="Источник английской речи"
-        value={draft.engine_en}
+        label="Источник US"
+        value={draft.engine_en_us ?? draft.engine_en}
         options={ENGINES}
-        onChange={(engine_en) => change({ engine_en })}
+        onChange={(engine_en_us) => change({ engine_en_us })}
       />
-      <label className={ui.field}>
-        <span className={ui.label}>Источник русской речи</span>
-        <select
-          className={ui.input}
-          value={draft.engine_ru}
-          onChange={(event) => change({ engine_ru: event.target.value as typeof draft.engine_ru })}
-        >
-          <option value="auto">Автоматически</option>
-          <option value="browser">Браузер</option>
-          {draft.engine_ru === 'server' && (
-            <option value="server" disabled>
-              Сервер (используется браузер)
-            </option>
-          )}
-        </select>
-      </label>
+      <Choice
+        label="Источник UK"
+        value={draft.engine_en_gb ?? draft.engine_en}
+        options={ENGINES}
+        onChange={(engine_en_gb) => change({ engine_en_gb })}
+      />
+      {!englishAccentLocale(draft.en_locale) && (
+        <Choice
+          label="Источник EN"
+          value={draft.engine_en}
+          options={ENGINES}
+          onChange={(engine_en) =>
+            change({
+              engine_en,
+              engine_en_us: draft.engine_en_us ?? draft.engine_en,
+              engine_en_gb: draft.engine_en_gb ?? draft.engine_en,
+            })
+          }
+        />
+      )}
+      <Choice
+        label="Источник RU"
+        value={draft.engine_ru}
+        options={ENGINES}
+        onChange={(engine_ru) => change({ engine_ru })}
+      />
       <PreferenceToggle
         label="Автоматически озвучивать задания"
         value={draft.auto_prompt}

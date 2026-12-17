@@ -5,6 +5,7 @@ import ui from '../components/ui.module.css'
 import {
   browserVoiceKey,
   englishAccentLocale,
+  isSpeechEngine,
   languageEngine,
   normalizeSpeechLocale,
   refreshServerVoices,
@@ -13,6 +14,7 @@ import {
   serverVoiceKey,
   SPEECH_RATES,
   speak,
+  speechEngineKey,
   updateSpeechPreferences,
   useSpeech,
   type SpeechRate,
@@ -292,15 +294,24 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
   const serverReady = serverState === 'ready'
   const englishLocale =
     englishAccentLocale(preferences.enLocale) ?? normalizeSpeechLocale(preferences.enLocale)
+  const voiceLocales = [
+    { lang: 'en', locale: 'en-US', label: 'US' },
+    { lang: 'en', locale: 'en-GB', label: 'UK' },
+    ...(!englishAccentLocale(englishLocale)
+      ? [{ lang: 'en' as const, locale: englishLocale, label: 'EN' }]
+      : []),
+    { lang: 'ru', locale: 'ru-RU', label: 'RU' },
+  ] as const
+  const showServerError =
+    serverState === 'unavailable' &&
+    voiceLocales.some(({ lang, locale }) => languageEngine(lang, preferences, locale) !== 'browser')
   const locales = [
     ...new Set([
       'en-US',
       'en-GB',
-      ...(preferences.engineEn === 'server'
-        ? []
-        : voices
-            .filter((v) => normalizeSpeechLocale(v.lang).toLowerCase().split('-')[0] === 'en')
-            .map((v) => englishAccentLocale(v.lang) ?? normalizeSpeechLocale(v.lang))),
+      ...voices
+        .filter((v) => normalizeSpeechLocale(v.lang).toLowerCase().split('-')[0] === 'en')
+        .map((v) => englishAccentLocale(v.lang) ?? normalizeSpeechLocale(v.lang)),
     ]),
   ]
   const describe = (v: SpeechSynthesisVoice) =>
@@ -326,54 +337,22 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
       </select>
     </label>
   )
-  function source(lang: 'en' | 'ru') {
-    return (
-      <label className={css.setting}>
-        <span className={css.settingLabel}>Источник {lang.toUpperCase()}</span>
-        <select
-          className={ui.input}
-          value={languageEngine(lang, preferences)}
-          onChange={(event) => {
-            const next = event.target.value
-            if (next !== 'auto' && next !== 'browser' && !(lang === 'en' && next === 'server'))
-              return
-            updateSpeechPreferences(lang === 'en' ? { engineEn: next } : { engineRu: next })
-          }}
-        >
-          <option value="auto">Автоматически</option>
-          {lang === 'en' && <option value="server">Сервер</option>}
-          <option value="browser">Браузер</option>
-        </select>
-      </label>
-    )
-  }
-
   function voiceSettings(lang: 'en' | 'ru', locale: string, label: string) {
     const accent = englishAccentLocale(locale)
-    const choice = languageEngine(lang, preferences)
+    const choice = languageEngine(lang, preferences, locale)
     const isLocale = (voiceLocale: string) =>
       normalizeSpeechLocale(voiceLocale).toLowerCase() ===
       normalizeSpeechLocale(locale).toLowerCase()
     const serverOptions = serverVoices.filter((voice) => isLocale(voice.language))
-    const check = (
-      <div>
-        <button
-          type="button"
-          className={ui.button}
-          onClick={() =>
-            speak(
-              lang === 'en' ? 'Hello. This is an English voice test.' : 'Проверка русского голоса.',
-              lang,
-              { force: true, locale: accent },
-            )
-          }
-        >
-          Проверить {label}
-        </button>
-      </div>
-    )
-    if (choice === 'server' && !serverReady) return check
-    if (choice !== 'browser' && serverReady && (choice === 'server' || serverOptions.length)) {
+    const serverAvailable = serverReady && serverOptions.length > 0
+    const missingServerLocale = serverReady && !serverAvailable
+    const constraintId = missingServerLocale
+      ? `speech-server-missing-${label}`
+      : serverState === 'loading' || showServerError
+        ? 'speech-server-status'
+        : undefined
+    let voice: ReactNode
+    if (choice !== 'browser' && serverAvailable) {
       const key = serverVoiceKey(lang, locale)
       const uri = preferences[key]
       const selected = selectServerVoice(serverVoices, lang, preferences, locale)
@@ -382,7 +361,7 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
       const genderLabel = { female: 'женский', male: 'мужской', nonbinary: 'небинарный' } as const
       const describeServer = (voice: (typeof serverVoices)[number]) =>
         `${voice.name} (${voice.language}, ${genderLabel[voice.gender]})`
-      return (
+      voice = (
         <>
           <label className={css.setting}>
             <span className={css.settingLabel}>Голос {label}</span>
@@ -402,84 +381,117 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
               ))}
             </select>
           </label>
+          {selected && <p className={ui.muted}>Используется: {describeServer(selected)}</p>}
+        </>
+      )
+    } else if (choice !== 'server') {
+      const key = browserVoiceKey(lang, locale)
+      const uri = preferences[key]
+      const exactFallback = lang === 'en' && choice === 'auto' && missingServerLocale && !accent
+      const options = voices.filter((voice) =>
+        accent || exactFallback
+          ? isLocale(voice.lang)
+          : normalizeSpeechLocale(voice.lang).toLowerCase().split('-')[0] === lang,
+      )
+      const selected = selectVoice(exactFallback ? options : voices, lang, preferences, locale)
+      voice = (
+        <>
+          <label className={css.setting}>
+            <span className={css.settingLabel}>Голос {label}</span>
+            <select
+              className={ui.input}
+              value={uri ?? ''}
+              onChange={(event) => updateSpeechPreferences({ [key]: event.target.value || null })}
+            >
+              <option value="">Автоматически</option>
+              {uri && !options.some((voice) => voice.voiceURI === uri) && (
+                <option value={uri}>Сохранённый голос недоступен</option>
+              )}
+              {options.map((voice) => (
+                <option key={voice.voiceURI} value={voice.voiceURI}>
+                  {describe(voice)}
+                </option>
+              ))}
+            </select>
+          </label>
           <p className={ui.muted}>
             {selected
-              ? `Используется: ${describeServer(selected)}`
-              : `Подходящий серверный ${label} голос не найден.`}
+              ? `${uri && selected.voiceURI !== uri ? 'Запрошенный голос недоступен. ' : ''}Используется: ${describe(selected)}`
+              : voiceState === 'loading'
+                ? 'Ожидание голосов…'
+                : `Подходящий ${label} голос не найден.`}
           </p>
-          {check}
         </>
       )
     }
 
-    const key = browserVoiceKey(lang, locale)
-    const uri = preferences[key]
-    const serverAccentMissing = choice === 'auto' && serverReady && !serverOptions.length
-    const options = voices.filter((voice) =>
-      accent || serverAccentMissing
-        ? isLocale(voice.lang)
-        : normalizeSpeechLocale(voice.lang).toLowerCase().split('-')[0] === lang,
-    )
-    const selected = selectVoice(
-      serverAccentMissing && !accent ? options : voices,
-      lang,
-      preferences,
-      locale,
-    )
     return (
-      <>
-        {serverAccentMissing && (
-          <p className={ui.muted}>
-            Для {accent ? label : 'этого языка'} нет серверного голоса. Используется голос браузера.
-          </p>
-        )}
+      <div className={css.group} key={label}>
         <label className={css.setting}>
-          <span className={css.settingLabel}>Голос {label}</span>
+          <span className={css.settingLabel}>Источник {label}</span>
           <select
             className={ui.input}
-            value={uri ?? ''}
-            onChange={(event) => updateSpeechPreferences({ [key]: event.target.value || null })}
+            value={choice}
+            aria-describedby={constraintId}
+            onChange={(event) => {
+              const next = event.target.value
+              if (!isSpeechEngine(next) || (next === 'server' && !serverAvailable)) return
+              updateSpeechPreferences({ [speechEngineKey(lang, locale)]: next })
+            }}
           >
-            <option value="">Автоматически</option>
-            {uri && !options.some((voice) => voice.voiceURI === uri) && (
-              <option value={uri}>Сохранённый голос недоступен</option>
-            )}
-            {options.map((voice) => (
-              <option key={voice.voiceURI} value={voice.voiceURI}>
-                {describe(voice)}
-              </option>
-            ))}
+            <option value="auto">Автоматически</option>
+            <option value="server" disabled={!serverAvailable}>
+              Сервер
+            </option>
+            <option value="browser">Браузер</option>
           </select>
         </label>
-        <p className={ui.muted}>
-          {selected
-            ? `${uri && selected.voiceURI !== uri ? 'Запрошенный голос недоступен. ' : ''}Используется: ${describe(selected)}`
-            : voiceState === 'loading'
-              ? 'Ожидание голосов…'
-              : `Подходящий ${label} голос не найден.`}
-        </p>
-        {check}
-      </>
+        {missingServerLocale && (
+          <p className={ui.muted} id={constraintId}>
+            Для {label} нет серверного голоса.
+            {choice === 'auto' && ' Озвучивание через браузер.'}
+          </p>
+        )}
+        {voice}
+        <div>
+          <button
+            type="button"
+            className={ui.button}
+            onClick={() =>
+              speak(
+                lang === 'en'
+                  ? 'Hello. This is an English voice test.'
+                  : 'Проверка русского голоса.',
+                lang,
+                { force: true, locale: accent },
+              )
+            }
+          >
+            Проверить {label}
+          </button>
+        </div>
+      </div>
     )
   }
 
   return (
     <section className={`${ui.card} ${css.form}`} aria-labelledby="speech-heading">
       <h2 id="speech-heading">Озвучивание</h2>
-      {serverState === 'loading' && <p role="status">Загружаем серверные голоса…</p>}
-      {serverState === 'unavailable' &&
-        (languageEngine('en', preferences) !== 'browser' ||
-          languageEngine('ru', preferences) !== 'browser') && (
-          <div>
-            <p>
-              Серверные голоса недоступны. Для автоматического источника используется голос
-              браузера.
-            </p>
-            <button type="button" className={ui.button} onClick={refreshServerVoices}>
-              Повторить загрузку голосов
-            </button>
-          </div>
-        )}
+      {serverState === 'loading' && (
+        <p id="speech-server-status" role="status">
+          Загружаем серверные голоса…
+        </p>
+      )}
+      {showServerError && (
+        <div>
+          <p id="speech-server-status">
+            Серверные голоса недоступны. Для автоматического источника используется голос браузера.
+          </p>
+          <button type="button" className={ui.button} onClick={refreshServerVoices}>
+            Повторить загрузку голосов
+          </button>
+        </div>
+      )}
       {storageError && (
         <p role="alert" className={ui.error}>
           Не удалось прочитать или сохранить настройки браузера; они действуют только до закрытия
@@ -492,18 +504,9 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
           сохранены.
         </p>
       )}
-      <div className={css.group}>
-        {englishVariant}
-        {source('en')}
-        {voiceSettings('en', 'en-US', 'US')}
-        {voiceSettings('en', 'en-GB', 'UK')}
-        {!englishAccentLocale(englishLocale) && voiceSettings('en', englishLocale, 'EN')}
-      </div>
-      <div className={css.group}>
-        {source('ru')}
-        {voiceSettings('ru', 'ru-RU', 'RU')}
-      </div>
-      {voiceState === 'unavailable' && voices.length === 0 && <p>Голоса не найдены.</p>}
+      <div className={css.group}>{englishVariant}</div>
+      {voiceLocales.map(({ lang, locale, label }) => voiceSettings(lang, locale, label))}
+      {voiceState === 'unavailable' && voices.length === 0 && <p>Браузерные голоса не найдены.</p>}
       <div className={css.group}>
         <label className={css.setting}>
           <span className={css.settingLabel}>Скорость</span>
