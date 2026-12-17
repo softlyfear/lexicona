@@ -11,7 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lexicona.application import words
 from lexicona.application.bulk_words import WordBulkIn, apply_word_bulk
 from lexicona.application.words import WordIn, WordOut, WordSort, WordState
-from lexicona.interfaces.http.deps import AppSettings, CurrentAuth, Db, current_auth
+from lexicona.interfaces.http.deps import (
+    CSRF_HEADER,
+    AppSettings,
+    CurrentAuth,
+    Db,
+    current_auth,
+    require_csrf,
+)
 from lexicona.interfaces.http.preauth import check_origin
 from lexicona.interfaces.http.word_errors import word_errors
 
@@ -30,6 +37,7 @@ async def lock_write(db: AsyncSession) -> None:
 
 @router.get("")
 async def list_words(
+    request: Request,
     auth: CurrentAuth,
     db: Db,
     q: Annotated[str, Query(max_length=200)] = "",
@@ -39,6 +47,10 @@ async def list_words(
         list[Annotated[str, Query(min_length=1, max_length=32)]] | None, Query(max_length=20)
     ] = None,
 ) -> list[WordOut]:
+    # A stale tab must not display words from another account after the cookie changes.
+    csrf = request.headers.get(CSRF_HEADER)
+    if csrf is not None:
+        require_csrf(csrf, auth.session)
     # SQLite's legacy transaction mode does not start a snapshot on SELECT.
     # Keep the word revision and the separately loaded tags in one snapshot.
     await db.execute(text("BEGIN DEFERRED"))

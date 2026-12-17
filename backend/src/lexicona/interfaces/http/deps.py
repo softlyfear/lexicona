@@ -45,6 +45,11 @@ class Auth:
     session: AuthSession
 
 
+def require_csrf(csrf: str, session: AuthSession) -> None:
+    if not csrf.isascii() or not secrets.compare_digest(csrf, session.csrf_token):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "csrf_failed")
+
+
 async def current_auth(request: Request, db: Db) -> Auth:
     token = request.cookies.get(SESSION_COOKIE)
     if token:
@@ -56,9 +61,7 @@ async def current_auth(request: Request, db: Db) -> Auth:
         )
         if session is not None and not session.user.is_blocked:
             if request.method not in _SAFE_METHODS:
-                csrf = request.headers.get(CSRF_HEADER, "")
-                if not csrf.isascii() or not secrets.compare_digest(csrf, session.csrf_token):
-                    raise HTTPException(status.HTTP_403_FORBIDDEN, "csrf_failed")
+                require_csrf(request.headers.get(CSRF_HEADER, ""), session)
             return Auth(user=session.user, session=session)
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not_authenticated")
 
