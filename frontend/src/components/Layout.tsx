@@ -1,7 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { bindSpeechSync, cancelTrainingSync, speechFromAccount } from '../accountPreferences'
-import { confirmDraftLeave } from '../drafts'
+import { confirmDraftLeave, guardDraftNavigation } from '../drafts'
 import {
   cancelSpeech,
   ensureServerVoices,
@@ -16,11 +23,23 @@ import ui from './ui.module.css'
 
 const LINKS = [
   { to: '/', label: 'Словарь', icon: 'book' },
-  { to: '/training', label: 'Тренировка', icon: 'practice' },
+  { to: '/training', label: 'Тренировка', mobileLabel: 'Практика', icon: 'practice' },
   { to: '/statistics', label: 'Статистика', icon: 'chart' },
   { to: '/sounds', label: 'Звуки', icon: 'sound' },
   { to: '/settings', label: 'Настройки', icon: 'settings' },
 ] as const
+
+// Keep the accessible name and its visible label in sync with the nav breakpoint.
+const DESKTOP_NAV = '(min-width: 720px)'
+function subscribeToDesktopNav(onChange: () => void) {
+  const media = window.matchMedia?.(DESKTOP_NAV)
+  media?.addEventListener?.('change', onChange)
+  return () => media?.removeEventListener?.('change', onChange)
+}
+
+function isDesktopNav() {
+  return window.matchMedia?.(DESKTOP_NAV).matches ?? true
+}
 
 export function Layout({
   user,
@@ -33,6 +52,7 @@ export function Layout({
 }) {
   const location = useLocation()
   const { pathname } = location
+  const desktopNav = useSyncExternalStore(subscribeToDesktopNav, isDesktopNav)
   const manualAdmin = Boolean(useMatch('/admin/*'))
   const mainRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -70,22 +90,22 @@ export function Layout({
     <div className={css.shell}>
       <header className={css.header}>
         <div className={css.bar}>
-          <NavLink to={dictionaryTo} className={css.brand}>
+          <NavLink to={dictionaryTo} className={css.brand} onClick={guardDraftNavigation}>
             Lexicona
           </NavLink>
           <nav className={css.nav} aria-label="Разделы">
-            {LINKS.map(({ to, label, icon }) => (
+            {LINKS.map((link) => (
               <NavLink
-                key={to}
-                to={to === '/' ? dictionaryTo : to}
+                key={link.to}
+                to={link.to === '/' ? dictionaryTo : link.to}
                 end
                 className={({ isActive }) => (isActive ? css.active : css.link)}
-                onClick={(event) => {
-                  if (!confirmDraftLeave()) event.preventDefault()
-                }}
+                onClick={guardDraftNavigation}
               >
-                <SectionIcon name={icon} />
-                <span className={css.navLabel}>{label}</span>
+                <SectionIcon name={link.icon} />
+                <span className={css.navLabel}>
+                  {!desktopNav && 'mobileLabel' in link ? link.mobileLabel : link.label}
+                </span>
               </NavLink>
             ))}
           </nav>
@@ -94,9 +114,7 @@ export function Layout({
               <NavLink
                 to="/admin/users"
                 className={({ isActive }) => `${isActive ? css.active : css.link} ${css.adminLink}`}
-                onClick={(event) => {
-                  if (!confirmDraftLeave()) event.preventDefault()
-                }}
+                onClick={guardDraftNavigation}
               >
                 Пользователи
               </NavLink>
@@ -104,9 +122,7 @@ export function Layout({
             <NavLink
               to="/account"
               className={({ isActive }) => (isActive ? css.active : css.link)}
-              onClick={(event) => {
-                if (!confirmDraftLeave()) event.preventDefault()
-              }}
+              onClick={guardDraftNavigation}
             >
               {user.login}
             </NavLink>

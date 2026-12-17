@@ -1,90 +1,108 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, errorMessage, type StatisticsPeriod } from '../api'
+import { api, errorMessage, type Statistics, type StatisticsPeriod } from '../api'
 import ui from '../components/ui.module.css'
 import css from './pages.module.css'
 
 export function StatisticsPage() {
   const [period, setPeriod] = useState<StatisticsPeriod>('30d')
+  const [previousSummary, setPreviousSummary] = useState<Statistics>()
   const stats = useQuery({
     queryKey: ['statistics', period],
     queryFn: () => api.statistics(period),
     retry: false,
-    placeholderData: keepPreviousData,
   })
+  const summary = stats.data ?? previousSummary
+  const loading = stats.isPending || stats.isFetching
+
+  function selectPeriod(period: StatisticsPeriod) {
+    // Only the daily series depends on the selected range.
+    if (stats.data) setPreviousSummary(stats.data)
+    setPeriod(period)
+  }
+
   return (
     <section className={css.stack}>
       <h1 className={css.title}>Статистика</h1>
       <p>
         Учитывается первый ответ на слово в каждом занятии. Дни показаны по московскому времени.
       </p>
-      <fieldset className={`${css.choices} ${css.periodChoices}`}>
-        <legend className={ui.label}>Период графика</legend>
-        {(
-          [
-            ['30d', '30 дней'],
-            ['year', 'Год'],
-            ['all', 'Всё время'],
-          ] as const
-        ).map(([value, label]) => (
-          <label key={value}>
-            <input
-              type="radio"
-              name="statistics-period"
-              checked={period === value}
-              onChange={() => setPeriod(value)}
-            />{' '}
-            {label}
-          </label>
-        ))}
-      </fieldset>
-      {stats.isPending && <p role="status">Загружаем статистику…</p>}
-      {stats.isError && (
-        <div role="alert">
-          <p>Не удалось загрузить статистику. {errorMessage(stats.error)}</p>
-          <button className={ui.button} onClick={() => void stats.refetch()}>
-            Повторить
-          </button>
-        </div>
-      )}
-      {stats.data && (
-        <>
-          <section className={`${ui.card} ${css.stack}`} aria-label="Итоги за всё время">
-            <h2>Итоги за всё время</h2>
-            <dl className={css.statsList}>
-              {[
-                ['Всего слов', stats.data.total_words],
-                ['Выучено', stats.data.learned_words],
-                ['Не выучено', stats.data.unlearned_words],
-                ['Ответов', stats.data.total_answers],
-                ['Правильных', stats.data.correct_answers],
-                [
-                  'Точность',
-                  stats.data.accuracy_percent == null ? '—' : `${stats.data.accuracy_percent}%`,
-                ],
-                ['В среднем за календарный день', stats.data.average_answers_per_day],
-                ['Активных дней', stats.data.active_days],
-              ].map(([label, value]) => (
-                <div key={label} className={css.statsRow}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className={ui.muted}>
-              {stats.data.history_started_at
-                ? `Достоверная история первых ответов начинается ${new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'medium' }).format(new Date(stats.data.history_started_at.endsWith('Z') ? stats.data.history_started_at : `${stats.data.history_started_at}Z`))}.`
-                : 'Достоверная история первых ответов ещё не началась.'}
+      {summary && <StatisticsSummary stats={summary} />}
+      <section className={`${ui.card} ${css.stack}`} aria-labelledby="statistics-chart-title">
+        <h2 id="statistics-chart-title">График</h2>
+        <fieldset className={`${css.choices} ${css.periodChoices}`}>
+          <legend className={ui.label}>Период графика</legend>
+          {(
+            [
+              ['30d', '30 дней'],
+              ['year', 'Год'],
+              ['all', 'Всё время'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value}>
+              <input
+                type="radio"
+                name="statistics-period"
+                checked={period === value}
+                onChange={() => selectPeriod(value)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {loading ? (
+          <p role="status">{summary ? 'Загружаем график…' : 'Загружаем статистику…'}</p>
+        ) : stats.isError ? (
+          <>
+            <p role="alert">
+              {summary
+                ? 'Не удалось загрузить график за выбранный период.'
+                : 'Не удалось загрузить статистику.'}{' '}
+              {errorMessage(stats.error)}
             </p>
-          </section>
-          <section className={`${ui.card} ${css.stack}`} aria-label="График">
-            {stats.data.days.length === 0 || stats.data.days.every((day) => day.answers === 0) ? (
+            <button type="button" className={ui.button} onClick={() => void stats.refetch()}>
+              Повторить
+            </button>
+          </>
+        ) : (
+          <>
+            {stats.data.days.every((day) => day.answers === 0) && (
               <p>За этот период ответов нет.</p>
-            ) : null}
+            )}
             {stats.data.days.length > 0 && <Chart days={stats.data.days} />}
-          </section>
-        </>
-      )}
+          </>
+        )}
+      </section>
+    </section>
+  )
+}
+
+function StatisticsSummary({ stats }: { stats: Statistics }) {
+  return (
+    <section className={`${ui.card} ${css.stack}`} aria-labelledby="statistics-summary-title">
+      <h2 id="statistics-summary-title">Итоги за всё время</h2>
+      <dl className={css.statsList}>
+        {[
+          ['Всего слов', stats.total_words],
+          ['Выучено', stats.learned_words],
+          ['Не выучено', stats.unlearned_words],
+          ['Ответов', stats.total_answers],
+          ['Правильных', stats.correct_answers],
+          ['Точность', stats.accuracy_percent == null ? '—' : `${stats.accuracy_percent}%`],
+          ['В среднем за календарный день', stats.average_answers_per_day],
+          ['Активных дней', stats.active_days],
+        ].map(([label, value]) => (
+          <div key={label} className={css.statsRow}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={ui.muted}>
+        {stats.history_started_at
+          ? `Достоверная история первых ответов начинается ${new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'medium' }).format(new Date(stats.history_started_at.endsWith('Z') ? stats.history_started_at : `${stats.history_started_at}Z`))}.`
+          : 'Достоверная история первых ответов ещё не началась.'}
+      </p>
     </section>
   )
 }

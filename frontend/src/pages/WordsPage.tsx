@@ -20,7 +20,7 @@ import { isWordEditConflict } from '../wordEdit'
 import { readWordFilters, writeWordFilters } from '../wordFilters'
 import css from './pages.module.css'
 
-type Editing = { kind: 'new' } | { kind: 'edit'; word: Word } | null
+type Editing = { kind: 'new' } | { kind: 'edit'; word: Word }
 
 const BULK_LIMIT = 500
 const BULK_ACTIONS: { action: BulkWordAction; text: string; label?: string }[] = [
@@ -74,7 +74,7 @@ export function WordsPage({ userId }: { userId: string }) {
     if (specifiesTags || settled) return urlTagKey ? urlTagKey.split('\0') : []
     return stored?.tagIds ?? []
   }, [settled, specifiesTags, stored, urlTagKey])
-  const [editing, setEditing] = useState<Editing>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [draftDirty, setDraftDirtyState] = useState(false)
   const editGeneration = useRef(0)
   const [editingLocationKey, setEditingLocationKey] = useState(location.key)
@@ -86,8 +86,33 @@ export function WordsPage({ userId }: { userId: string }) {
   }
   const pageRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    const main = pageRef.current?.closest('main')
+    const page = pageRef.current
+    const main = page?.closest('main')
     if (main) main.scrollTop = 0
+    const viewport = window.visualViewport
+    if (!editing || !page || !viewport) return
+
+    // Some mobile keyboards shrink only the visual viewport, not the app shell.
+    const fitVisibleViewport = () => {
+      const bottom = viewport.offsetTop + viewport.height
+      if (viewport.scale !== 1 || viewport.height === 0 || bottom >= window.innerHeight - 1) {
+        page.style.removeProperty('--word-editor-visible-height')
+        return
+      }
+      const visibleHeight = Math.max(0, bottom - page.getBoundingClientRect().top)
+      page.style.setProperty('--word-editor-visible-height', `${visibleHeight}px`)
+    }
+
+    fitVisibleViewport()
+    viewport.addEventListener('resize', fitVisibleViewport)
+    viewport.addEventListener('scroll', fitVisibleViewport)
+    window.addEventListener('resize', fitVisibleViewport)
+    return () => {
+      viewport.removeEventListener('resize', fitVisibleViewport)
+      viewport.removeEventListener('scroll', fitVisibleViewport)
+      window.removeEventListener('resize', fitVisibleViewport)
+      page.style.removeProperty('--word-editor-visible-height')
+    }
   }, [editing])
   const urlReflectsFilters =
     (specifiesSort || sort === 'created_desc') &&
@@ -122,13 +147,20 @@ export function WordsPage({ userId }: { userId: string }) {
   ])
   const [visit, setVisit] = useState({ key: visitKey })
   const [selected, setSelected] = useState<Set<string> | null>(null)
+  const [saveNotice, setSaveNotice] = useState<{
+    word: Word
+    created: boolean
+    visit: { key: string }
+  } | null>(null)
   if (visit.key !== visitKey) {
     setVisit({ key: visitKey })
     setSelected(null)
+    setSaveNotice(null)
   }
   const selecting = selected !== null
   const selectedCount = selected?.size ?? 0
   const selectionToggle = useRef<HTMLButtonElement>(null)
+  const filterToggle = useRef<HTMLElement>(null)
   const submittingBulk = useRef(false)
 
   const ownerWordsKey = ['words', userId] as const
@@ -165,13 +197,21 @@ export function WordsPage({ userId }: { userId: string }) {
       input: WordInput
       generation: number
       snapshot: Word | null
+      visit: { key: string }
+      sessionGeneration: number
     }) =>
       snapshot ? api.updateWord(snapshot.id, input, snapshot.edit_revision) : api.createWord(input),
     onError: (error) => {
       if (isWordEditConflict(error)) void queryClient.invalidateQueries({ queryKey: ownerWordsKey })
     },
-    onSuccess: (_data, { generation }) => {
-      if (generation === editGeneration.current) setEditing(null)
+    onSuccess: (word, submission) => {
+      if (
+        submission.generation === editGeneration.current &&
+        submission.sessionGeneration === getApiSessionGeneration()
+      ) {
+        setSaveNotice({ word, created: submission.snapshot === null, visit: submission.visit })
+        setEditing(null)
+      }
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ['words'] }),
         queryClient.invalidateQueries({ queryKey: ['tags'] }),
@@ -301,10 +341,11 @@ export function WordsPage({ userId }: { userId: string }) {
   }
 
   function startEditing(next: Editing) {
-    if (bulkInFlight() || selecting || (next?.kind === 'edit' && !currentRows())) return
+    if (bulkInFlight() || selecting || sessionGeneration !== getApiSessionGeneration()) return
     cancelSpeech()
     editGeneration.current += 1
     setDraftDirtyState(false)
+    setSaveNotice(null)
     save.reset()
     setEditing(next)
   }
@@ -361,15 +402,19 @@ export function WordsPage({ userId }: { userId: string }) {
     tagsLoading: tags.isLoading,
     tagsError: tags.isError ? errorMessage(tags.error) : null,
   }
+  const hasScope = training !== 'active'
+  const hasSort = sort !== 'created_desc'
+  const activeFilterCount = tagIds.length + Number(hasScope) + Number(hasSort)
 
   if (editing) {
     return (
-      <section ref={pageRef} className={css.stack}>
+      <section ref={pageRef} className={`${css.stack} ${css.dictionaryEditor}`}>
         <h1 className={css.title}>
           {editing.kind === 'new' ? 'Добавить слово' : 'Редактировать слово'}
         </h1>
         <WordForm
           {...tagFormProps}
+          compact
           key={editing.kind === 'edit' ? editing.word.id : 'new'}
           word={editing.kind === 'edit' ? editing.word : undefined}
           pending={save.isPending}
@@ -380,6 +425,8 @@ export function WordsPage({ userId }: { userId: string }) {
               input,
               generation: editGeneration.current,
               snapshot: editing.kind === 'edit' ? editing.word : null,
+              visit,
+              sessionGeneration,
             })
           }
           onCancel={() => setEditing(null)}
@@ -473,11 +520,31 @@ export function WordsPage({ userId }: { userId: string }) {
         {bulk.variables?.visit === visit && bulk.isSuccess && (
           <p role="status">Обработано слов: {bulk.variables.ids.length}.</p>
         )}
+        {saveNotice?.visit === visit && (
+          <div className={css.saveNotice}>
+            <p role="status">{saveNotice.created ? 'Слово добавлено.' : 'Изменения сохранены.'}</p>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={selecting || bulkPending}
+              onClick={() => startEditing({ kind: 'edit', word: saveNotice.word })}
+            >
+              Открыть
+            </button>
+          </div>
+        )}
 
         <details className={css.filterDisclosure}>
-          <summary className={css.disclosureSummary}>
+          <summary ref={filterToggle} className={css.disclosureSummary}>
             <span className={css.filterSummaryContent}>
               <strong>Фильтры</strong>
+              {activeFilterCount > 0 && (
+                <span className={ui.muted}>
+                  <span aria-hidden="true">· </span>
+                  <span className="visually-hidden">Активные фильтры: </span>
+                  {activeFilterCount}
+                </span>
+              )}
               <span className={css.wordCount} aria-label="Количество слов" aria-live="polite">
                 Слов:{' '}
                 <strong className={css.wordCountValue}>
@@ -556,6 +623,31 @@ export function WordsPage({ userId }: { userId: string }) {
             )}
           </fieldset>
         </details>
+        {activeFilterCount > 0 && (
+          <div className={css.activeWordFilters} role="group" aria-label="Активные фильтры">
+            {hasSort && <span>{SORT_OPTIONS.find(({ value }) => value === sort)?.label}</span>}
+            {hasScope && (
+              <span>{TRAINING_OPTIONS.find(({ value }) => value === training)?.label}</span>
+            )}
+            {tagIds.map((id) => {
+              const label = tags.data?.find((tag) => tag.id === id)?.name ?? 'Тег'
+              return (
+                <button
+                  type="button"
+                  className={ui.button}
+                  key={id}
+                  aria-label={`Снять фильтр «${label}»`}
+                  onClick={() => {
+                    updateTags(tagIds.filter((current) => current !== id))
+                    filterToggle.current?.focus()
+                  }}
+                >
+                  {label} <span aria-hidden="true">×</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {remove.isError && (
           <p className={ui.error} role="alert">
@@ -652,9 +744,11 @@ export function WordsPage({ userId }: { userId: string }) {
               </div>
               <div className={css.wordTranslations} lang="ru">
                 {word.translations.map((translation, i) => (
-                  <span key={`${translation}-${i}`}>
-                    {i > 0 && ', '}
-                    {translation}
+                  <span
+                    className={i === 0 ? css.primaryTranslation : css.wordTranslation}
+                    key={`${translation}-${i}`}
+                  >
+                    <span>{translation}</span>
                     <SpeakButton text={translation} lang="ru-RU" />
                   </span>
                 ))}
@@ -736,7 +830,9 @@ export function WordsPage({ userId }: { userId: string }) {
                 <button
                   className={`${ui.ghost} ${css.actionButton}`}
                   disabled={rowActionsDisabled}
-                  onClick={() => startEditing({ kind: 'edit', word })}
+                  onClick={() => {
+                    if (canUseSingleWord()) startEditing({ kind: 'edit', word })
+                  }}
                   aria-label={`Изменить «${word.headword}»`}
                   title="Изменить"
                 >

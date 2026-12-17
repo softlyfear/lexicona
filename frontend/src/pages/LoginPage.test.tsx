@@ -57,6 +57,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('shows registration requirements before submission without changing field names', async () => {
+  const user = userEvent.setup()
+  render(<LoginPage />)
+  expect(field('Логин')).not.toHaveAccessibleDescription()
+  expect(field('Пароль')).not.toHaveAccessibleDescription()
+  await user.click(screen.getByRole('button', { name: 'Регистрация' }))
+  const loginHint = 'От 3 до 32 символов: латинские буквы, цифры и знак _.'
+  const passwordHint = 'От 12 до 128 символов. Пробелы разрешены.'
+  expect(screen.getByText(loginHint)).toBeVisible()
+  expect(screen.getByText(passwordHint)).toBeVisible()
+  expect(field('Логин')).toHaveAccessibleName('Логин')
+  expect(field('Логин')).toHaveAccessibleDescription(loginHint)
+  expect(field('Пароль')).toHaveAccessibleName('Пароль')
+  expect(field('Пароль')).toHaveAccessibleDescription(passwordHint)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 it('registers a Unicode password unchanged, then returns to an explicit sign-in', async () => {
   const session: Session = {
     user: {
@@ -136,7 +153,9 @@ it.each([
     expect(field('Пароль')).toHaveValue(credentials.password)
     if (status === 409) {
       expect(field('Логин')).toHaveFocus()
-      expect(field('Логин')).toHaveAccessibleDescription('Этот логин уже занят.')
+      expect(field('Логин')).toHaveAccessibleDescription(
+        'Этот логин уже занят. От 3 до 32 символов: латинские буквы, цифры и знак _.',
+      )
       await user.clear(field('Логин'))
       await user.type(field('Логин'), 'Other_User')
     }

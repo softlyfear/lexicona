@@ -173,6 +173,31 @@ it('uses the keyboard and selected owner to create, rename and confirm delete wi
   expect(noFetch).not.toHaveBeenCalled()
 })
 
+it.each(['Добавить тег', `Переименовать: ${tag.name}`])(
+  'keeps the %s draft and target when a switch is cancelled',
+  async (action) => {
+    rememberSession(actor)
+    vi.mocked(api.listAdminTags).mockImplementation(async (id) => [id === 'one' ? tag : second])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const user = userEvent.setup()
+    mountApp()
+    await selectTarget()
+    await user.click(await screen.findByRole('button', { name: action }))
+    fireEvent.change(input(), { target: { value: 'Черновик тега' } })
+    const selector = screen.getByRole('combobox', { name: 'Аккаунт' })
+    await user.selectOptions(selector, 'two')
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(selector).toHaveValue('one')
+    expect(input()).toHaveValue('Черновик тега')
+    expect(api.listAdminTags).not.toHaveBeenCalledWith('two', expect.anything())
+    await user.selectOptions(selector, 'two')
+    expect(await screen.findByText(second.name)).toBeVisible()
+    expect(selector).toHaveValue('two')
+    expect(screen.queryByRole('textbox', { name: 'Имя тега' })).not.toBeInTheDocument()
+    expect(noFetch).not.toHaveBeenCalled()
+  },
+)
+
 it('loads tags explicitly, retries reads and explains duplicate names and in-use deletion', async () => {
   rememberSession(actor)
   const reading = deferred<Tag[]>()
@@ -270,6 +295,7 @@ it.each(['target', 'session', 'offline', 'role loss'])(
   'discards the draft and ignores late writes when %s changes',
   async (boundary) => {
     rememberSession(actor)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const pending = deferred<Tag>()
     const rename = vi.spyOn(api, 'renameAdminTag').mockReturnValue(pending.promise)
     vi.mocked(api.listAdminTags).mockImplementation(async (id) => (id === 'one' ? [tag] : [second]))
@@ -296,6 +322,7 @@ it.each(['target', 'session', 'offline', 'role loss'])(
       fireEvent.focus(window)
       expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
     }
+    expect(confirm).toHaveBeenCalledTimes(boundary === 'target' ? 1 : 0)
 
     const reads = vi.mocked(api.listAdminTags).mock.calls.length
     await act(async () => pending.resolve(renamed))

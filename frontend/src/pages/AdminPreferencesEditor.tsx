@@ -10,6 +10,7 @@ import {
   type Tag,
 } from '../api'
 import ui from '../components/ui.module.css'
+import { AdminDraftGuard } from './AdminAccountSelection'
 import { useAdminScope } from './adminAccess'
 import {
   PreferenceToggle,
@@ -303,6 +304,7 @@ function PreferencesForm({
 
   return (
     <form aria-labelledby={heading} method="post" onSubmit={submit} noValidate>
+      <AdminDraftGuard dirty={changed} />
       <fieldset disabled={busy}>
         <Section
           title="Тренировка"

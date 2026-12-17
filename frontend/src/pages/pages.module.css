@@ -175,6 +175,13 @@
 .dictionaryPage {
   flex: none;
 }
+@media (max-width: 719px) and (min-height: 22rem) {
+  .dictionaryEditor {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: var(--word-editor-visible-height, none);
+  }
+}
 .dictionaryControls {
   flex: none;
   position: sticky;
@@ -193,6 +200,32 @@
 }
 .filterDisclosure {
   min-width: 0;
+}
+.activeWordFilters,
+.saveNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activeWordFilters {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.activeWordFilters button {
+  max-width: 100%;
+  min-height: 2rem;
+  padding: 0.18rem 0.55rem;
+  font-size: inherit;
+}
+.saveNotice {
+  justify-content: space-between;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--success);
+  border-radius: var(--radius);
+  background: var(--success-bg);
 }
 .disclosureSummary,
 .actionSummary {
@@ -407,8 +440,32 @@
 }
 
 .wordTranslations {
+  display: flex;
+  flex-wrap: wrap;
   margin-block: 0.1rem 0.25rem;
+  column-gap: 0.5rem;
   line-height: 1.4;
+}
+
+.wordTranslation,
+.primaryTranslation {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wordTranslation {
+  color: var(--text-muted);
+}
+
+.primaryTranslation {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
+.wordTranslations button {
+  flex: none;
 }
 
 .wordHead {
@@ -676,6 +733,14 @@ legend.settingLabel {
   width: 1.15rem;
   height: 1.15rem;
   flex: none;
+}
+
+.settingsChoice {
+  composes: choice;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  overflow-wrap: anywhere;
 }
 
 .difficultyPanel {

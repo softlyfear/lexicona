@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type Tag } from '../api'
 import ui from '../components/ui.module.css'
 import { normalizeTagName } from '../words'
-import { AdminAccountSelection } from './AdminAccountSelection'
+import { AdminAccountSelection, AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { AdminTagMembershipPanel } from './AdminTagMembershipPanel'
 import { adminReadOptions, useAdminScope } from './adminAccess'
@@ -36,10 +36,16 @@ function AccountTags({ account }: { account: AdminUser }) {
   const editorHeadingId = useId()
   const locked = useRef(false)
   const [editor, setEditor] = useState<Editor>()
+  const [nameDraft, setNameDraft] = useState('')
   const [membershipId, setMembershipId] = useState<string>()
   const [pending, setPending] = useState(false)
   const [errorText, setErrorText] = useState('')
   const [notice, setNotice] = useState('')
+  const dirty = Boolean(
+    editor &&
+    editor.kind !== 'delete' &&
+    nameDraft !== (editor.kind === 'rename' ? editor.snapshot.name : ''),
+  )
 
   useLayoutEffect(() => {
     if (editor) editorHeading.current?.focus()
@@ -48,11 +54,13 @@ function AccountTags({ account }: { account: AdminUser }) {
   function open(next: Editor) {
     setErrorText('')
     setNotice('')
+    setNameDraft(next.kind === 'rename' ? next.snapshot.name : '')
     setEditor(next)
   }
 
   function close() {
     setErrorText('')
+    setNameDraft('')
     setEditor(undefined)
     listHeading.current?.focus()
   }
@@ -65,8 +73,7 @@ function AccountTags({ account }: { account: AdminUser }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editor || locked.current || !scope.current()) return
-    const raw = new FormData(event.currentTarget).get('name')
-    const name = typeof raw === 'string' ? normalizeTagName(raw) : ''
+    const name = normalizeTagName(nameDraft)
     if (editor.kind !== 'delete' && (!name || Array.from(name).length > 80)) {
       setErrorText('Имя тега должно содержать от 1 до 80 символов.')
       return
@@ -121,6 +128,7 @@ function AccountTags({ account }: { account: AdminUser }) {
 
   return (
     <>
+      <AdminDraftGuard dirty={dirty} />
       <h2 ref={listHeading} tabIndex={-1}>
         Теги · {account.login}
       </h2>
@@ -181,7 +189,8 @@ function AccountTags({ account }: { account: AdminUser }) {
                 className={ui.input}
                 name="name"
                 required
-                defaultValue={editor.kind === 'rename' ? editor.snapshot.name : ''}
+                value={nameDraft}
+                onChange={(event) => setNameDraft(event.target.value)}
                 disabled={pending}
               />
             </label>

@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import { ApiError, api, errorMessage, type Difficulty, type Session, type User } from '../api'
+import { InstallSettings } from '../components/InstallSettings'
 import ui from '../components/ui.module.css'
 import {
   browserVoiceKey,
@@ -57,6 +58,42 @@ interface OfflineSetting {
 }
 
 export function SettingsPage({ user, offline }: { user: User; offline?: OfflineSetting }) {
+  return (
+    <section className={css.stack}>
+      <h1 className={css.title}>Настройки</h1>
+      <section className={`${ui.card} ${css.stack}`} aria-labelledby="learning-settings-heading">
+        <h2 id="learning-settings-heading">Обучение</h2>
+        <DifficultyControl user={user} />
+        <TrainingFlagControl
+          user={user}
+          field="training_auto_advance"
+          label="Автоматически переходить после верного ответа"
+          pendingLabel="Сохраняем автоматический переход…"
+        />
+        <TrainingFlagControl
+          user={user}
+          field="training_auto_check"
+          label="Автоматически проверять ввод после паузы"
+          pendingLabel="Сохраняем автопроверку…"
+        />
+        <TrainingFlagControl
+          user={user}
+          field="training_auto_mark_learned"
+          label="Автоматически отмечать слова выученными при 100%"
+          pendingLabel="Сохраняем автоматическую отметку…"
+        />
+      </section>
+      <SpeechSettings />
+      <section className={`${ui.card} ${css.stack}`} aria-labelledby="device-settings-heading">
+        <h2 id="device-settings-heading">На устройстве</h2>
+        {offline && <OfflineControl offline={offline} />}
+        <InstallSettings />
+      </section>
+    </section>
+  )
+}
+
+function DifficultyControl({ user }: { user: User }) {
   const [difficultyError, setDifficultyError] = useState('')
   const locked = useRef(false)
 
@@ -102,116 +139,90 @@ export function SettingsPage({ user, offline }: { user: User; offline?: OfflineS
   }
 
   return (
-    <section className={css.stack}>
-      <h1 className={css.title}>Настройки</h1>
-      <div className={`${ui.card} ${css.difficultyPanel}`}>
-        <div className={css.difficultyControl}>
-          <label className={ui.field}>
-            <span className={ui.label}>Сложность</span>
-            <select
-              className={ui.input}
-              value={user.difficulty}
-              disabled={busy}
-              onChange={(event) => updateDifficulty(event.target.value as Difficulty)}
-            >
-              {LEVELS.map((level) => (
-                <option key={level.value} value={level.value}>
-                  {level.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {busy && <p role="status">Сохраняем сложность…</p>}
-          <p className={ui.muted}>
-            Сложность применяется к новым занятиям. Текущее занятие сохраняет прежние настройки.
-          </p>
-          {difficultyError && (
-            <p className={ui.error} role="alert">
-              {difficultyError}
-            </p>
-          )}
-        </div>
-        <table className={css.ratesTable}>
-          <caption>Прогресс для уровня «{savedLevel.label}»</caption>
-          <thead>
-            <tr>
-              <th scope="col">Упражнение</th>
-              <th scope="col">Верно</th>
-              <th scope="col">Ошибка</th>
-            </tr>
-          </thead>
-          <tbody>
-            {levelRates(savedLevel.choice, savedLevel.typed).map(([kind, gain, loss]) => (
-              <tr key={kind}>
-                <th scope="row">{kind}</th>
-                <td>+{gain}%</td>
-                <td>−{loss}%</td>
-              </tr>
+    <div className={css.difficultyPanel}>
+      <div className={css.difficultyControl}>
+        <label className={ui.field}>
+          <span className={ui.label}>Сложность</span>
+          <select
+            className={ui.input}
+            value={user.difficulty}
+            disabled={busy}
+            onChange={(event) => updateDifficulty(event.target.value as Difficulty)}
+          >
+            {LEVELS.map((level) => (
+              <option key={level.value} value={level.value}>
+                {level.label}
+              </option>
             ))}
-          </tbody>
-        </table>
+          </select>
+        </label>
+        {busy && <p role="status">Сохраняем сложность…</p>}
+        <p className={ui.muted}>
+          Сложность применяется к новым занятиям. Текущее занятие сохраняет прежние настройки.
+        </p>
+        {difficultyError && (
+          <p className={ui.error} role="alert">
+            {difficultyError}
+          </p>
+        )}
       </div>
-      <SpeechSettings
-        trainingControls={
-          <>
-            <TrainingFlagControl
-              user={user}
-              field="training_auto_advance"
-              label="Автоматически переходить после верного ответа"
-              pendingLabel="Сохраняем автоматический переход…"
-            />
-            <TrainingFlagControl
-              user={user}
-              field="training_auto_check"
-              label="Автоматически проверять ввод после паузы"
-              pendingLabel="Сохраняем автопроверку…"
-            />
-            <TrainingFlagControl
-              user={user}
-              field="training_auto_mark_learned"
-              label="Автоматически отмечать слова выученными при 100%"
-              pendingLabel="Сохраняем автоматическую отметку…"
-            />
-          </>
-        }
-      />
-      {offline && (
-        <div className={`${ui.card} ${css.stack}`}>
-          <label className={css.choice}>
-            <input
-              type="checkbox"
-              checked={offline.optedIn}
-              disabled={!offline.supported}
-              aria-describedby="offline-description"
-              onChange={(event) => offline.changeOptIn(event.target.checked)}
-            />
-            Офлайн-режим
-          </label>
-          <div id="offline-description" className={`${ui.muted} ${css.offlineCopy}`}>
-            <p>Оставайтесь в сети до сообщения «Готово к офлайну».</p>
-            <p>Без сети доступны упражнения, карточки, слова для повторения и локальные голоса.</p>
-            <p>Ответы проверяются после подключения.</p>
-          </div>
-          {!offline.supported && (
-            <p className={ui.muted}>Офлайн-режим недоступен в этом браузере.</p>
-          )}
-          {offline.settingError && (
-            <p className={ui.error} role="alert">
-              {offline.settingError}
-            </p>
-          )}
-          <div className={css.offlineCopy} role="status">
-            {offline.ready && (
-              <p className={css.offlineReady}>
-                <span aria-hidden="true">✓</span> <span>Готово к офлайну</span>
-              </p>
-            )}
-            {offline.message && <p className={ui.muted}>{offline.message}</p>}
-          </div>
-          {offline.supported && offline.optedIn && <OfflineVoiceStatus />}
-        </div>
+      <table className={css.ratesTable}>
+        <caption>Прогресс для уровня «{savedLevel.label}»</caption>
+        <thead>
+          <tr>
+            <th scope="col">Упражнение</th>
+            <th scope="col">Верно</th>
+            <th scope="col">Ошибка</th>
+          </tr>
+        </thead>
+        <tbody>
+          {levelRates(savedLevel.choice, savedLevel.typed).map(([kind, gain, loss]) => (
+            <tr key={kind}>
+              <th scope="row">{kind}</th>
+              <td>+{gain}%</td>
+              <td>−{loss}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function OfflineControl({ offline }: { offline: OfflineSetting }) {
+  return (
+    <div className={css.stack}>
+      <label className={css.settingsChoice}>
+        <input
+          type="checkbox"
+          checked={offline.optedIn}
+          disabled={!offline.supported}
+          aria-describedby="offline-description"
+          onChange={(event) => offline.changeOptIn(event.target.checked)}
+        />
+        Офлайн-режим
+      </label>
+      <div id="offline-description" className={`${ui.muted} ${css.offlineCopy}`}>
+        <p>Оставайтесь в сети до сообщения «Готово к офлайну».</p>
+        <p>Без сети доступны упражнения, карточки, слова для повторения и локальные голоса.</p>
+        <p>Ответы проверяются после подключения.</p>
+      </div>
+      {!offline.supported && <p className={ui.muted}>Офлайн-режим недоступен в этом браузере.</p>}
+      {offline.settingError && (
+        <p className={ui.error} role="alert">
+          {offline.settingError}
+        </p>
       )}
-    </section>
+      <div className={css.offlineCopy} role="status">
+        {offline.ready && (
+          <p className={css.offlineReady}>
+            <span aria-hidden="true">✓</span> <span>Готово к офлайну</span>
+          </p>
+        )}
+        {offline.message && <p className={ui.muted}>{offline.message}</p>}
+      </div>
+      {offline.supported && offline.optedIn && <OfflineVoiceStatus />}
+    </div>
   )
 }
 
@@ -278,7 +289,7 @@ function TrainingFlagControl({
 
   return (
     <div className={css.stack}>
-      <label className={css.choice}>
+      <label className={css.settingsChoice}>
         <input
           type="checkbox"
           checked={enabled}
@@ -348,7 +359,7 @@ function AutoCheckDelay({
   )
 }
 
-function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
+function SpeechSettings() {
   const {
     preferences,
     voices,
@@ -543,7 +554,7 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
   }
 
   return (
-    <section className={`${ui.card} ${css.form}`} aria-labelledby="speech-heading">
+    <section className={`${ui.card} ${css.stack}`} aria-labelledby="speech-heading">
       <h2 id="speech-heading">Озвучивание</h2>
       {serverState === 'loading' && (
         <p id="speech-server-status" role="status">
@@ -596,7 +607,7 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
         </label>
         <fieldset className={css.choices}>
           <legend className={css.settingLabel}>Какие языки озвучивать</legend>
-          <label className={css.choice}>
+          <label className={css.settingsChoice}>
             <input
               type="checkbox"
               checked={preferences.speakEn}
@@ -604,7 +615,7 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
             />
             Английский
           </label>
-          <label className={css.choice}>
+          <label className={css.settingsChoice}>
             <input
               type="checkbox"
               checked={preferences.speakRu}
@@ -614,7 +625,7 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
           </label>
         </fieldset>
         <p className={ui.muted}>Снятый язык не озвучивается в словаре и на тренировке.</p>
-        <label className={css.choice}>
+        <label className={css.settingsChoice}>
           <input
             type="checkbox"
             checked={preferences.autoPrompt}
@@ -622,7 +633,6 @@ function SpeechSettings({ trainingControls }: { trainingControls: ReactNode }) {
           />{' '}
           Автоматически озвучивать задание
         </label>
-        {trainingControls}
         {status && <p role="status">{status}</p>}
       </div>
     </section>

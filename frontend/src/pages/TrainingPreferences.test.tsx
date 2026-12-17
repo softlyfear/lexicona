@@ -165,6 +165,8 @@ describe('сохранённые настройки тренировки', () =>
   it('сохраняет новый выбор и убирает удалённый тег', async () => {
     const user = userEvent.setup()
     renderPage({ ...base, tag_ids: ['gone', 'a'] })
+    expect(await screen.findByText('Теги: Дом')).toBeVisible()
+    await user.click(screen.getByText('Фильтры слов (1)'))
     expect(await screen.findByRole('checkbox', { name: 'Дом' })).toBeChecked()
     await waitFor(() =>
       expect(api.updateSettings).toHaveBeenCalledWith({ training: { ...base, tag_ids: ['a'] } }),

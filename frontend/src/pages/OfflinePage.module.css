@@ -21,6 +21,11 @@
   margin-bottom: 0.5rem;
 }
 
+.page .savedNotice {
+  margin-bottom: 0.4rem;
+  color: var(--text-muted);
+}
+
 .header,
 .actions,
 .cardActions {

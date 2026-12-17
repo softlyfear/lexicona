@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, type Session } from '../api'
 import { Layout } from '../components/Layout'
+import { listenForInstall } from '../install'
 import {
   forgetSession,
   loginSession,
@@ -65,6 +66,34 @@ function renderAccount() {
   )
 }
 
+function renderNavigation() {
+  const offline = {
+    supported: true,
+    optedIn: false,
+    ready: false,
+    message: '',
+    settingError: '',
+    changeOptIn: vi.fn(),
+  }
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route element={<Layout user={initial.user} />}>
+            <Route index element={<p>Словарь</p>} />
+            <Route path="account" element={<Account />} />
+            <Route
+              path="settings"
+              element={<SettingsPage user={initial.user} offline={offline} />}
+            />
+            <Route path="training" element={<h1>Тренировка</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
 function fill(current: string, next: string, confirm: string) {
   fireEvent.change(screen.getByLabelText('Текущий пароль'), { target: { value: current } })
   fireEvent.change(screen.getByLabelText('Новый пароль'), { target: { value: next } })
@@ -102,12 +131,6 @@ describe('профиль и смена пароля', () => {
     const toggle = screen.getByRole('checkbox', {
       name: 'Автоматически переходить после верного ответа',
     })
-    const promptToggle = screen.getByRole('checkbox', { name: 'Автоматически озвучивать задание' })
-    const speechBlock = promptToggle.closest('label')!.parentElement!
-    expect(speechBlock).toContainElement(toggle)
-    expect(
-      promptToggle.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
     expect(toggle).not.toBeChecked()
     toggle.focus()
     await user.keyboard(' ')
@@ -127,7 +150,7 @@ describe('профиль и смена пароля', () => {
     ).toBeChecked()
   })
 
-  it('places the offline toggle below training controls and describes the available features', async () => {
+  it('groups learning, speech and device controls in order and describes offline availability', async () => {
     const changeOptIn = vi.fn()
     const offline = {
       supported: true,
@@ -142,9 +165,26 @@ describe('профиль и смена пароля', () => {
         <SettingsPage user={initial.user} offline={{ ...offline, optedIn: ready, ready }} />
       </QueryClientProvider>
     )
-    const { container, rerender } = render(settings(false))
-    const toggle = screen.getByRole('checkbox', { name: 'Офлайн-режим' })
-    expect(container.firstElementChild?.lastElementChild).toContainElement(toggle)
+    const { rerender } = render(settings(false))
+    expect(screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)).toEqual([
+      'Обучение',
+      'Озвучивание',
+      'На устройстве',
+    ])
+    const learning = within(screen.getByRole('region', { name: 'Обучение' }))
+    const speech = within(screen.getByRole('region', { name: 'Озвучивание' }))
+    const device = within(screen.getByRole('region', { name: 'На устройстве' }))
+    expect(learning.getByRole('combobox', { name: 'Сложность' })).toBeVisible()
+    expect(learning.getAllByRole('checkbox')).toEqual(
+      [
+        'Автоматически переходить после верного ответа',
+        'Автоматически проверять ввод после паузы',
+        'Автоматически отмечать слова выученными при 100%',
+      ].map((name) => learning.getByRole('checkbox', { name })),
+    )
+    expect(speech.getAllByRole('checkbox')).toHaveLength(3)
+    expect(speech.getByRole('checkbox', { name: 'Автоматически озвучивать задание' })).toBeVisible()
+    const toggle = device.getByRole('checkbox', { name: 'Офлайн-режим' })
     expect(toggle).toHaveAccessibleDescription(
       'Оставайтесь в сети до сообщения «Готово к офлайну». Без сети доступны упражнения, карточки, слова для повторения и локальные голоса. Ответы проверяются после подключения.',
     )
@@ -174,10 +214,6 @@ describe('профиль и смена пароля', () => {
     expect(
       autoAdvance.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
-    expect(
-      screen.getByRole('checkbox', { name: 'Автоматически озвучивать задание' }).closest('label')!
-        .parentElement,
-    ).toContainElement(toggle)
     await user.click(toggle)
     expect(update).toHaveBeenCalledExactlyOnceWith({ training_auto_check: true })
     await waitFor(() => expect(toggle).toBeChecked())
@@ -404,19 +440,7 @@ describe('профиль и смена пароля', () => {
 
   it('логин в шапке — ссылка на профиль, сложность показывает сохранённые значения', async () => {
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/']}>
-          <Routes>
-            <Route element={<Layout user={initial.user} />}>
-              <Route index element={<p>Словарь</p>} />
-              <Route path="account" element={<Account />} />
-              <Route path="settings" element={<Settings />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    renderNavigation()
     const link = screen.getByRole('link', { name: 'alice' })
     expect(link).toHaveAttribute('href', '/account')
     await user.click(link)
@@ -431,6 +455,50 @@ describe('профиль и смена пароля', () => {
     expect(screen.getByRole('table', { name: 'Прогресс для уровня «Средне»' })).toHaveTextContent(
       'выбор+4%−4%',
     )
+  })
+
+  it('offers installation in device settings instead of the account when a prompt is available', async () => {
+    const stop = listenForInstall()
+    try {
+      const prompt = vi.fn().mockResolvedValue({ outcome: 'dismissed' })
+      window.dispatchEvent(Object.assign(new Event('beforeinstallprompt'), { prompt }))
+      const user = userEvent.setup()
+      renderNavigation()
+      await user.click(screen.getByRole('link', { name: 'alice' }))
+      expect(screen.queryByRole('button', { name: 'Установить' })).not.toBeInTheDocument()
+      await user.click(screen.getByRole('link', { name: 'Настройки' }))
+      const device = within(screen.getByRole('region', { name: 'На устройстве' }))
+      expect(device.getByRole('checkbox', { name: 'Офлайн-режим' })).toBeVisible()
+      const install = device.getByRole('button', { name: 'Установить' })
+      install.focus()
+      await user.keyboard('{Enter}')
+      expect(prompt).toHaveBeenCalledOnce()
+      expect(device.queryByRole('button', { name: 'Установить' })).not.toBeInTheDocument()
+    } finally {
+      stop()
+    }
+  })
+
+  it('uses the visible desktop or mobile training label without replacing the focused link', async () => {
+    const media = Object.assign(new EventTarget(), { matches: true })
+    vi.stubGlobal('matchMedia', (query: string) =>
+      query === '(min-width: 720px)' ? media : { matches: false },
+    )
+    const user = userEvent.setup()
+    renderNavigation()
+    const desktopLink = screen.getByRole('link', { name: 'Тренировка' })
+    expect(desktopLink).toHaveTextContent('Тренировка')
+    desktopLink.focus()
+    act(() => {
+      media.matches = false
+      media.dispatchEvent(new Event('change'))
+    })
+    const mobileLink = screen.getByRole('link', { name: 'Практика' })
+    expect(mobileLink).toHaveTextContent('Практика')
+    expect(mobileLink).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('heading', { name: 'Тренировка' })).toBeVisible()
+    expect(mobileLink).toHaveAttribute('aria-current', 'page')
   })
 
   it('проверяет длину Unicode и подтверждение, не отправляя невалидные данные', async () => {

@@ -41,7 +41,6 @@ export function SoundsPage() {
     speak(phoneme.speech, 'en', { force: true, locale, source: 'browser-accent' })
   }
 
-  const accentName = locale === 'en-GB' ? 'британский' : 'американский'
   return (
     <div className={css.page}>
       <header className={css.header}>
@@ -72,7 +71,7 @@ export function SoundsPage() {
               <SoundCard
                 key={phoneme.id}
                 phoneme={phoneme}
-                accentName={accentName}
+                locale={locale}
                 playing={busy && playingId === phoneme.id}
                 onPlay={() => play(phoneme)}
               />
@@ -86,31 +85,37 @@ export function SoundsPage() {
 
 function SoundCard({
   phoneme,
-  accentName,
+  locale,
   playing,
   onPlay,
 }: {
   phoneme: Phoneme
-  accentName: string
+  locale: EnglishAccentLocale
   playing: boolean
   onPlay: () => void
 }) {
+  const { id, symbol, speech, before, after } = phoneme
+  const accentName = locale === 'en-GB' ? 'британский' : 'американский'
+  const exampleId = `sound-example-${id}`
+  const target = speech.slice(before.length, speech.length - after.length)
+
   return (
     <li>
       <button
         type="button"
         className={css.card}
-        aria-label={`Прослушать /${phoneme.symbol}/, ${accentName} акцент`}
+        aria-label={`Прослушать /${symbol}/, ${accentName} акцент`}
+        aria-describedby={exampleId}
         data-playing={playing ? 'true' : undefined}
         onClick={onPlay}
       >
-        <span className={css.phoneme} lang="en">
-          {phoneme.symbol}
+        <span className={css.phoneme} lang={locale}>
+          {symbol}
         </span>
-        <span className={css.word} lang="en">
-          {phoneme.before}
-          <span className={css.hit}>{phoneme.symbol}</span>
-          {phoneme.after}
+        <span className={css.word} id={exampleId} lang={locale}>
+          {before}
+          <span className={css.hit}>{target}</span>
+          {after}
         </span>
       </button>
     </li>

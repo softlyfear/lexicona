@@ -100,8 +100,8 @@ describe('помощь и пропуск', () => {
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
     expect(api.revealAnswer).toHaveBeenCalledWith('i1')
     expect(await screen.findByRole('status')).toHaveTextContent('С помощью (0) · прогресс 30%')
-    expect(screen.queryByText('Ответ: b')).not.toBeInTheDocument()
-    if (mode === 'input') expect(screen.getByRole('textbox')).toHaveValue('b')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: b')
+    if (mode === 'input') expect(screen.getByRole('textbox')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Пропустить' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     expect(await screen.findByText('second')).toBeInTheDocument()
@@ -213,7 +213,8 @@ describe('помощь и пропуск', () => {
     expect(input).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
     expect(await screen.findByRole('status')).toHaveTextContent('С помощью')
-    expect(input).toHaveValue('cat')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: cat')
+    expect(input).toHaveValue('ca')
   })
 
   it('после сетевой ошибки пропуска сохраняет ввод и позволяет повторить', async () => {

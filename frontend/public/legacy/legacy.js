@@ -71,8 +71,7 @@
         else if (path === '/words' && method === 'POST' && code === 422)
           status.textContent = 'Проверьте слово и переводы: до 10 разных переводов по 200 символов.'
         else if (detail === 'session_finished' && session) {
-          goHome()
-          status.textContent = 'Тренировка уже завершена.'
+          goHome('Тренировка уже завершена.')
         } else status.textContent = 'Не удалось выполнить запрос. Попробуйте ещё раз.'
       }
     }
@@ -90,6 +89,7 @@
     node('word-count').textContent = ''
     clearWordEditor()
     wordNotice('')
+    trainingNotice('')
     clearExercise()
     node('retry').hidden = true
     node('login').hidden = false
@@ -206,11 +206,19 @@
     )
   }
 
-  function goHome() {
+  function trainingNotice(message) {
+    var notice = node('training-notice')
+    notice.hidden = !message
+    notice.textContent = message
+  }
+
+  function goHome(message) {
     session = null
     clearExercise()
     node('training').hidden = true
     node('home').hidden = false
+    trainingNotice(message || '')
+    if (message) node('training-notice').focus()
     loadWords()
   }
 
@@ -230,6 +238,7 @@
     prompt.focus()
     node('skip').hidden = false
     node('next').hidden = true
+    node('finish').hidden = false
     node('typed').hidden = session.mode !== 'input'
     for (var i = 0; i < item.options.length; i++) addOption(item.options[i], i)
   }
@@ -264,20 +273,26 @@
       node('typed').hidden = true
       node('skip').hidden = true
       node('next').hidden = false
-      node('next').textContent =
-        position + 1 < session.items.length ? 'Далее' : 'Завершить тренировку'
+      var last = position + 1 === session.items.length
+      node('finish').hidden = last
+      node('next').textContent = last ? 'Завершить тренировку' : 'Далее'
       node('next').focus()
     })
   }
 
   function finish() {
-    if (!session) return
+    if (!session || busy) return
+    var id = session.id
     request(
       'POST',
-      '/training/sessions/' + encodeURIComponent(session.id) + '/finish',
+      '/training/sessions/' + encodeURIComponent(id) + '/finish',
       null,
       200,
-      goHome
+      function (result) {
+        if (result && result.id === id && result.status === 'finished')
+          goHome('Тренировка завершена.')
+        else status.textContent = 'Не удалось подтвердить завершение. Попробуйте ещё раз.'
+      }
     )
   }
 
@@ -324,6 +339,8 @@
   }
   node('start').onsubmit = function (event) {
     event.preventDefault()
+    if (busy) return
+    trainingNotice('')
     var exercise = node('exercise').value.split(':')
     request(
       'POST',
@@ -355,7 +372,11 @@
       showItem()
     }
   }
-  node('finish').onclick = finish
+  node('finish').onclick = function () {
+    if (busy || !session || node('finish').hidden) return
+    if (window.confirm('Завершить тренировку досрочно? Оставшиеся задания останутся без ответа.'))
+      finish()
+  }
   window.addEventListener('pageshow', function (event) {
     if (event.persisted) window.location.reload()
   })

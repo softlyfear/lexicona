@@ -57,10 +57,18 @@ describe('фильтры тренировки', () => {
     const size = screen.getByRole('textbox', { name: 'Своё число слов' })
     await user.clear(size)
     await user.click(screen.getByLabelText('Все подходящие слова'))
+    const filterLabel = screen.getByText('Фильтры слов (0)')
+    expect(screen.getByLabelText('Прогресс от, %')).not.toBeVisible()
+    await user.click(filterLabel)
     await user.click(await screen.findByLabelText('Дом'))
     await user.click(screen.getByLabelText('Работа'))
     await user.type(screen.getByLabelText('Прогресс от, %'), '100')
     await user.type(screen.getByLabelText('Прогресс до, %'), '100')
+    await user.click(filterLabel)
+    expect(filterLabel).toHaveTextContent('Фильтры слов (2)')
+    expect(screen.getByText('Теги: Дом, Работа · Прогресс от 100% до 100%')).toBeVisible()
+    expect(screen.getByLabelText('Прогресс от, %')).not.toBeVisible()
+    expect(screen.getByText('Слов:')).toHaveTextContent('10')
     expect(screen.queryByText(/в случайном порядке\.$/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     expect(api.startTraining).toHaveBeenCalledWith(
@@ -85,6 +93,7 @@ describe('фильтры тренировки', () => {
     async (value) => {
       const user = userEvent.setup()
       renderPage()
+      await user.click(screen.getByText('Фильтры слов (0)'))
       await user.type(screen.getByLabelText('Прогресс от, %'), value)
       expect(screen.getByRole('button', { name: 'Начать' })).toBeDisabled()
       expect(screen.getByLabelText('Прогресс от, %')).toHaveAttribute('aria-invalid', 'true')
@@ -96,6 +105,7 @@ describe('фильтры тренировки', () => {
     vi.mocked(api.startTraining).mockRejectedValue(new ApiError(409, 'no_matching_words'))
     const user = userEvent.setup()
     renderPage()
+    await user.click(screen.getByText('Фильтры слов (0)'))
     await user.click(await screen.findByLabelText('Дом'))
     const min = screen.getByLabelText('Прогресс от, %')
     const max = screen.getByLabelText('Прогресс до, %')
@@ -134,6 +144,7 @@ describe('фильтры тренировки', () => {
     await user.clear(size)
     await user.type(size, '0')
     await user.click(screen.getByLabelText('Все подходящие слова'))
+    await user.click(screen.getByText('Фильтры слов (0)'))
     const max = screen.getByLabelText('Прогресс до, %')
     await user.type(max, '9007199254740992')
     expect(max).toHaveAttribute('aria-invalid', 'true')
@@ -156,6 +167,7 @@ describe('фильтры тренировки', () => {
   it('передаёт выбранный порядок слов без поясняющего текста', async () => {
     const user = userEvent.setup()
     renderPage()
+    await user.click(screen.getByText('Фильтры слов (0)'))
     await user.selectOptions(
       screen.getByLabelText('Сначала показывать'),
       'С наименьшим процентом выученности',
@@ -187,6 +199,7 @@ describe('фильтры тренировки', () => {
   it('включает выученные слова в ту же выборку и выключает их вместе с фильтрами', async () => {
     const user = userEvent.setup()
     renderPage()
+    await user.click(screen.getByText('Фильтры слов (0)'))
     const learned = screen.getByRole('button', { name: 'Выученные' })
     expect(learned).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('button', { name: 'Перемешать' })).toHaveAttribute(
@@ -214,6 +227,7 @@ describe('фильтры тренировки', () => {
     vi.mocked(api.listTags).mockRejectedValue(new TypeError('offline'))
     const user = userEvent.setup()
     renderPage()
+    await user.click(screen.getByText('Фильтры слов (0)'))
     expect(await screen.findByRole('alert')).toHaveTextContent('можно начать без них')
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     expect(api.startTraining).toHaveBeenCalledWith(
@@ -236,6 +250,7 @@ describe('фильтры тренировки', () => {
     )
     const user = userEvent.setup()
     renderPage()
+    await user.click(screen.getByText('Фильтры слов (0)'))
     await user.click(await screen.findByLabelText('Дом'))
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await waitFor(() => expect(screen.getByLabelText('Дом')).toBeDisabled())

@@ -139,6 +139,7 @@ describe('сопоставление пар', () => {
       })
     renderPage()
     const translations = await start(user)
+    const translationGroup = screen.getByRole('group', { name: 'Русские переводы' })
     expect(api.startTraining).toHaveBeenCalledWith(
       'en_ru',
       10,
@@ -158,6 +159,7 @@ describe('сопоставление пар', () => {
     expect(api.answer).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'cat' }))
+    expect(translationGroup).toHaveAccessibleDescription(/^Выбрано:\s*cat$/)
     await user.click(translations.getByRole('button', { name: 'собака' }))
     expect(api.answer).toHaveBeenCalledWith('cat', 1)
     expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4) · прогресс 46%')
@@ -167,6 +169,8 @@ describe('сопоставление пар', () => {
     expect(speak).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'cat' })).toHaveClass(css.wrong)
     expect(screen.getByRole('button', { name: 'cat' })).not.toHaveClass(css.selected)
+    expect(translationGroup).toHaveAccessibleDescription(/^Выбрано:\s*cat$/)
+    expect(translationGroup.parentElement?.previousElementSibling).toHaveTextContent('Выбрано: cat')
 
     await user.click(translations.getByRole('button', { name: 'кот' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Верно (0) · прогресс 46%')
@@ -181,6 +185,7 @@ describe('сопоставление пар', () => {
     expect(api.answer).toHaveBeenCalledTimes(2)
 
     await user.click(screen.getByRole('button', { name: 'dog' }))
+    expect(translationGroup).toHaveAccessibleDescription(/^Выбрано:\s*dog$/)
     await user.click(translations.getByRole('button', { name: 'собака' }))
     await user.click(await screen.findByRole('button', { name: 'Завершить занятие' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
