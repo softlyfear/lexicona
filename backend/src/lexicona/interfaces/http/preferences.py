@@ -35,6 +35,7 @@ PREFERENCE_FIELDS = frozenset(
         "training_auto_advance",
         "training_auto_check",
         "training_auto_check_seconds",
+        "training_auto_mark_learned",
     }
 )
 
@@ -158,6 +159,7 @@ class AccountPreferences(BaseModel):
     training_auto_advance: StrictBool = False
     training_auto_check: StrictBool = False
     training_auto_check_seconds: AutoCheckSeconds = _DEFAULT_AUTO_CHECK_SECONDS
+    training_auto_mark_learned: StrictBool = False
 
 
 class PreferenceChanges(AccountPreferences):
@@ -210,6 +212,7 @@ def public_preferences(raw: object) -> AccountPreferences:
             and _MIN_AUTO_CHECK_SECONDS <= auto_check_seconds <= _MAX_AUTO_CHECK_SECONDS
             else _DEFAULT_AUTO_CHECK_SECONDS
         ),
+        training_auto_mark_learned=document.get("training_auto_mark_learned") is True,
     )
 
 

@@ -49,8 +49,10 @@ either way.
 ## Product invariants
 
 - Word progress is a nonnegative integer capped at 100, not CEFR or a probability.
-  Reaching 100 does not remove or exclude a word. Deltas in `progress.py` depend
-  on difficulty, captured at session start; passive listening only adds progress.
+  Reaching 100 only marks a word learned when the user has enabled that setting.
+  It does not delete the word or set the separate exclusion flag. Deltas in
+  `progress.py` depend on difficulty, captured at session start; passive listening
+  only adds progress.
 - Only the server judges correctness; it withholds the right answer until
   submission. Repeated/concurrent answers cannot credit one item twice.
   Corrections after the first choice/matching/input error use delta zero with

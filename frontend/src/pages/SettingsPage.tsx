@@ -166,6 +166,12 @@ export function SettingsPage({ user, offline }: { user: User; offline?: OfflineS
               label="Автоматически проверять ввод после паузы"
               pendingLabel="Сохраняем автопроверку…"
             />
+            <TrainingFlagControl
+              user={user}
+              field="training_auto_mark_learned"
+              label="Автоматически отмечать слова выученными при 100%"
+              pendingLabel="Сохраняем автоматическую отметку…"
+            />
           </>
         }
       />
@@ -239,7 +245,7 @@ function TrainingFlagControl({
   pendingLabel,
 }: {
   user: User
-  field: 'training_auto_advance' | 'training_auto_check'
+  field: 'training_auto_advance' | 'training_auto_check' | 'training_auto_mark_learned'
   label: string
   pendingLabel: string
 }) {
@@ -308,7 +314,7 @@ function AutoCheckDelay({
   const changed = seconds !== saved
   return (
     <form
-      className={css.trainingActions}
+      className={`${css.trainingActions} ${css.autoCheckDelay}`}
       onSubmit={(event) => {
         event.preventDefault()
         if (

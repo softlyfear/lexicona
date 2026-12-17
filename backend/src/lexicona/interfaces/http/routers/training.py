@@ -35,6 +35,7 @@ from lexicona.infrastructure.models import (
     Tag,
     TrainingItem,
     TrainingSession,
+    User,
     Word,
     WordProgress,
     WordTag,
@@ -1454,6 +1455,7 @@ async def answer_item(
                     WordProgress.success_streak,
                     WordProgress.review_count,
                     WordProgress.lapse_count,
+                    Word.progress,
                 )
                 .join(WordProgress, WordProgress.word_id == Word.id)
                 .where(
@@ -1507,16 +1509,21 @@ async def answer_item(
             ]
             if not item.session.include_learned:
                 progress_filters.append(Word.is_learned.is_(False))
-            applied = await db.execute(
-                update(Word)
-                .where(*progress_filters)
-                .values(
-                    progress=func.min(
-                        progress.MAX_PROGRESS,
-                        func.max(progress.MIN_PROGRESS, Word.progress + change),
-                    )
-                )
+            updated_progress = func.min(
+                progress.MAX_PROGRESS, func.max(progress.MIN_PROGRESS, Word.progress + change)
             )
+            word_update = update(Word).where(*progress_filters).values(progress=updated_progress)
+            if (
+                not state.is_learned
+                and state.progress < progress.MAX_PROGRESS <= state.progress + change
+            ):
+                # Read under the write lock, not from the earlier authentication snapshot.
+                preferences = await db.scalar(
+                    select(User.preferences).where(User.id == auth.user.id)
+                )
+                if public_preferences(preferences).training_auto_mark_learned:
+                    word_update = word_update.values(is_learned=True)
+            applied = await db.execute(word_update)
             if applied.rowcount != 1:  # type: ignore[attr-defined]
                 await db.rollback()
                 raise HTTPException(status.HTTP_409_CONFLICT, "PROGRESS_CHANGED")

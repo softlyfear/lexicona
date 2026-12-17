@@ -1010,6 +1010,14 @@ legend.settingLabel {
   min-width: 2.75rem;
 }
 
+.autoCheckDelay {
+  align-items: flex-end;
+}
+
+.autoCheckDelay > label {
+  min-width: 0;
+}
+
 .revealedAnswer {
   display: flex;
   align-items: center;
