@@ -130,6 +130,19 @@ async def test_lookup_suggests_only_the_requested_base_verb(
     assert response.json()["machine_translation"] is None
     assert response.json()["verb_forms"] == expected
 
+    for headword, simple, participle in (
+        ("seek", ["sought"], ["sought"]),
+        ("rewrite", ["rewrote"], ["rewritten"]),
+        ("spell", ["spelled", "spelt"], ["spelled", "spelt"]),
+        ("dive", ["dived", "dove"], ["dived"]),
+    ):
+        response = await alice.post(url, json={"headword": headword})
+        assert response.status_code == 200
+        assert response.json()["verb_forms"] == {
+            "past_simple": simple,
+            "past_participle": participle,
+        }
+
 
 async def test_refs_survival_validation_and_ownership(
     app: FastAPI, alice: Client, bob: Client
