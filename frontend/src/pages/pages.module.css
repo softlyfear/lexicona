@@ -174,28 +174,41 @@
 .dictionaryControls {
   flex: none;
   position: sticky;
-  top: -0.45rem;
+  /* Leave room for the focus outline at the top of the main scrollport. */
+  top: -0.2rem;
   z-index: 3;
-  max-height: 50dvh;
   margin-inline: -0.6rem;
   margin-block-start: -0.45rem;
   padding: 0.45rem 0.6rem 0.4rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   background: var(--bg);
 }
 .dictionarySearch {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: start;
   gap: 0.4rem;
 }
 .dictionarySearch:has(> .filterDisclosure[open]) {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.dictionarySearch > .filterDisclosure[open] {
+  grid-column: 1 / -1;
 }
 .dictionarySearch input[type='search'],
-.dictionarySearch summary {
+.dictionarySearch summary,
+.dictionarySearch .dictionaryAdd {
   min-height: 2.75rem;
+}
+.dictionarySearch input[type='search'] {
+  padding-inline: 0.5rem;
+}
+.dictionarySearch .dictionaryAdd {
+  min-width: 2.75rem;
+  padding-inline: 0.6rem;
+}
+.addSymbol {
+  font-size: 1.35rem;
+  line-height: 1;
 }
 .dictionaryStatus:empty {
   display: none;
@@ -207,6 +220,26 @@
 }
 .filterDisclosure {
   min-width: 0;
+}
+.dictionaryFilterBody {
+  display: grid;
+  max-height: 30dvh;
+  gap: 0.6rem;
+  margin-block-start: 0.35rem;
+  padding: 0.25rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@media (max-height: 400px) {
+  .dictionaryControls:has(> .bulkControls) {
+    /* Adding a word is disabled in this mode; free space for the selectable list. */
+    position: relative;
+    top: auto;
+  }
+
+  .dictionaryFilterBody {
+    max-height: 18dvh;
+  }
 }
 .dictionaryMeta {
   display: flex;
@@ -283,11 +316,6 @@
 .bulkControls button {
   padding-inline: 0.6rem;
 }
-.filterDisclosure[open] > .filters,
-.filterDisclosure[open] > .tagField {
-  margin-top: 0.6rem;
-}
-
 .startError {
   scroll-margin-bottom: 3rem;
 }
@@ -446,15 +474,17 @@
   --word-control-size: 2.75rem;
   --word-percent-width: 2.65rem;
   --word-row-top: 0.3rem;
+  --word-column-gap: 0.5rem;
+  --word-side-width: calc(var(--word-percent-width) + var(--word-control-size));
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(var(--word-percent-width) + var(--word-control-size));
+  grid-template-columns: minmax(0, 1fr) var(--word-side-width);
   grid-template-areas:
     'head progress'
     'body body'
     'actions actions'
     'meter meter';
-  column-gap: 0.5rem;
+  column-gap: var(--word-column-gap);
   padding: var(--word-row-top) 0.65rem 0.45rem;
 }
 
@@ -469,7 +499,21 @@
 }
 
 .wordTranslations {
+  display: flow-root;
   line-height: 1.4;
+}
+
+.wordTranslations > span {
+  display: block;
+}
+
+.wordTranslations .wordSpeak {
+  float: right;
+  margin-inline-start: 0.35rem;
+}
+
+.wordTranslations:has(> .wordSpeak) > span {
+  padding-block-start: max(0px, calc((var(--word-control-size) - 1.4em) / 2));
 }
 
 .wordHead {
@@ -483,14 +527,18 @@
 }
 
 .wordIdentity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   align-self: center;
+  gap: 0 0.45rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .wordTranscription {
-  display: inline-block;
   max-width: 100%;
+  font-size: 0.9rem;
 }
 
 .wordHead strong {
@@ -498,11 +546,16 @@
   font-size: 1rem;
 }
 
-.wordHead .wordSpeak {
+.wordRow .wordSpeak {
   flex: none;
   min-width: var(--word-control-size);
   min-height: var(--word-control-size);
   margin-inline-start: auto;
+}
+
+.wordSpeak svg {
+  width: 1rem;
+  height: 1rem;
 }
 
 .wordTags {
@@ -587,36 +640,12 @@
   width: var(--word-control-size);
   min-height: var(--word-control-size);
   padding: 0;
+  border-color: transparent;
   background: transparent;
   color: var(--text-muted);
   list-style: none;
   font-size: 1.4rem;
   line-height: 1;
-}
-
-.translationSpeech {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-block-start: 0.35rem;
-}
-
-.translationSpeech:empty {
-  display: none;
-}
-
-.translationSpeech button {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 2.75rem;
-  padding-inline: 0.5rem;
-  border-color: var(--border);
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-
-.translationSpeech svg {
-  flex: none;
 }
 
 .wordActions[open] .actionSummary,
@@ -629,25 +658,33 @@
   display: none;
 }
 .rowActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-top: 0.35rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.15rem 0.35rem;
+  max-width: 22rem;
 }
 .rowActions .actionButton {
-  gap: 0.3rem;
+  justify-content: flex-start;
+  gap: 0.4rem;
   min-width: 0;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid var(--border);
-  font-size: 1rem;
+  min-height: var(--word-control-size);
+  padding: 0.25rem 0.45rem;
+  font-size: 0.9rem;
+  text-align: start;
   overflow-wrap: anywhere;
+}
+.rowActions .actionButton:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+.actionButton > [aria-hidden='true'] {
+  flex: 0 0 1.1em;
+  text-align: center;
 }
 .rowActions .deleteAction {
   color: var(--danger);
 }
 .rowActions .actionButton.learnedOn {
-  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .pronunciationLinks {
@@ -665,6 +702,11 @@
   align-items: center;
   gap: 0.3rem;
   min-height: 2.75rem;
+  color: var(--text-muted);
+}
+
+.pronunciationLinks a:hover {
+  color: var(--text);
 }
 
 .choices {
@@ -1265,6 +1307,10 @@ legend.settingLabel {
     font-size: 1.12rem;
   }
 
+  .dictionaryAdd .addLabel {
+    display: none;
+  }
+
   .example {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1395,7 +1441,7 @@ legend.settingLabel {
   }
 
   .dictionaryControls {
-    top: -0.85rem;
+    top: -0.6rem;
     margin-inline: -0.9rem;
     padding: 0.85rem 0.9rem 0.4rem;
   }
@@ -1430,8 +1476,8 @@ legend.settingLabel {
   }
 
   .wordRow {
-    grid-template-columns: minmax(0, 1fr) 11rem;
-    column-gap: 0.75rem;
+    --word-column-gap: 0.75rem;
+    --word-side-width: 11rem;
   }
 
   .wordSide {
@@ -1472,12 +1518,23 @@ legend.settingLabel {
   }
 }
 
+@media (max-width: 899px) {
+  .wordRow:has(.wordHead .wordSpeak) .wordTranslations .wordSpeak {
+    margin-inline-end: calc(var(--word-side-width) + var(--word-column-gap));
+  }
+}
+
 @media (min-width: 900px) {
   .wordRow {
-    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) 11rem;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) var(--word-side-width);
     grid-template-areas:
       'head body progress'
       'actions actions actions';
     align-items: center;
+  }
+
+  .wordMain {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: 0.65rem;
   }
 }

@@ -94,11 +94,10 @@ it('скрывает русскую кнопку, если русский вык
     </QueryClientProvider>,
   )
   expect(await screen.findByRole('button', { name: 'Произнести EN «cat»' })).toBeInTheDocument()
-  await userEvent.click(screen.getByLabelText('Действия со словом «cat»'))
-  expect(screen.queryByRole('button', { name: 'Произнести RU «кот»' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Озвучить переводы «cat»' })).not.toBeInTheDocument()
 })
 
-it('показывает равноправные переводы через запятую и озвучивает выбранный перевод из меню', async () => {
+it('показывает переводы через запятую и озвучивает весь список в исходном порядке', async () => {
   const russian = { ...voice, lang: 'ru-RU', voiceURI: 'ru', name: 'Russian' }
   voices = [voice, russian]
   vi.mocked(api.listWords).mockResolvedValue([
@@ -119,12 +118,39 @@ it('показывает равноправные переводы через з
   expect(text).toBeVisible()
   const summary = screen.getByLabelText('Действия со словом «cat»')
   expect(summary.closest('details')).not.toHaveAttribute('open')
+  const audio = screen.getByRole('button', { name: 'Озвучить переводы «cat»' })
+  expect(text.parentElement).toContainElement(audio)
+  await user.click(audio)
+  expect(engine.speak).toHaveBeenCalledOnce()
+  expect(current).toMatchObject({ text: 'кот; кошка; питомец', lang: 'ru-RU', voice: russian })
+
   await user.click(summary)
-  const audio = within(screen.getByRole('group', { name: 'Озвучить переводы' }))
-  const second = audio.getByRole('button', { name: 'Произнести RU «кошка»' })
-  expect(second).toHaveTextContent('кошка')
-  await user.click(second)
-  expect(current).toMatchObject({ text: 'кошка', lang: 'ru-RU', voice: russian })
+  expect(
+    within(summary.closest('details')!).queryByRole('button', { name: /озвучить|произнести/i }),
+  ).not.toBeInTheDocument()
+})
+
+it('озвучивает все десять длинных переводов без обрезки', async () => {
+  const translations = Array.from('абвгдежзий', (letter) => letter.repeat(200))
+  const russian = { ...voice, lang: 'ru-RU', voiceURI: 'ru', name: 'Russian' }
+  voices = [russian]
+  vi.mocked(api.listWords).mockResolvedValue([{ ...word, translations }])
+  setSpeechOwner('a')
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <WordsPage userId="a" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Озвучить переводы «cat»' }))
+  for (const translation of translations) {
+    expect(current).toMatchObject({ text: translation, lang: 'ru-RU', voice: russian })
+    act(() => current.onend?.({} as SpeechSynthesisEvent))
+  }
+  expect(engine.speak).toHaveBeenCalledTimes(10)
 })
 
 it('озвучивает английское слово с сохранённой британской IPA британским голосом', async () => {
@@ -143,7 +169,8 @@ it('озвучивает английское слово с сохранённо
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  expect(await screen.findByText('UK · /kæt/')).toBeInTheDocument()
+  expect(await screen.findByText('/kæt/')).toBeInTheDocument()
+  expect(screen.queryByText(/UK ·/)).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Произнести EN «cat»' }))
   expect(current).toMatchObject({ text: 'cat', lang: 'en-GB', voice: british })
 })

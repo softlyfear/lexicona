@@ -455,17 +455,32 @@ export function updateSpeechPreferences(patch: Partial<SpeechPreferences>) {
   }
   if (currentOwner) publisher?.(currentOwner, preferences)
 }
+type SpeechOptions = {
+  force?: boolean
+  locale?: EnglishAccentLocale
+  offline?: boolean
+  source?: 'browser-accent'
+}
+
 export function speak(
-  text: string,
+  text: string | readonly string[],
   lang: 'en' | 'ru',
-  options?: {
-    force?: boolean
-    locale?: EnglishAccentLocale
-    offline?: boolean
-    source?: 'browser-accent'
-  },
+  options?: SpeechOptions,
 ) {
+  playSpeechPart(typeof text === 'string' ? [text] : text, 0, lang, options)
+}
+
+function playSpeechPart(
+  parts: readonly string[],
+  index: number,
+  lang: 'en' | 'ru',
+  options?: SpeechOptions,
+) {
+  const text = parts[index]
+  if (text === undefined) return
   if (!options?.force && !speechEnabled(lang)) return
+  const next =
+    index + 1 < parts.length ? () => playSpeechPart(parts, index + 1, lang, options) : null
   const browserAccent = options?.source === 'browser-accent'
   const locale = lang === 'ru' ? 'ru-RU' : (options?.locale ?? snapshot.preferences.enLocale)
   const choice =
@@ -474,7 +489,7 @@ export function speak(
       : languageEngine(lang, snapshot.preferences, locale)
   if (audio && readyFingerprint && choice !== 'browser') {
     const voice = selectServerVoice(snapshot.serverVoices, lang, snapshot.preferences, locale)
-    const fingerprint = JSON.stringify([text, lang, voice?.id, snapshot.preferences.rate])
+    const fingerprint = JSON.stringify([parts, lang, voice?.id, snapshot.preferences.rate])
     if (fingerprint === readyFingerprint) {
       const current = audio
       readyFingerprint = null
@@ -496,7 +511,7 @@ export function speak(
       (choice === 'server' ||
         hasServerLocale(snapshot.serverVoices, lang, snapshot.preferences, locale))
     ) {
-      speakServer(text, lang, token, locale)
+      speakServer(parts, index, lang, token, locale)
       return
     }
     if (choice === 'server') {
@@ -558,7 +573,8 @@ export function speak(
           timer = null
           utterance = null
           generation++
-          notify({ status: 'Воспроизведение завершено.', busy: false })
+          if (next) next()
+          else notify({ status: 'Воспроизведение завершено.', busy: false })
         }
       }
       current.onerror = () => {
@@ -617,16 +633,26 @@ export function speak(
   }, 2000)
 }
 
-function speakServer(text: string, lang: 'en' | 'ru', token: number, locale: string) {
+function speakServer(
+  parts: readonly string[],
+  index: number,
+  lang: 'en' | 'ru',
+  token: number,
+  locale: string,
+) {
+  const text = parts[index]
+  if (text === undefined) return
   const voice = selectServerVoice(snapshot.serverVoices, lang, snapshot.preferences, locale)
   if (!voice) {
+    if (audio) cancelSpeech()
     problem(
       `Выбранный серверный ${lang.toUpperCase()} голос недоступен. Выберите другой в настройках.`,
     )
     return
   }
   const request = new AbortController()
-  const fingerprint = JSON.stringify([text, lang, voice.id, snapshot.preferences.rate])
+  // Retapping the same control resumes a blocked part, not just the first one.
+  const fingerprint = JSON.stringify([parts, lang, voice.id, snapshot.preferences.rate])
   audioRequest = request
   notify({ status: 'Готовим озвучивание…' })
   timer = setTimeout(
@@ -649,16 +675,29 @@ function speakServer(text: string, lang: 'en' | 'ru', token: number, locale: str
         request.signal,
       )
       if (token !== generation || request.signal.aborted) return
+      const previousUrl = audioUrl
       audioUrl = URL.createObjectURL(blob)
-      const current = new Audio(audioUrl)
+      // Some browsers grant playback permission to the element, not to the page.
+      const current = audio ?? new Audio(audioUrl)
+      if (audio) current.src = audioUrl
+      if (previousUrl) URL.revokeObjectURL(previousUrl)
       audio = current
       current.onplaying = () => {
         if (generation === token) notify({ status: 'Воспроизводится…' })
       }
       current.onended = () => {
         if (generation !== token) return
-        cancelSpeech()
-        notify({ status: 'Воспроизведение завершено.' })
+        if (index + 1 < parts.length) {
+          current.onended = null
+          current.onerror = null
+          current.onplaying = null
+          if (timer) clearTimeout(timer)
+          generation++
+          speakServer(parts, index + 1, lang, generation, locale)
+        } else {
+          cancelSpeech()
+          notify({ status: 'Воспроизведение завершено.' })
+        }
       }
       current.onerror = () => {
         if (generation !== token) return

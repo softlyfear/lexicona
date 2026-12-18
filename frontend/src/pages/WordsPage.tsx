@@ -22,6 +22,18 @@ import css from './pages.module.css'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; word: Word }
 
+function translationSpeechParts(translations: readonly string[]) {
+  const parts: string[] = []
+  for (const translation of translations) {
+    const previous = parts.at(-1)
+    const joined = previous ? `${previous}; ${translation}` : translation
+    // Keep each request within the existing length of a single translation.
+    if (previous && [...joined].length <= 200) parts[parts.length - 1] = joined
+    else parts.push(translation)
+  }
+  return parts
+}
+
 const BULK_LIMIT = 500
 const BULK_ACTIONS: { action: BulkWordAction; text: string; label?: string }[] = [
   { action: 'learned', text: 'В выученные' },
@@ -451,13 +463,6 @@ export function WordsPage({ userId }: { userId: string }) {
           >
             Выбор слов
           </button>
-          <button
-            className={ui.primary}
-            disabled={selecting || bulkPending}
-            onClick={() => startEditing({ kind: 'new' })}
-          >
-            Добавить слово
-          </button>
         </div>
       </div>
       <div className={`${css.stack} ${css.dictionaryControls}`}>
@@ -507,6 +512,19 @@ export function WordsPage({ userId }: { userId: string }) {
             value={search}
             onChange={(e) => updateParameter('q', e.target.value)}
           />
+          <button
+            type="button"
+            className={`${ui.primary} ${css.dictionaryAdd}`}
+            aria-label="Добавить слово"
+            title="Добавить слово"
+            disabled={selecting || bulkPending}
+            onClick={() => startEditing({ kind: 'new' })}
+          >
+            <span className={css.addSymbol} aria-hidden="true">
+              +
+            </span>
+            <span className={css.addLabel}>Добавить слово</span>
+          </button>
           <details className={css.filterDisclosure}>
             <summary ref={filterToggle} className={css.disclosureSummary}>
               <span className={css.filterSummaryContent}>
@@ -520,75 +538,77 @@ export function WordsPage({ userId }: { userId: string }) {
                 )}
               </span>
             </summary>
-            <div className={css.filters}>
-              <label className={`${ui.field} ${css.sort}`}>
-                <span className={ui.label}>Сортировка</span>
-                <select
-                  className={ui.input}
-                  value={sort}
-                  onChange={(event) => updateParameter('sort', event.target.value)}
-                >
-                  {SORT_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <div className={css.dictionaryFilterBody}>
+              <div className={css.filters}>
+                <label className={`${ui.field} ${css.sort}`}>
+                  <span className={ui.label}>Сортировка</span>
+                  <select
+                    className={ui.input}
+                    value={sort}
+                    onChange={(event) => updateParameter('sort', event.target.value)}
+                  >
+                    {SORT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label className={`${ui.field} ${css.sort}`}>
-                <span className={ui.label}>Обучение</span>
-                <select
-                  className={ui.input}
-                  value={training}
-                  onChange={(event) => updateParameter('training', event.target.value)}
-                >
-                  {TRAINING_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <fieldset className={css.tagField}>
-              <legend className={ui.label}>Теги: любой выбранный</legend>
-              {tags.isLoading && (
-                <p role="status" className={ui.muted}>
-                  Загружаем теги…
-                </p>
-              )}
-              {tags.isError && (
-                <p role="alert" className={ui.error}>
-                  {errorMessage(tags.error)} Не удалось загрузить теги.
-                </p>
-              )}
-              <div className={css.tagList}>
-                {tags.data?.map((tag) => (
-                  <label className={css.tag} key={tag.id}>
-                    <input
-                      type="checkbox"
-                      checked={tagIds.includes(tag.id)}
-                      disabled={!tagIds.includes(tag.id) && tagIds.length >= 20}
-                      onChange={(event) =>
-                        updateTags(
-                          event.target.checked
-                            ? [...tagIds, tag.id]
-                            : tagIds.filter((id) => id !== tag.id),
-                        )
-                      }
-                    />
-                    {tag.name}
-                  </label>
-                ))}
+                <label className={`${ui.field} ${css.sort}`}>
+                  <span className={ui.label}>Обучение</span>
+                  <select
+                    className={ui.input}
+                    value={training}
+                    onChange={(event) => updateParameter('training', event.target.value)}
+                  >
+                    {TRAINING_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
-              {tagIds.length > 0 && (
-                <button type="button" className={ui.button} onClick={() => updateTags([])}>
-                  Снять фильтр тегов
-                </button>
-              )}
-            </fieldset>
+
+              <fieldset className={css.tagField}>
+                <legend className={ui.label}>Теги: любой выбранный</legend>
+                {tags.isLoading && (
+                  <p role="status" className={ui.muted}>
+                    Загружаем теги…
+                  </p>
+                )}
+                {tags.isError && (
+                  <p role="alert" className={ui.error}>
+                    {errorMessage(tags.error)} Не удалось загрузить теги.
+                  </p>
+                )}
+                <div className={css.tagList}>
+                  {tags.data?.map((tag) => (
+                    <label className={css.tag} key={tag.id}>
+                      <input
+                        type="checkbox"
+                        checked={tagIds.includes(tag.id)}
+                        disabled={!tagIds.includes(tag.id) && tagIds.length >= 20}
+                        onChange={(event) =>
+                          updateTags(
+                            event.target.checked
+                              ? [...tagIds, tag.id]
+                              : tagIds.filter((id) => id !== tag.id),
+                          )
+                        }
+                      />
+                      {tag.name}
+                    </label>
+                  ))}
+                </div>
+                {tagIds.length > 0 && (
+                  <button type="button" className={ui.button} onClick={() => updateTags([])}>
+                    Снять фильтр тегов
+                  </button>
+                )}
+              </fieldset>
+            </div>
           </details>
         </div>
       </div>
@@ -728,13 +748,9 @@ export function WordsPage({ userId }: { userId: string }) {
               <div className={css.wordIdentity}>
                 <strong lang="en">{word.headword}</strong>
                 {word.transcription && (
-                  <>
-                    {' '}
-                    <span className={`${ui.muted} ${css.wordTranscription}`}>
-                      {word.transcription_dialect && `${word.transcription_dialect} · `}
-                      {word.transcription}
-                    </span>
-                  </>
+                  <span className={`${ui.muted} ${css.wordTranscription}`}>
+                    {word.transcription}
+                  </span>
                 )}
               </div>
               <SpeakButton
@@ -760,8 +776,17 @@ export function WordsPage({ userId }: { userId: string }) {
               </div>
             </div>
             <div className={css.wordMain}>
-              <div className={css.wordTranslations} lang="ru">
-                {word.translations.join(', ')}
+              <div className={css.wordTranslations}>
+                {word.translations.length > 0 && (
+                  <SpeakButton
+                    className={css.wordSpeak}
+                    text={translationSpeechParts(word.translations)}
+                    lang="ru-RU"
+                    aria-label={`Озвучить переводы «${word.headword}»`}
+                    title="Озвучить переводы"
+                  />
+                )}
+                <span lang="ru">{word.translations.join(', ')}</span>
               </div>
               {word.tags.length > 0 && (
                 <div className={css.wordTags} aria-label="Теги слова">
@@ -791,6 +816,19 @@ export function WordsPage({ userId }: { userId: string }) {
               <div className={css.rowActions}>
                 <button
                   type="button"
+                  className={`${ui.ghost} ${css.actionButton}`}
+                  disabled={rowActionsDisabled}
+                  onClick={() => {
+                    if (canUseSingleWord()) startEditing({ kind: 'edit', word })
+                  }}
+                  aria-label={`Изменить «${word.headword}»`}
+                  title="Изменить"
+                >
+                  <span aria-hidden="true">✎</span>
+                  <span>Изменить</span>
+                </button>
+                <button
+                  type="button"
                   className={
                     word.is_learned
                       ? `${ui.ghost} ${css.actionButton} ${css.learnedOn}`
@@ -815,7 +853,7 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span aria-hidden="true">
                     {learnedState.isPending && learnedState.variables?.id === word.id ? '…' : '✓'}
                   </span>
-                  <span>{word.is_learned ? 'Снять' : 'Выучено'}</span>
+                  <span>{word.is_learned ? 'Снять отметку' : 'Отметить выученным'}</span>
                 </button>
                 <button
                   type="button"
@@ -838,18 +876,6 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span>{word.is_excluded ? 'Вернуть' : 'Исключить'}</span>
                 </button>
                 <button
-                  className={`${ui.ghost} ${css.actionButton}`}
-                  disabled={rowActionsDisabled}
-                  onClick={() => {
-                    if (canUseSingleWord()) startEditing({ kind: 'edit', word })
-                  }}
-                  aria-label={`Изменить «${word.headword}»`}
-                  title="Изменить"
-                >
-                  <span aria-hidden="true">✎</span>
-                  <span>Изменить</span>
-                </button>
-                <button
                   className={`${ui.ghost} ${css.actionButton} ${css.deleteAction}`}
                   disabled={rowActionsDisabled || remove.isPending}
                   onClick={() => confirmDelete(word)}
@@ -859,13 +885,6 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span aria-hidden="true">✕</span>
                   <span>Удалить</span>
                 </button>
-              </div>
-              <div className={css.translationSpeech} role="group" aria-label="Озвучить переводы">
-                {word.translations.map((translation, i) => (
-                  <SpeakButton key={`${translation}-${i}`} text={translation} lang="ru-RU">
-                    <span lang="ru">{translation}</span>
-                  </SpeakButton>
-                ))}
               </div>
               <div
                 className={css.pronunciationLinks}

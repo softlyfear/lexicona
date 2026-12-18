@@ -174,7 +174,8 @@ Downgrade при непустых refs отказывается терять pro
 у пустого поля подписана акцентом по умолчанию. Рядом с IPA озвучивается английский текст
 слова голосом выбранного акцента, для общих или неопределённых вариантов действует default.
 Метка сгенерированной IPA US/UK сохраняется в nullable
-words.transcription_dialect (миграция eb7f79ed8af4) и видна в словаре и редакторе.
+words.transcription_dialect (миграция eb7f79ed8af4) и видна в редакторе.
+В списке слов диалект не подписан, но учитывается при выборе голоса.
 Старый PUT без поля сохраняет метку при неизменных нормализованном слове и IPA.
 При ручном изменении IPA или выборе словарной IPA редактор очищает прежнюю сохранённую
 метку. Вероятные метки из списка не сохраняются. README и notices API сохраняют атрибуцию.
@@ -469,14 +470,16 @@ UI показывает реальный процент, визуальную ш
 Dictionary filters use a native details disclosure with an active count and show
 non-default sort, scope, and removable selected tags outside it. Translations are
 shown in saved order as comma-separated text without a visual ranking. Each word
-has a keyboard-accessible ellipsis disclosure for individual translation audio
-and labeled learned/exclude/restore/edit/delete actions. On narrow screens the
+has one playback control for all its translations in saved order (long lists are
+split into sequential requests at translation boundaries) and a keyboard-accessible
+ellipsis disclosure for labeled learned/exclude/restore/edit/delete actions. On narrow screens the
 progress meter is in the expanded row; wide rows align headword, meanings, and progress.
 Learned and excluded statuses remain visible when it is closed. Static tag badges
 are separate from interactive tag selectors. The word list scrolls in Layout.main;
-page/list keep their natural content height. Search and filters stay sticky, as
-do bulk controls during selection. The panel is bounded to half the viewport;
-the title, add action, and filter summary chips scroll with the list.
+page/list keep their natural content height. Search, add, and filters stay sticky.
+During selection, the bulk controls share the sticky panel unless the viewport is
+too short. Expanded filters have their own bounded scroll area; the title and
+filter summary chips scroll with the list.
 Toolbar controls wrap for enlarged text; focus margins keep word actions visible.
 Route/editor changes reset main scrolling; URL filter changes preserve it.
 Speech buttons use inline SVG.

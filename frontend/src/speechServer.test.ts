@@ -58,6 +58,45 @@ async function owner(id = 'a') {
 }
 
 describe('серверная речь', () => {
+  it('продолжает список с заблокированного фрагмента и отменяет оставшиеся при новой речи', async () => {
+    const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
+    vi.stubGlobal(
+      'Audio',
+      class extends FakeAudio {
+        constructor(src: string) {
+          super(src)
+          this.play.mockRejectedValueOnce(new DOMException('gesture required', 'NotAllowedError'))
+        }
+      },
+    )
+    await owner()
+    act(() => updateSpeechPreferences({ rate: 0.5 }))
+    const parts = ['первый', 'второй', 'третий', 'четвёртый']
+    const requestedTexts = () => synthesize.mock.calls.map(([text, , rate]) => [text, rate])
+    await act(async () => speak(parts, 'ru'))
+    expect(isSpeechBusy()).toBe(false)
+    await act(async () => speak(parts, 'ru'))
+    const player = FakeAudio.instances[0]!
+    expect(player.play).toHaveBeenCalledTimes(2)
+    expect(synthesize).toHaveBeenCalledOnce()
+
+    await act(async () => player.onended?.())
+    await act(async () => player.onended?.())
+    expect(FakeAudio.instances).toHaveLength(1)
+    expect(player.play).toHaveBeenCalledTimes(4)
+    expect(requestedTexts().at(-1)).toEqual(['третий', 0.5])
+
+    const staleEnd = player.onended
+    await act(async () => speak('новое слово', 'ru'))
+    await act(async () => staleEnd?.())
+    expect(requestedTexts()).toEqual([
+      ['первый', 0.5],
+      ['второй', 0.5],
+      ['третий', 0.5],
+      ['новое слово', 0.5],
+    ])
+  })
+
   it('использует локальный голос в офлайне и снова выбирает серверный после подключения', async () => {
     const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
     const remote = { lang: 'en-GB', voiceURI: 'remote', localService: false }
