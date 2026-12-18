@@ -495,7 +495,7 @@ describe('сортировка словаря', () => {
   })
 
   it.each(['active', 'excluded', 'learned', 'all'] as const)(
-    'counts the full server search/scope/OR-tag result for %s including words with both tags only once',
+    'counts the full server scope/OR-tag result for %s including words with both tags only once',
     async (training) => {
       vi.mocked(api.listTags).mockResolvedValue([
         { id: 'home', name: 'Дом' },
@@ -506,11 +506,11 @@ describe('сортировка словаря', () => {
       rows[1].tags = [{ id: 'work', name: 'Работа' }]
       rows[2].tags = [...rows[0].tags, ...rows[1].tags]
       vi.mocked(api.listWords).mockResolvedValue(rows)
-      renderPage(`/?q=cat&training=${training}&tag_id=work&tag_id=home`)
+      renderPage(`/?training=${training}&tag_id=work&tag_id=home`)
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 3'),
       )
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'created_desc', training, ['home', 'work'])
+      expect(api.listWords).toHaveBeenCalledWith('', 'created_desc', training, ['home', 'work'])
       const summary = screen.getByText('Фильтры').closest('summary')!
       expect(summary).not.toContainElement(screen.getByLabelText('Количество слов'))
       expect(summary.parentElement).not.toHaveAttribute('open')
@@ -597,13 +597,13 @@ describe('сортировка словаря', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Нет связи')
   })
 
-  it('updates the count when training scope changes while keeping search and OR tags', async () => {
+  it('updates the count when training scope changes while keeping OR tags', async () => {
     const user = userEvent.setup()
     const rows = [word('1', 'cat'), word('2', 'cats'), word('3', 'catfish')]
     vi.mocked(api.listWords).mockImplementation(async (_q, _sort, training) =>
       training === 'all' ? rows : training === 'learned' ? rows.slice(0, 1) : [],
     )
-    renderPage('/?q=cat&training=all&tag_id=home&tag_id=work')
+    renderPage('/?training=all&tag_id=home&tag_id=work')
     await waitFor(() =>
       expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 3'),
     )
@@ -615,10 +615,7 @@ describe('сортировка словаря', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 0'),
     )
-    expect(api.listWords).toHaveBeenLastCalledWith('cat', 'created_desc', 'excluded', [
-      'home',
-      'work',
-    ])
+    expect(api.listWords).toHaveBeenLastCalledWith('', 'created_desc', 'excluded', ['home', 'work'])
   })
 
   it('hides cached count during a same-key refetch and after its failure, then restores on recovery', async () => {
@@ -681,7 +678,7 @@ describe('сортировка словаря', () => {
       vi.mocked(api.setWordLearned).mockImplementation(change)
       vi.mocked(api.setWordTraining).mockImplementation(change)
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-      renderPage('/?q=cat&training=active&tag_id=home')
+      renderPage('/?training=active&tag_id=home')
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 1'),
       )
@@ -711,7 +708,7 @@ describe('сортировка словаря', () => {
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: …'),
       )
-      expect(api.listWords).toHaveBeenLastCalledWith('cat', 'created_desc', 'active', ['home'])
+      expect(api.listWords).toHaveBeenLastCalledWith('', 'created_desc', 'active', ['home'])
       await act(async () => resolve(action === 'create' ? [tagged, word('2', 'cats')] : []))
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent(
@@ -913,19 +910,19 @@ describe('сортировка словаря', () => {
     expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
     const select = screen.getByRole('combobox', { name: 'Сортировка' })
     expect(select).toHaveValue('progress_asc')
-    expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_asc', 'active', [])
+    expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_asc', 'all', [])
     await user.selectOptions(select, 'headword_desc')
     expect(params().get('q')).toBe('cat')
     expect(params().get('sort')).toBe('headword_desc')
     await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'headword_desc', 'active', []),
+      expect(api.listWords).toHaveBeenCalledWith('cat', 'headword_desc', 'all', []),
     )
     await user.clear(screen.getByRole('searchbox', { name: 'Поиск' }))
     await user.type(screen.getByRole('searchbox', { name: 'Поиск' }), 'dog')
     expect(params().get('q')).toBe('dog')
     expect(params().get('sort')).toBe('headword_desc')
     await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('dog', 'headword_desc', 'active', []),
+      expect(api.listWords).toHaveBeenCalledWith('dog', 'headword_desc', 'all', []),
     )
   })
 
@@ -940,9 +937,7 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('button', { name: 'Назад' }))
     expect(select).toHaveValue('created_asc')
     expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
-    await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'created_asc', 'active', []),
-    )
+    await waitFor(() => expect(api.listWords).toHaveBeenCalledWith('cat', 'created_asc', 'all', []))
     await user.click(screen.getByRole('button', { name: 'Вперёд' }))
     expect(select).toHaveValue('headword_asc')
     expect(params().get('q')).toBe('cat')
@@ -1048,7 +1043,7 @@ describe('сортировка словаря', () => {
     expect(await screen.findByText('cat')).toBeInTheDocument()
     const select = screen.getByRole('combobox', { name: 'Сортировка' })
     expect(select).toHaveValue('created_desc')
-    expect(api.listWords).toHaveBeenCalledWith('cat', 'created_desc', 'active', [])
+    expect(api.listWords).toHaveBeenCalledWith('cat', 'created_desc', 'all', [])
     expect(within(select).getAllByRole('option')).toHaveLength(6)
     for (const value of [
       'created_asc',
@@ -1059,7 +1054,7 @@ describe('сортировка словаря', () => {
       'created_desc',
     ]) {
       await user.selectOptions(select, value)
-      await waitFor(() => expect(api.listWords).toHaveBeenCalledWith('cat', value, 'active', []))
+      await waitFor(() => expect(api.listWords).toHaveBeenCalledWith('cat', value, 'all', []))
       expect(params().get('q')).toBe('cat')
     }
     expect(params().has('sort')).toBe(false)
@@ -1101,7 +1096,7 @@ describe('сортировка словаря', () => {
     const user = userEvent.setup()
     renderPage('/?q=pet')
     await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('pet', 'created_desc', 'active', []),
+      expect(api.listWords).toHaveBeenCalledWith('pet', 'created_desc', 'all', []),
     )
     await user.selectOptions(screen.getByRole('combobox', { name: 'Сортировка' }), 'created_asc')
     expect(await screen.findByText('dog')).toBeInTheDocument()
@@ -1122,30 +1117,58 @@ describe('сортировка словаря', () => {
     expect(await screen.findByText('Ничего не найдено.')).toBeInTheDocument()
   })
 
-  it('фильтрует active/excluded/all, сохраняет q и sort и восстанавливает URL', async () => {
+  it('фильтрует active/excluded/all, сохраняет sort и восстанавливает URL', async () => {
     const user = userEvent.setup()
-    renderPage('/?q=cat&sort=progress_desc&training=invalid')
+    renderPage('/?sort=progress_desc&training=invalid')
     await screen.findByText('cat')
     const filter = screen.getByRole('combobox', { name: 'Обучение' })
     expect(filter).toHaveValue('active')
-    expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_desc', 'active', [])
+    expect(api.listWords).toHaveBeenCalledWith('', 'progress_desc', 'active', [])
     await user.selectOptions(filter, 'excluded')
-    expect(params().get('q')).toBe('cat')
     expect(params().get('sort')).toBe('progress_desc')
     expect(params().get('training')).toBe('excluded')
     await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_desc', 'excluded', []),
+      expect(api.listWords).toHaveBeenCalledWith('', 'progress_desc', 'excluded', []),
     )
     await user.selectOptions(filter, 'all')
-    await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_desc', 'all', []),
-    )
+    await waitFor(() => expect(api.listWords).toHaveBeenCalledWith('', 'progress_desc', 'all', []))
     await user.click(screen.getByRole('button', { name: 'Назад' }))
     expect(filter).toHaveValue('excluded')
     await user.click(screen.getByRole('button', { name: 'Вперёд' }))
     expect(filter).toHaveValue('all')
     await user.selectOptions(filter, 'active')
     expect(params().has('training')).toBe(false)
+  })
+
+  it('ищет по всему словарю при закрытых фильтрах и возвращает фильтрацию после очистки', async () => {
+    const tag = { id: 'home', name: 'Дом' }
+    const excluded = { ...word('2', 'dog'), is_excluded: true }
+    const learned = { ...word('3', 'dogs'), is_learned: true }
+    vi.mocked(api.listTags).mockResolvedValue([tag])
+    vi.mocked(api.listWords)
+      .mockResolvedValueOnce([{ ...word('1', 'cat'), tags: [tag] }])
+      .mockResolvedValueOnce([excluded, learned])
+    renderPage('/?sort=headword_asc&training=active&tag_id=home')
+    expect(await screen.findByText('cat')).toBeVisible()
+    const filters = screen.getByText('Фильтры').closest('details')
+    expect(filters).not.toHaveAttribute('open')
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: ' dog ' } })
+    expect(await screen.findByText('dog')).toBeVisible()
+    expect(screen.getByText('dogs')).toBeVisible()
+    expect(screen.queryByText('cat')).not.toBeInTheDocument()
+    expect(api.listWords).toHaveBeenLastCalledWith('dog', 'headword_asc', 'all', [])
+    expect(filters).not.toHaveAttribute('open')
+    expect(params().get('training')).toBe('active')
+    expect(params().getAll('tag_id')).toEqual(['home'])
+
+    vi.mocked(api.listWords).mockResolvedValueOnce([{ ...word('1', 'cat'), tags: [tag] }])
+    fireEvent.change(search, { target: { value: '   ' } })
+    await waitFor(() =>
+      expect(api.listWords).toHaveBeenLastCalledWith('', 'headword_asc', 'active', ['home']),
+    )
+    expect(await screen.findByText('cat')).toBeVisible()
+    expect(screen.queryByText('dog')).not.toBeInTheDocument()
   })
 
   it('показывает и запоминает слова, отмеченные как выученные', async () => {
@@ -1422,7 +1445,7 @@ describe('сортировка словаря', () => {
       ids?.length ? [] : [word('1', 'cat')],
     )
     const user = userEvent.setup()
-    renderPage('/?q=cat&sort=progress_desc&training=all')
+    renderPage('/?sort=progress_desc&training=all')
     expect(screen.getByText('Теги: любой выбранный')).toBeInTheDocument()
     await screen.findByText('cat')
     expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 1')
@@ -1430,7 +1453,7 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Дом' }))
     expect(params().getAll('tag_id')).toEqual(['a', 'b'])
     await waitFor(() =>
-      expect(api.listWords).toHaveBeenCalledWith('cat', 'progress_desc', 'all', ['a', 'b']),
+      expect(api.listWords).toHaveBeenCalledWith('', 'progress_desc', 'all', ['a', 'b']),
     )
     expect(await screen.findByText('Ничего не найдено.')).toBeInTheDocument()
     expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 0')
@@ -1441,7 +1464,6 @@ describe('сортировка словаря', () => {
     expect(screen.getByRole('checkbox', { name: 'Дом' })).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Снять фильтр тегов' }))
     expect(params().getAll('tag_id')).toEqual([])
-    expect(params().get('q')).toBe('cat')
     expect(params().get('sort')).toBe('progress_desc')
     expect(params().get('training')).toBe('all')
     await waitFor(() =>

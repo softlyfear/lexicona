@@ -655,6 +655,9 @@ attempt, not later repair.
 The dictionary filter summary displays the full unpaginated matching word count.
 Deferred searches, placeholder data, active/paused requests and errors do not
 present a stale number as the current count.
+Nonblank searches cover the entire personal dictionary regardless of training
+status and tags. They keep the selected sort and leave the filters in place
+for when the search is cleared.
 
 preferences.training_auto_advance is an independent strict boolean (default
 false), updated through the existing settings CAS without replacing training or
