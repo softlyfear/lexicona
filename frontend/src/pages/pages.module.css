@@ -443,16 +443,19 @@
 }
 
 .wordRow {
+  --word-control-size: 2.75rem;
+  --word-percent-width: 2.65rem;
+  --word-row-top: 0.3rem;
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) calc(var(--word-percent-width) + var(--word-control-size));
   grid-template-areas:
     'head progress'
     'body body'
     'actions actions'
     'meter meter';
   column-gap: 0.5rem;
-  padding: 0.3rem 0.65rem 0.45rem;
+  padding: var(--word-row-top) 0.65rem 0.45rem;
 }
 
 .wordRow + .wordRow {
@@ -472,12 +475,15 @@
 .wordHead {
   grid-area: head;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  align-self: start;
+  min-height: var(--word-control-size);
   min-width: 0;
   gap: 0 0.35rem;
 }
 
 .wordIdentity {
+  align-self: center;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -494,8 +500,9 @@
 
 .wordHead .wordSpeak {
   flex: none;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
+  min-width: var(--word-control-size);
+  min-height: var(--word-control-size);
+  margin-inline-start: auto;
 }
 
 .wordTags {
@@ -525,14 +532,17 @@
   display: grid;
   align-items: center;
   align-self: start;
-  min-height: 2.75rem;
-  padding-inline-end: 2.75rem;
+  min-height: var(--word-control-size);
+  padding-inline-end: var(--word-control-size);
 }
 
 .percent {
   font-variant-numeric: tabular-nums;
-  font-size: 0.8rem;
-  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: end;
+  white-space: nowrap;
 }
 .meter {
   min-width: 0;
@@ -550,11 +560,11 @@
 }
 .wordSelect {
   position: absolute;
-  top: 0.25rem;
+  top: var(--word-row-top);
   right: 0.35rem;
   display: grid;
-  width: 2.75rem;
-  height: 2.75rem;
+  width: var(--word-control-size);
+  height: var(--word-control-size);
   place-items: center;
   cursor: pointer;
 }
@@ -570,12 +580,12 @@
 }
 .actionSummary {
   position: absolute;
-  top: 0.25rem;
+  top: var(--word-row-top);
   right: 0.35rem;
   display: grid;
   place-items: center;
-  width: 2.75rem;
-  min-height: 2.75rem;
+  width: var(--word-control-size);
+  min-height: var(--word-control-size);
   padding: 0;
   background: transparent;
   color: var(--text-muted);
@@ -1273,9 +1283,10 @@ legend.settingLabel {
     grid-area: progress;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     align-self: start;
-    min-height: 2.75rem;
-    padding-inline-end: 2.75rem;
+    min-height: var(--word-control-size);
+    padding-inline-end: var(--word-control-size);
   }
 
   .wordSide .meter {
@@ -1424,7 +1435,7 @@ legend.settingLabel {
   }
 
   .wordSide {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: var(--word-percent-width) minmax(0, 1fr);
     gap: 0.5rem;
   }
 
