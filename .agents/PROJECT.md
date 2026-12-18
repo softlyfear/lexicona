@@ -476,10 +476,10 @@ ellipsis disclosure for labeled learned/exclude/restore/edit/delete actions. On 
 progress meter is in the expanded row; wide rows align headword, meanings, and progress.
 Learned and excluded statuses remain visible when it is closed. Static tag badges
 are separate from interactive tag selectors. The word list scrolls in Layout.main;
-page/list keep their natural content height. Search, add, and filters stay sticky.
-During selection, the bulk controls share the sticky panel unless the viewport is
-too short. Expanded filters have their own bounded scroll area; the title and
-filter summary chips scroll with the list.
+page/list keep their natural content height. The dictionary header stays sticky,
+including the title, controls, active filters, and word count. In short viewports
+the selection header scrolls with the list. Expanded filters and long sets of
+active filter chips have bounded scroll areas.
 Toolbar controls wrap for enlarged text; focus margins keep word actions visible.
 Route/editor changes reset main scrolling; URL filter changes preserve it.
 Speech buttons use inline SVG.

@@ -450,59 +450,22 @@ export function WordsPage({ userId }: { userId: string }) {
 
   return (
     <section ref={pageRef} className={`${css.stack} ${css.dictionaryPage}`}>
-      <div className={css.toolbar}>
-        <h1 className={css.title}>Словарь</h1>
-        <div className={css.dictionaryActions} role="group" aria-label="Действия со словарём">
-          <button
-            ref={selectionToggle}
-            type="button"
-            className={ui.button}
-            aria-pressed={selecting}
-            disabled={!selecting && !canEnterSelection}
-            onClick={toggleSelection}
-          >
-            Выбор слов
-          </button>
-        </div>
-      </div>
-      <div className={`${css.stack} ${css.dictionaryControls}`}>
-        {selecting && (
-          <div className={css.bulkControls}>
-            <span className={css.wordCount} role="status">
-              Выбрано: <strong className={css.wordCountValue}>{selectedCount}</strong>
-              {selectedCount === BULK_LIMIT && ' (предел)'}
-            </span>
+      <header className={css.dictionaryControls}>
+        <div className={css.toolbar}>
+          <h1 className={css.title}>Словарь</h1>
+          <div className={css.dictionaryActions} role="group" aria-label="Действия со словарём">
             <button
+              ref={selectionToggle}
               type="button"
               className={ui.button}
-              disabled={selectedCount === 0 || bulkPending}
-              onClick={() => {
-                setSelected(new Set())
-                selectionToggle.current?.focus()
-              }}
+              aria-pressed={selecting}
+              disabled={!selecting && !canEnterSelection}
+              onClick={toggleSelection}
             >
-              Очистить выбор
+              Выбор слов
             </button>
-            <div
-              className={css.bulkActions}
-              role="group"
-              aria-label="Действия с выбранными словами"
-            >
-              {BULK_ACTIONS.map(({ action, text, label }) => (
-                <button
-                  key={action}
-                  type="button"
-                  className={action === 'delete' ? ui.danger : ui.button}
-                  aria-label={label}
-                  disabled={bulkActionsDisabled}
-                  onClick={() => submitBulk(action)}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
           </div>
-        )}
+        </div>
         <div className={css.dictionarySearch}>
           <input
             className={ui.input}
@@ -611,40 +574,77 @@ export function WordsPage({ userId }: { userId: string }) {
             </div>
           </details>
         </div>
-      </div>
-      <div className={css.dictionaryMeta}>
-        {activeFilterCount > 0 && (
-          <div className={css.activeWordFilters} role="group" aria-label="Активные фильтры">
-            {hasSort && <span>{SORT_OPTIONS.find(({ value }) => value === sort)?.label}</span>}
-            {hasScope && (
-              <span>{TRAINING_OPTIONS.find(({ value }) => value === training)?.label}</span>
-            )}
-            {tagIds.map((id) => {
-              const label = tags.data?.find((tag) => tag.id === id)?.name ?? 'Тег'
-              return (
+        {selecting && (
+          <div className={css.bulkControls}>
+            <span className={css.wordCount} role="status">
+              Выбрано: <strong className={css.wordCountValue}>{selectedCount}</strong>
+              {selectedCount === BULK_LIMIT && ' (предел)'}
+            </span>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={selectedCount === 0 || bulkPending}
+              onClick={() => {
+                setSelected(new Set())
+                selectionToggle.current?.focus()
+              }}
+            >
+              Очистить выбор
+            </button>
+            <div
+              className={css.bulkActions}
+              role="group"
+              aria-label="Действия с выбранными словами"
+            >
+              {BULK_ACTIONS.map(({ action, text, label }) => (
                 <button
+                  key={action}
                   type="button"
-                  className={ui.button}
-                  key={id}
-                  aria-label={`Снять фильтр «${label}»`}
-                  onClick={() => {
-                    updateTags(tagIds.filter((current) => current !== id))
-                    filterToggle.current?.focus()
-                  }}
+                  className={action === 'delete' ? ui.danger : ui.button}
+                  aria-label={label}
+                  disabled={bulkActionsDisabled}
+                  onClick={() => submitBulk(action)}
                 >
-                  {label} <span aria-hidden="true">×</span>
+                  {text}
                 </button>
-              )
-            })}
+              ))}
+            </div>
           </div>
         )}
-        <span className={css.wordCount} aria-label="Количество слов" aria-live="polite">
-          Слов:{' '}
-          <strong className={css.wordCountValue}>
-            {countReady ? words.data.length : words.isError ? '—' : '…'}
-          </strong>
-        </span>
-      </div>
+        <div className={css.dictionaryMeta}>
+          {activeFilterCount > 0 && (
+            <div className={css.activeWordFilters} role="group" aria-label="Активные фильтры">
+              {hasSort && <span>{SORT_OPTIONS.find(({ value }) => value === sort)?.label}</span>}
+              {hasScope && (
+                <span>{TRAINING_OPTIONS.find(({ value }) => value === training)?.label}</span>
+              )}
+              {tagIds.map((id) => {
+                const label = tags.data?.find((tag) => tag.id === id)?.name ?? 'Тег'
+                return (
+                  <button
+                    type="button"
+                    className={ui.button}
+                    key={id}
+                    aria-label={`Снять фильтр «${label}»`}
+                    onClick={() => {
+                      updateTags(tagIds.filter((current) => current !== id))
+                      filterToggle.current?.focus()
+                    }}
+                  >
+                    {label} <span aria-hidden="true">×</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <span className={css.wordCount} aria-label="Количество слов" aria-live="polite">
+            Слов:{' '}
+            <strong className={css.wordCountValue}>
+              {countReady ? words.data.length : words.isError ? '—' : '…'}
+            </strong>
+          </span>
+        </div>
+      </header>
       {bulkPending && (
         <p className={ui.muted} role="status">
           Выполняем действие…

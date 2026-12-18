@@ -161,8 +161,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.dictionaryPage {
+.stack.dictionaryPage {
+  --dictionary-main-inset: 0.45rem;
   flex: none;
+  gap: 0.35rem;
+  margin-block-start: calc(-1 * var(--dictionary-main-inset));
 }
 @media (max-width: 719px) and (min-height: 22rem) {
   .dictionaryEditor {
@@ -173,14 +176,17 @@
 }
 .dictionaryControls {
   flex: none;
+  display: grid;
+  gap: 0.35rem;
   position: sticky;
-  /* Leave room for the focus outline at the top of the main scrollport. */
-  top: -0.2rem;
+  top: calc(-1 * var(--dictionary-main-inset));
   z-index: 3;
   margin-inline: -0.6rem;
-  margin-block-start: -0.45rem;
-  padding: 0.45rem 0.6rem 0.4rem;
+  padding: 0.35rem 0.6rem;
   background: var(--bg);
+}
+.dictionaryActions button {
+  min-height: 2.75rem;
 }
 .dictionarySearch {
   display: grid;
@@ -188,11 +194,13 @@
   align-items: start;
   gap: 0.4rem;
 }
-.dictionarySearch:has(> .filterDisclosure[open]) {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.dictionarySearch > .filterDisclosure[open] {
-  grid-column: 1 / -1;
+@media (min-height: 401px) {
+  .dictionarySearch:has(> .filterDisclosure[open]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dictionarySearch > .filterDisclosure[open] {
+    grid-column: 1 / -1;
+  }
 }
 .dictionarySearch input[type='search'],
 .dictionarySearch summary,
@@ -238,7 +246,13 @@
   }
 
   .dictionaryFilterBody {
+    position: absolute;
+    inset: 100% 0.6rem auto;
     max-height: 18dvh;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
   }
 }
 .dictionaryMeta {
@@ -257,8 +271,14 @@
   overflow-wrap: anywhere;
 }
 .activeWordFilters {
+  max-height: min(4.5rem, 12dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
   color: var(--text-muted);
   font-size: 0.875rem;
+}
+.activeWordFilters:has(button) {
+  padding: 0.25rem;
 }
 .activeWordFilters button {
   max-width: 100%;
@@ -461,13 +481,19 @@
 }
 
 .wordList :is(a, button, summary, input) {
-  scroll-margin-top: 3.75rem;
+  scroll-margin-top: 9rem;
 }
 
 .dictionaryPage:has(.filterDisclosure[open], .bulkControls)
   .wordList
   :is(a, button, summary, input) {
-  scroll-margin-top: calc(50dvh + 0.5rem);
+  scroll-margin-top: max(9rem, 60dvh);
+}
+
+@media (max-height: 400px) {
+  .dictionaryPage:has(.bulkControls) .wordList :is(a, button, summary, input) {
+    scroll-margin-top: 0.5rem;
+  }
 }
 
 .wordRow {
@@ -669,11 +695,13 @@
   min-width: 0;
   min-height: var(--word-control-size);
   padding: 0.25rem 0.45rem;
+  border-color: var(--border);
   font-size: 0.9rem;
   text-align: start;
   overflow-wrap: anywhere;
 }
 .rowActions .actionButton:hover:not(:disabled) {
+  border-color: var(--accent);
   background: var(--surface-raised);
 }
 .actionButton > [aria-hidden='true'] {
@@ -684,6 +712,7 @@
   color: var(--danger);
 }
 .rowActions .actionButton.learnedOn {
+  border-color: var(--accent);
   color: var(--accent);
 }
 
@@ -1441,9 +1470,18 @@ legend.settingLabel {
   }
 
   .dictionaryControls {
-    top: -0.6rem;
     margin-inline: -0.9rem;
-    padding: 0.85rem 0.9rem 0.4rem;
+    padding-inline: 0.9rem;
+  }
+
+  .stack.dictionaryPage {
+    --dictionary-main-inset: 0.85rem;
+  }
+
+  .rowActions {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: none;
   }
 
   .filters {
@@ -1521,6 +1559,23 @@ legend.settingLabel {
 @media (max-width: 899px) {
   .wordRow:has(.wordHead .wordSpeak) .wordTranslations .wordSpeak {
     margin-inline-end: calc(var(--word-side-width) + var(--word-column-gap));
+  }
+}
+
+@media (min-width: 900px), (min-width: 520px) and (max-height: 400px) {
+  .dictionaryControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .dictionarySearch {
+    flex: 1 1 16rem;
+  }
+
+  .bulkControls,
+  .dictionaryMeta {
+    flex-basis: 100%;
   }
 }
 
