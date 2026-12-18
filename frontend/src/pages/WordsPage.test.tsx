@@ -150,6 +150,8 @@ describe('массовые действия словаря', () => {
     expect(mode()).toHaveAttribute('aria-pressed', 'true')
 
     await user.tab()
+    expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveFocus()
+    await user.tab()
     expect(screen.getByText('Фильтры').closest('summary')).toHaveFocus()
     // jsdom includes closed details descendants in the simulated tab order.
     expect(checkbox('cat').tabIndex).toBe(0)
@@ -476,7 +478,7 @@ describe('сортировка словаря', () => {
       )
       expect(api.listWords).toHaveBeenCalledWith('cat', 'created_desc', training, ['home', 'work'])
       const summary = screen.getByText('Фильтры').closest('summary')!
-      expect(summary).toContainElement(screen.getByLabelText('Количество слов'))
+      expect(summary).not.toContainElement(screen.getByLabelText('Количество слов'))
       expect(summary.parentElement).not.toHaveAttribute('open')
       expect(screen.getAllByRole('listitem')).toHaveLength(3)
     },
@@ -652,10 +654,7 @@ describe('сортировка словаря', () => {
       if (action === 'create') {
         await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
         await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cats')
-        await user.type(
-          screen.getByLabelText('Переводы — по одному в строке, первый основной'),
-          'кошки',
-        )
+        await user.type(screen.getByLabelText('Переводы — по одному в строке'), 'кошки')
         await user.click(optionalWordSection(/^Теги/))
         await user.selectOptions(
           screen.getByRole('combobox', { name: 'Выбрать существующий тег' }),
@@ -1305,16 +1304,11 @@ describe('сортировка словаря', () => {
     await screen.findByText('cat')
     await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cats')
-    await user.type(
-      screen.getByLabelText('Переводы — по одному в строке, первый основной'),
-      'кошки',
-    )
+    await user.type(screen.getByLabelText('Переводы — по одному в строке'), 'кошки')
     await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи с сервером')
     expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('cats')
-    expect(screen.getByLabelText('Переводы — по одному в строке, первый основной')).toHaveValue(
-      'кошки',
-    )
+    expect(screen.getByLabelText('Переводы — по одному в строке')).toHaveValue('кошки')
     vi.mocked(api.listWords).mockImplementation(async (q) =>
       q === 'cats' ? [] : [word('3', 'cats')],
     )
@@ -1341,7 +1335,7 @@ describe('сортировка словаря', () => {
       expect(optionalWordSection(label).closest('details')).not.toHaveAttribute('open')
     }
     const headword = screen.getByLabelText('Слово или выражение (EN)')
-    const translation = screen.getByLabelText('Переводы — по одному в строке, первый основной')
+    const translation = screen.getByLabelText('Переводы — по одному в строке')
     await user.type(headword, 'tension')
     await user.type(translation, 'напряжение')
     await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
@@ -1351,9 +1345,7 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('button', { name: 'Открыть' }))
     expect(screen.getByRole('heading', { name: 'Редактировать слово' })).toBeVisible()
     expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('tension')
-    expect(screen.getByLabelText('Переводы — по одному в строке, первый основной')).toHaveValue(
-      'напряжение',
-    )
+    expect(screen.getByLabelText('Переводы — по одному в строке')).toHaveValue('напряжение')
     await user.click(screen.getByRole('button', { name: 'Отмена' }))
     await user.click(screen.getByRole('button', { name: 'Снять фильтр «Работа»' }))
     expect(params().getAll('tag_id')).toEqual([])
@@ -1404,10 +1396,7 @@ describe('сортировка словаря', () => {
     await screen.findByText('cat')
     await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cats')
-    await user.type(
-      screen.getByLabelText('Переводы — по одному в строке, первый основной'),
-      'кошки',
-    )
+    await user.type(screen.getByLabelText('Переводы — по одному в строке'), 'кошки')
     await user.click(optionalWordSection(/^Теги/))
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Выбрать существующий тег' }),
@@ -1437,10 +1426,7 @@ describe('сортировка словаря', () => {
     await user.click(optionalWordSection(/^Теги/))
     expect(await screen.findByText(/Можно ввести тег вручную/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cats')
-    await user.type(
-      screen.getByLabelText('Переводы — по одному в строке, первый основной'),
-      'кошки',
-    )
+    await user.type(screen.getByLabelText('Переводы — по одному в строке'), 'кошки')
     await user.type(screen.getByRole('textbox', { name: 'Новый тег' }), 'Работа{Enter}')
     await user.click(screen.getByRole('button', { name: 'Сохранить слово' }))
     await waitFor(() =>

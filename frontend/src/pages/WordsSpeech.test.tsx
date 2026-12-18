@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -94,7 +94,37 @@ it('скрывает русскую кнопку, если русский вык
     </QueryClientProvider>,
   )
   expect(await screen.findByRole('button', { name: 'Произнести EN «cat»' })).toBeInTheDocument()
+  await userEvent.click(screen.getByLabelText('Действия со словом «cat»'))
   expect(screen.queryByRole('button', { name: 'Произнести RU «кот»' })).not.toBeInTheDocument()
+})
+
+it('показывает равноправные переводы через запятую и озвучивает выбранный перевод из меню', async () => {
+  const russian = { ...voice, lang: 'ru-RU', voiceURI: 'ru', name: 'Russian' }
+  voices = [voice, russian]
+  vi.mocked(api.listWords).mockResolvedValue([
+    { ...word, translations: ['кот', 'кошка', 'питомец'] },
+  ])
+  setSpeechOwner('a')
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <WordsPage userId="a" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+
+  const text = await screen.findByText('кот, кошка, питомец', { exact: true })
+  expect(text).toBeVisible()
+  const summary = screen.getByLabelText('Действия со словом «cat»')
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  await user.click(summary)
+  const audio = within(screen.getByRole('group', { name: 'Озвучить переводы' }))
+  const second = audio.getByRole('button', { name: 'Произнести RU «кошка»' })
+  expect(second).toHaveTextContent('кошка')
+  await user.click(second)
+  expect(current).toMatchObject({ text: 'кошка', lang: 'ru-RU', voice: russian })
 })
 
 it('озвучивает английское слово с сохранённой британской IPA британским голосом', async () => {

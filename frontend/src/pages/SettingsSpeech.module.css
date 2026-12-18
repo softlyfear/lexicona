@@ -1,0 +1,47 @@
+.locales,
+.locale,
+.voiceDetails {
+  display: grid;
+  min-width: 0;
+  gap: 0.45rem;
+}
+
+.locale {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg) 68%, var(--surface));
+}
+
+.locale p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.localeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.35rem 0.5rem;
+}
+
+.source {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.summary {
+  min-height: 2.75rem;
+  padding: 0.55rem 0.5rem;
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summary:hover {
+  background: var(--surface-raised);
+}
+
+.voiceDetails {
+  padding: 0.25rem 0.5rem;
+}

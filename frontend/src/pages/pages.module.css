@@ -97,11 +97,6 @@
   flex: 1 0 auto;
 }
 
-.toolbar .search {
-  order: 2;
-  flex: 1 0 100%;
-}
-
 .dictionaryActions {
   display: flex;
   flex-wrap: wrap;
@@ -119,12 +114,6 @@
 
 .sessionBar button {
   flex: none;
-}
-
-.search {
-  flex: 1 1 auto;
-  width: 100%;
-  max-width: none;
 }
 
 .addWord,
@@ -188,18 +177,42 @@
   top: -0.45rem;
   z-index: 3;
   max-height: 50dvh;
-  margin: -0.45rem -0.6rem 0;
+  margin-inline: -0.6rem;
+  margin-block-start: -0.45rem;
   padding: 0.45rem 0.6rem 0.4rem;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg);
 }
+.dictionarySearch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.4rem;
+}
+.dictionarySearch:has(> .filterDisclosure[open]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dictionarySearch input[type='search'],
+.dictionarySearch summary {
+  min-height: 2.75rem;
+}
+.dictionaryStatus:empty {
+  display: none;
+}
 .dictionaryControls p,
+.dictionaryStatus p,
 .wordMain p {
   margin: 0;
 }
 .filterDisclosure {
   min-width: 0;
+}
+.dictionaryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
 }
 .activeWordFilters,
 .saveNotice {
@@ -241,8 +254,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  width: calc(100% - 1.25rem);
+  gap: 0.2rem 0.4rem;
   vertical-align: top;
 }
 .wordCount {
@@ -405,79 +417,85 @@
 }
 
 .wordList {
-  display: flex;
+  display: block;
   flex: none;
-  flex-direction: column;
-  gap: 0.55rem;
   min-height: 0;
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.wordList:empty {
+  display: none;
 }
 
 .wordList :is(a, button, summary, input) {
+  scroll-margin-top: 3.75rem;
+}
+
+.dictionaryPage:has(.filterDisclosure[open], .bulkControls)
+  .wordList
+  :is(a, button, summary, input) {
   scroll-margin-top: calc(50dvh + 0.5rem);
 }
 
 .wordRow {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0 0.5rem;
-  padding: 0.7rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'head progress'
+    'body body'
+    'actions actions'
+    'meter meter';
+  column-gap: 0.5rem;
+  padding: 0.3rem 0.65rem 0.45rem;
+}
+
+.wordRow + .wordRow {
+  border-top: 1px solid var(--border);
 }
 
 .wordMain {
-  flex: 1;
+  grid-area: body;
   min-width: 0;
   overflow-wrap: anywhere;
-  padding-right: 2.5rem;
 }
 
 .wordTranslations {
-  display: flex;
-  flex-wrap: wrap;
-  margin-block: 0.1rem 0.25rem;
-  column-gap: 0.5rem;
   line-height: 1.4;
 }
 
-.wordTranslation,
-.primaryTranslation {
-  display: inline-flex;
+.wordHead {
+  grid-area: head;
+  display: flex;
   align-items: center;
   min-width: 0;
+  gap: 0 0.35rem;
+}
+
+.wordIdentity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wordTranscription {
+  display: inline-block;
   max-width: 100%;
-}
-
-.wordTranslation {
-  color: var(--text-muted);
-}
-
-.primaryTranslation {
-  flex-basis: 100%;
-  font-weight: 600;
-}
-
-.wordTranslations button {
-  flex: none;
-}
-
-.wordHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.6rem;
 }
 
 .wordHead strong {
   color: var(--accent);
   font-size: 1rem;
+}
+
+.wordHead .wordSpeak {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
 }
 
 .wordTags {
@@ -503,11 +521,12 @@
 }
 
 .wordSide {
+  grid-area: progress;
   display: grid;
-  grid-template-columns: auto minmax(2rem, 1fr);
   align-items: center;
-  gap: 0.35rem 0.65rem;
-  width: 100%;
+  align-self: start;
+  min-height: 2.75rem;
+  padding-inline-end: 2.75rem;
 }
 
 .percent {
@@ -522,6 +541,7 @@
   color: var(--accent);
 }
 .wordActions {
+  grid-area: actions;
   min-width: 0;
 }
 
@@ -533,8 +553,8 @@
   top: 0.25rem;
   right: 0.35rem;
   display: grid;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
   place-items: center;
   cursor: pointer;
 }
@@ -554,13 +574,39 @@
   right: 0.35rem;
   display: grid;
   place-items: center;
-  width: 2.5rem;
+  width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0;
   background: transparent;
   color: var(--text-muted);
   list-style: none;
   font-size: 1.4rem;
   line-height: 1;
+}
+
+.translationSpeech {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block-start: 0.35rem;
+}
+
+.translationSpeech:empty {
+  display: none;
+}
+
+.translationSpeech button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding-inline: 0.5rem;
+  border-color: var(--border);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.translationSpeech svg {
+  flex: none;
 }
 
 .wordActions[open] .actionSummary,
@@ -1209,33 +1255,40 @@ legend.settingLabel {
     font-size: 1.12rem;
   }
 
-  .wordList {
-    gap: 0.4rem;
-  }
-
-  .wordRow {
-    gap: 0.15rem;
-    padding: 0.45rem 0.6rem;
-  }
-
-  .wordHead {
-    gap: 0.15rem 0.45rem;
-  }
-
-  .wordHead strong {
-    font-size: 0.95rem;
-  }
-
   .example {
-    font-size: 0.84rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wordRow:has(> .wordActions[open]:not([hidden])) .example {
+    white-space: normal;
   }
 
   .wordSide {
-    gap: 0.25rem 0.5rem;
+    display: contents;
   }
 
-  .sort select,
-  .search {
+  .wordSide .percent {
+    grid-area: progress;
+    display: flex;
+    align-items: center;
+    align-self: start;
+    min-height: 2.75rem;
+    padding-inline-end: 2.75rem;
+  }
+
+  .wordSide .meter {
+    display: none;
+    grid-area: meter;
+    margin-block: 0.35rem 0.15rem;
+  }
+
+  .wordRow:has(> .wordActions[open]:not([hidden])) .meter {
+    display: block;
+  }
+
+  .sort select {
     padding-inline: 0.5rem;
     font-size: 1rem;
   }
@@ -1319,18 +1372,8 @@ legend.settingLabel {
     flex: 0 0 auto;
   }
 
-  .toolbar .search {
-    order: 1;
-    flex: 1 1 14rem;
-  }
-
   .dictionaryActions {
     order: 2;
-  }
-
-  .search {
-    width: auto;
-    max-width: 24rem;
   }
 
   .pageHead {
@@ -1342,7 +1385,7 @@ legend.settingLabel {
 
   .dictionaryControls {
     top: -0.85rem;
-    margin: -0.85rem -0.9rem 0;
+    margin-inline: -0.9rem;
     padding: 0.85rem 0.9rem 0.4rem;
   }
 
@@ -1375,38 +1418,14 @@ legend.settingLabel {
     flex: 0 1 auto;
   }
 
-  .wordList {
-    display: block;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-
   .wordRow {
     grid-template-columns: minmax(0, 1fr) 11rem;
-    gap: 0 0.75rem;
-    padding: 0.5rem 0.75rem;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .wordRow + .wordRow {
-    border-top: 1px solid var(--border);
-  }
-
-  .wordMain {
-    padding-right: 0;
+    column-gap: 0.75rem;
   }
 
   .wordSide {
-    grid-column: 2;
-    grid-row: 1;
-    padding-right: 2.5rem;
-  }
-
-  .wordActions {
-    grid-column: 1 / -1;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem;
   }
 
   .choice {
@@ -1439,5 +1458,15 @@ legend.settingLabel {
   .optionSpeak {
     min-width: 0;
     min-height: 2.25rem;
+  }
+}
+
+@media (min-width: 900px) {
+  .wordRow {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) 11rem;
+    grid-template-areas:
+      'head body progress'
+      'actions actions actions';
+    align-items: center;
   }
 }

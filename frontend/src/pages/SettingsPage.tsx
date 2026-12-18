@@ -22,6 +22,7 @@ import {
 } from '../speech'
 import { forgetSession, getSessionRevision, isCurrentSession, queryClient } from '../session'
 import css from './pages.module.css'
+import speechCss from './SettingsSpeech.module.css'
 import {
   DEFAULT_AUTO_CHECK_SECONDS,
   MAX_AUTO_CHECK_SECONDS,
@@ -431,6 +432,7 @@ function SpeechSettings() {
         ? 'speech-server-status'
         : undefined
     let voice: ReactNode
+    let voiceWarning: string | undefined
     if (choice !== 'browser' && serverAvailable) {
       const key = serverVoiceKey(lang, locale)
       const uri = preferences[key]
@@ -473,6 +475,13 @@ function SpeechSettings() {
           : normalizeSpeechLocale(voice.lang).toLowerCase().split('-')[0] === lang,
       )
       const selected = selectVoice(exactFallback ? options : voices, lang, preferences, locale)
+      voiceWarning = selected
+        ? uri && selected.voiceURI !== uri
+          ? 'Запрошенный голос недоступен.'
+          : undefined
+        : voiceState === 'loading'
+          ? 'Ожидание голосов…'
+          : `Подходящий ${label} голос не найден.`
       voice = (
         <>
           <label className={css.setting}>
@@ -493,46 +502,33 @@ function SpeechSettings() {
               ))}
             </select>
           </label>
-          <p className={ui.muted}>
-            {selected
-              ? `${uri && selected.voiceURI !== uri ? 'Запрошенный голос недоступен. ' : ''}Используется: ${describe(selected)}`
-              : voiceState === 'loading'
-                ? 'Ожидание голосов…'
-                : `Подходящий ${label} голос не найден.`}
-          </p>
+          {selected && <p className={ui.muted}>Используется: {describe(selected)}</p>}
         </>
       )
     }
 
     return (
-      <div className={css.group} key={label}>
-        <label className={css.setting}>
-          <span className={css.settingLabel}>Источник {label}</span>
-          <select
-            className={ui.input}
-            value={choice}
-            aria-describedby={constraintId}
-            onChange={(event) => {
-              const next = event.target.value
-              if (!isSpeechEngine(next) || (next === 'server' && !serverAvailable)) return
-              updateSpeechPreferences({ [speechEngineKey(lang, locale)]: next })
-            }}
-          >
-            <option value="auto">Автоматически</option>
-            <option value="server" disabled={!serverAvailable}>
-              Сервер
-            </option>
-            <option value="browser">Браузер</option>
-          </select>
-        </label>
-        {missingServerLocale && (
-          <p className={ui.muted} id={constraintId}>
-            Для {label} нет серверного голоса.
-            {choice === 'auto' && ' Озвучивание через браузер.'}
-          </p>
-        )}
-        {voice}
-        <div>
+      <div className={speechCss.locale} key={locale}>
+        <div className={speechCss.localeActions}>
+          <label className={`${css.setting} ${speechCss.source}`}>
+            <span className={css.settingLabel}>Источник {label}</span>
+            <select
+              className={ui.input}
+              value={choice}
+              aria-describedby={constraintId}
+              onChange={(event) => {
+                const next = event.target.value
+                if (!isSpeechEngine(next) || (next === 'server' && !serverAvailable)) return
+                updateSpeechPreferences({ [speechEngineKey(lang, locale)]: next })
+              }}
+            >
+              <option value="auto">Автоматически</option>
+              <option value="server" disabled={!serverAvailable}>
+                Сервер
+              </option>
+              <option value="browser">Браузер</option>
+            </select>
+          </label>
           <button
             type="button"
             className={ui.button}
@@ -549,6 +545,19 @@ function SpeechSettings() {
             Проверить {label}
           </button>
         </div>
+        {missingServerLocale && (
+          <p className={ui.muted} id={constraintId}>
+            Для {label} нет серверного голоса.
+            {choice === 'auto' && ' Озвучивание через браузер.'}
+          </p>
+        )}
+        {voiceWarning && <p className={ui.muted}>{voiceWarning}</p>}
+        {voice && (
+          <details>
+            <summary className={speechCss.summary}>Настроить голос {label}</summary>
+            <div className={speechCss.voiceDetails}>{voice}</div>
+          </details>
+        )}
       </div>
     )
   }
@@ -584,7 +593,10 @@ function SpeechSettings() {
         </p>
       )}
       <div className={css.group}>{englishVariant}</div>
-      {voiceLocales.map(({ lang, locale, label }) => voiceSettings(lang, locale, label))}
+      <div className={speechCss.locales}>
+        {voiceLocales.map(({ lang, locale, label }) => voiceSettings(lang, locale, label))}
+      </div>
+      {status && <p role="status">{status}</p>}
       {voiceState === 'unavailable' && voices.length === 0 && <p>Браузерные голоса не найдены.</p>}
       <div className={css.group}>
         <label className={css.setting}>
@@ -633,7 +645,6 @@ function SpeechSettings() {
           />{' '}
           Автоматически озвучивать задание
         </label>
-        {status && <p role="status">{status}</p>}
       </div>
     </section>
   )

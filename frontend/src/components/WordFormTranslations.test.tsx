@@ -32,7 +32,7 @@ const result: GeneratedTranslations = {
   translations: ['книга', 'бронировать', 'записывать'],
 }
 const ai = () => screen.getByRole('button', { name: 'Заполнить с помощью ИИ' })
-const draft = () => screen.getByLabelText('Переводы — по одному в строке, первый основной')
+const draft = () => screen.getByLabelText('Переводы — по одному в строке')
 function form(initial: Word | null = word, enabled = true, manualOnly = false) {
   const submit = vi.fn()
   const cancel = vi.fn()
