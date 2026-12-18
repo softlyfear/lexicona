@@ -491,9 +491,21 @@ export function WordsPage({ userId }: { userId: string }) {
           <details className={css.filterDisclosure}>
             <summary ref={filterToggle} className={css.disclosureSummary}>
               <span className={css.filterSummaryContent}>
-                <strong>Фильтры</strong>
+                <svg
+                  className={css.filterIcon}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 5h18l-7 8v5l-4 2v-7z" />
+                </svg>
+                <strong className={css.filterLabel}>Фильтры</strong>
                 {activeFilterCount > 0 && (
-                  <span className={ui.muted}>
+                  <span className={`${ui.muted} ${css.filterCount}`}>
                     <span aria-hidden="true">· </span>
                     <span className="visually-hidden">Активные фильтры: </span>
                     {activeFilterCount}
