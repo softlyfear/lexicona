@@ -69,9 +69,10 @@ either way.
   CHOICE penalty. The first attempt determines the effect; group completion
   adds no progress.
 - Multiple selected tags combine by OR in dictionary and training.
-- Approved scope as of 2026-11-03: resume training, statistics, PWA installation,
-  DeepSeek/OpenRouter, and additional local voices. New modes, collections,
-  import/export, themes, signup/account deletion, and server backups are deferred.
+- Approved scope includes resuming training, statistics, PWA installation,
+  DeepSeek/OpenRouter, local voices, and open registration without email or an
+  invitation. New modes, collections, import/export, themes, account deletion,
+  and server backups are deferred.
 - Approved offline scope: automatically prepared study words and review cards,
   written RU→EN, and choice EN→RU and RU→EN. Use the saved training size for each
   exercise type and include the remaining eligible words for review. Store the package and
@@ -90,7 +91,8 @@ either way.
   owner. Ordinary dictionary routes remain scoped to the signed-in user.
 - Mutations require `X-CSRF-Token`, checked by `current_auth`; `/api/*` responses
   use `Cache-Control: no-store`. Do not store words/tokens in localStorage.
-- Schema changes use Alembic. `tests/test_app.py` checks model/migration parity.
+- Schema changes use Alembic. `backend/tests/test_app.py` checks model/migration
+  parity.
 - Business logic, normalization, training, owner isolation, CSRF, and API
   regressions need behavioral tests; total coverage of 100% is not required.
 - Store naive UTC via `db.utcnow()` because SQLite discards tzinfo.
