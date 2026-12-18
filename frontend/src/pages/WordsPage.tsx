@@ -184,11 +184,20 @@ export function WordsPage({ userId }: { userId: string }) {
   const submittingBulk = useRef(false)
 
   const ownerWordsKey = ['words', userId] as const
-  const wordsKey = [...ownerWordsKey, sessionGeneration, query, sort, training, tagIds] as const
+  const searchScope = query ? 'all' : training
+  const searchTags = query ? [] : tagIds
+  const wordsKey = [
+    ...ownerWordsKey,
+    sessionGeneration,
+    query,
+    sort,
+    searchScope,
+    searchTags,
+  ] as const
   const tags = useQuery({ queryKey: ['tags', userId, sessionGeneration], queryFn: api.listTags })
   const words = useQuery({
     queryKey: wordsKey,
-    queryFn: () => api.listWords(query, sort, training, tagIds),
+    queryFn: () => api.listWords(query, sort, searchScope, searchTags),
     placeholderData: (data, previous) =>
       previous?.queryKey[1] === userId && previous.queryKey[2] === sessionGeneration
         ? data
@@ -478,7 +487,7 @@ export function WordsPage({ userId }: { userId: string }) {
           <input
             className={ui.input}
             type="search"
-            placeholder="Поиск"
+            placeholder="Поиск по всему словарю"
             aria-label="Поиск"
             value={search}
             onChange={(e) => updateParameter('q', e.target.value)}
