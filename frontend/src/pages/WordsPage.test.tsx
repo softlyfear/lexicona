@@ -140,7 +140,10 @@ describe('массовые действия словаря', () => {
     await waitFor(() => expect(mode()).toBeEnabled())
     const toolbarActions = within(screen.getByRole('group', { name: 'Действия со словарём' }))
     expect(toolbarActions.getByRole('button', { name: 'Выбор слов' })).toBe(mode())
-    expect(toolbarActions.getByRole('button', { name: 'Добавить слово' })).toBeEnabled()
+    const search = screen.getByRole('searchbox', { name: 'Поиск' })
+    expect(
+      within(search.parentElement!).getByRole('button', { name: 'Добавить слово' }),
+    ).toBeEnabled()
     expect(
       screen.queryByRole('group', { name: 'Действия с выбранными словами' }),
     ).not.toBeInTheDocument()
@@ -396,7 +399,7 @@ describe('сортировка словаря', () => {
     expect(params().get('q')).toBe('caf')
   })
 
-  it('показывает сохранённую метку US в списке и сохраняет её при правке заметки', async () => {
+  it('показывает метку US только в редакторе и сохраняет её при правке заметки', async () => {
     const saved: Word = {
       ...word('1', 'book'),
       transcription: '/bʊk/',
@@ -407,7 +410,8 @@ describe('сортировка словаря', () => {
     vi.mocked(api.updateWord).mockResolvedValue({ ...saved, note: 'Новая заметка' })
     const user = userEvent.setup()
     renderPage()
-    expect(await screen.findByText('US · /bʊk/')).toBeInTheDocument()
+    expect(await screen.findByText('/bʊk/')).toBeInTheDocument()
+    expect(screen.queryByText(/US ·/)).not.toBeInTheDocument()
     expect(screen.getByText('/bʊks/')).toBeInTheDocument()
     await user.click(screen.getByLabelText('Действия со словом «book»'))
     await user.click(screen.getByRole('button', { name: 'Изменить «book»' }))
@@ -424,7 +428,8 @@ describe('сортировка словаря', () => {
       }),
       saved.edit_revision,
     )
-    expect(await screen.findByText('US · /bʊk/')).toBeInTheDocument()
+    expect(await screen.findByText('/bʊk/')).toBeInTheDocument()
+    expect(screen.queryByText(/US ·/)).not.toBeInTheDocument()
   })
 
   it('uses the original dictionary revision after a list refresh and preserves the rejected draft', async () => {
@@ -1219,7 +1224,7 @@ describe('сортировка словаря', () => {
       'title',
       'Удалить',
     )
-    expect(within(row).getByText('Выучено')).toBeInTheDocument()
+    expect(within(row).getByText('Отметить выученным')).toBeInTheDocument()
     expect(within(row).getByText('Исключить')).toBeInTheDocument()
     expect(within(row).getByText('Изменить')).toBeInTheDocument()
     expect(within(row).getByText('Удалить')).toBeInTheDocument()

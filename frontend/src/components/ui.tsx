@@ -25,10 +25,9 @@ export function SpeakButton({
   locale,
   offline,
   className,
-  children,
   ...props
 }: {
-  text: string
+  text: string | readonly string[]
   lang: 'en-US' | 'ru-RU'
   locale?: EnglishAccentLocale
   offline?: boolean
@@ -46,7 +45,7 @@ export function SpeakButton({
         else if (locale) speak(text, code, { locale })
         else speak(text, code)
       }}
-      aria-label={`Произнести ${lang === 'en-US' ? 'EN' : 'RU'} «${text}»`}
+      aria-label={`Произнести ${lang === 'en-US' ? 'EN' : 'RU'} «${typeof text === 'string' ? text : text.join(' ')}»`}
       {...props}
     >
       <svg
@@ -63,7 +62,6 @@ export function SpeakButton({
         <path d="M11 5 6 9H3v6h3l5 4V5Z" />
         <path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
       </svg>
-      {children}
     </button>
   )
 }
