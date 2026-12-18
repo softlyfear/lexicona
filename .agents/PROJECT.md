@@ -467,12 +467,16 @@ UI показывает реальный процент, визуальную ш
 а aria-valuetext сообщает фактическое значение.
 
 Dictionary filters use a native details disclosure with an active count and show
-non-default sort, scope, and removable selected tags outside it. Each word has a keyboard-accessible
-ellipsis disclosure containing labeled learned/exclude/restore/edit/delete actions;
-learned and excluded statuses remain visible when it is closed. Static tag badges
+non-default sort, scope, and removable selected tags outside it. Translations are
+shown in saved order as comma-separated text without a visual ranking. Each word
+has a keyboard-accessible ellipsis disclosure for individual translation audio
+and labeled learned/exclude/restore/edit/delete actions. On narrow screens the
+progress meter is in the expanded row; wide rows align headword, meanings, and progress.
+Learned and excluded statuses remain visible when it is closed. Static tag badges
 are separate from interactive tag selectors. The word list scrolls in Layout.main;
-page/list keep their natural content height. Search/add/filters form a sticky panel,
-bounded to half the viewport with internal scrolling for expanded long filters.
+page/list keep their natural content height. Search and filters stay sticky, as
+do bulk controls during selection. The panel is bounded to half the viewport;
+the title, add action, and filter summary chips scroll with the list.
 Toolbar controls wrap for enlarged text; focus margins keep word actions visible.
 Route/editor changes reset main scrolling; URL filter changes preserve it.
 Speech buttons use inline SVG.

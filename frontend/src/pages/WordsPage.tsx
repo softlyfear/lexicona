@@ -438,38 +438,29 @@ export function WordsPage({ userId }: { userId: string }) {
 
   return (
     <section ref={pageRef} className={`${css.stack} ${css.dictionaryPage}`}>
-      <div className={`${css.stack} ${css.dictionaryControls}`}>
-        <div className={css.toolbar}>
-          <h1 className={css.title}>Словарь</h1>
-          <input
-            className={`${ui.input} ${css.search}`}
-            type="search"
-            placeholder="Поиск по слову или переводу"
-            aria-label="Поиск"
-            value={search}
-            onChange={(e) => updateParameter('q', e.target.value)}
-          />
-          <div className={css.dictionaryActions} role="group" aria-label="Действия со словарём">
-            <button
-              ref={selectionToggle}
-              type="button"
-              className={ui.button}
-              aria-pressed={selecting}
-              disabled={!selecting && !canEnterSelection}
-              onClick={toggleSelection}
-            >
-              Выбор слов
-            </button>
-            <button
-              className={ui.primary}
-              disabled={selecting || bulkPending}
-              onClick={() => startEditing({ kind: 'new' })}
-            >
-              Добавить слово
-            </button>
-          </div>
+      <div className={css.toolbar}>
+        <h1 className={css.title}>Словарь</h1>
+        <div className={css.dictionaryActions} role="group" aria-label="Действия со словарём">
+          <button
+            ref={selectionToggle}
+            type="button"
+            className={ui.button}
+            aria-pressed={selecting}
+            disabled={!selecting && !canEnterSelection}
+            onClick={toggleSelection}
+          >
+            Выбор слов
+          </button>
+          <button
+            className={ui.primary}
+            disabled={selecting || bulkPending}
+            onClick={() => startEditing({ kind: 'new' })}
+          >
+            Добавить слово
+          </button>
         </div>
-
+      </div>
+      <div className={`${css.stack} ${css.dictionaryControls}`}>
         {selecting && (
           <div className={css.bulkControls}>
             <span className={css.wordCount} role="status">
@@ -507,122 +498,101 @@ export function WordsPage({ userId }: { userId: string }) {
             </div>
           </div>
         )}
-        {bulkPending && (
-          <p className={ui.muted} role="status">
-            Выполняем действие…
-          </p>
-        )}
-        {bulk.variables?.visit === visit && bulk.isError && (
-          <p className={ui.error} role="alert">
-            Не удалось подтвердить действие. Проверьте список перед повтором.
-          </p>
-        )}
-        {bulk.variables?.visit === visit && bulk.isSuccess && (
-          <p role="status">Обработано слов: {bulk.variables.ids.length}.</p>
-        )}
-        {saveNotice?.visit === visit && (
-          <div className={css.saveNotice}>
-            <p role="status">{saveNotice.created ? 'Слово добавлено.' : 'Изменения сохранены.'}</p>
-            <button
-              type="button"
-              className={ui.button}
-              disabled={selecting || bulkPending}
-              onClick={() => startEditing({ kind: 'edit', word: saveNotice.word })}
-            >
-              Открыть
-            </button>
-          </div>
-        )}
-
-        <details className={css.filterDisclosure}>
-          <summary ref={filterToggle} className={css.disclosureSummary}>
-            <span className={css.filterSummaryContent}>
-              <strong>Фильтры</strong>
-              {activeFilterCount > 0 && (
-                <span className={ui.muted}>
-                  <span aria-hidden="true">· </span>
-                  <span className="visually-hidden">Активные фильтры: </span>
-                  {activeFilterCount}
-                </span>
-              )}
-              <span className={css.wordCount} aria-label="Количество слов" aria-live="polite">
-                Слов:{' '}
-                <strong className={css.wordCountValue}>
-                  {countReady ? words.data.length : words.isError ? '—' : '…'}
-                </strong>
+        <div className={css.dictionarySearch}>
+          <input
+            className={ui.input}
+            type="search"
+            placeholder="Поиск"
+            aria-label="Поиск"
+            value={search}
+            onChange={(e) => updateParameter('q', e.target.value)}
+          />
+          <details className={css.filterDisclosure}>
+            <summary ref={filterToggle} className={css.disclosureSummary}>
+              <span className={css.filterSummaryContent}>
+                <strong>Фильтры</strong>
+                {activeFilterCount > 0 && (
+                  <span className={ui.muted}>
+                    <span aria-hidden="true">· </span>
+                    <span className="visually-hidden">Активные фильтры: </span>
+                    {activeFilterCount}
+                  </span>
+                )}
               </span>
-            </span>
-          </summary>
-          <div className={css.filters}>
-            <label className={`${ui.field} ${css.sort}`}>
-              <span className={ui.label}>Сортировка</span>
-              <select
-                className={ui.input}
-                value={sort}
-                onChange={(event) => updateParameter('sort', event.target.value)}
-              >
-                {SORT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            </summary>
+            <div className={css.filters}>
+              <label className={`${ui.field} ${css.sort}`}>
+                <span className={ui.label}>Сортировка</span>
+                <select
+                  className={ui.input}
+                  value={sort}
+                  onChange={(event) => updateParameter('sort', event.target.value)}
+                >
+                  {SORT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-            <label className={`${ui.field} ${css.sort}`}>
-              <span className={ui.label}>Обучение</span>
-              <select
-                className={ui.input}
-                value={training}
-                onChange={(event) => updateParameter('training', event.target.value)}
-              >
-                {TRAINING_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <fieldset className={css.tagField}>
-            <legend className={ui.label}>Теги: любой выбранный</legend>
-            {tags.isLoading && (
-              <p role="status" className={ui.muted}>
-                Загружаем теги…
-              </p>
-            )}
-            {tags.isError && (
-              <p role="alert" className={ui.error}>
-                {errorMessage(tags.error)} Не удалось загрузить теги.
-              </p>
-            )}
-            <div className={css.tagList}>
-              {tags.data?.map((tag) => (
-                <label className={css.tag} key={tag.id}>
-                  <input
-                    type="checkbox"
-                    checked={tagIds.includes(tag.id)}
-                    disabled={!tagIds.includes(tag.id) && tagIds.length >= 20}
-                    onChange={(event) =>
-                      updateTags(
-                        event.target.checked
-                          ? [...tagIds, tag.id]
-                          : tagIds.filter((id) => id !== tag.id),
-                      )
-                    }
-                  />
-                  {tag.name}
-                </label>
-              ))}
+              <label className={`${ui.field} ${css.sort}`}>
+                <span className={ui.label}>Обучение</span>
+                <select
+                  className={ui.input}
+                  value={training}
+                  onChange={(event) => updateParameter('training', event.target.value)}
+                >
+                  {TRAINING_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            {tagIds.length > 0 && (
-              <button type="button" className={ui.button} onClick={() => updateTags([])}>
-                Снять фильтр тегов
-              </button>
-            )}
-          </fieldset>
-        </details>
+
+            <fieldset className={css.tagField}>
+              <legend className={ui.label}>Теги: любой выбранный</legend>
+              {tags.isLoading && (
+                <p role="status" className={ui.muted}>
+                  Загружаем теги…
+                </p>
+              )}
+              {tags.isError && (
+                <p role="alert" className={ui.error}>
+                  {errorMessage(tags.error)} Не удалось загрузить теги.
+                </p>
+              )}
+              <div className={css.tagList}>
+                {tags.data?.map((tag) => (
+                  <label className={css.tag} key={tag.id}>
+                    <input
+                      type="checkbox"
+                      checked={tagIds.includes(tag.id)}
+                      disabled={!tagIds.includes(tag.id) && tagIds.length >= 20}
+                      onChange={(event) =>
+                        updateTags(
+                          event.target.checked
+                            ? [...tagIds, tag.id]
+                            : tagIds.filter((id) => id !== tag.id),
+                        )
+                      }
+                    />
+                    {tag.name}
+                  </label>
+                ))}
+              </div>
+              {tagIds.length > 0 && (
+                <button type="button" className={ui.button} onClick={() => updateTags([])}>
+                  Снять фильтр тегов
+                </button>
+              )}
+            </fieldset>
+          </details>
+        </div>
+      </div>
+      <div className={css.dictionaryMeta}>
         {activeFilterCount > 0 && (
           <div className={css.activeWordFilters} role="group" aria-label="Активные фильтры">
             {hasSort && <span>{SORT_OPTIONS.find(({ value }) => value === sort)?.label}</span>}
@@ -648,7 +618,40 @@ export function WordsPage({ userId }: { userId: string }) {
             })}
           </div>
         )}
-
+        <span className={css.wordCount} aria-label="Количество слов" aria-live="polite">
+          Слов:{' '}
+          <strong className={css.wordCountValue}>
+            {countReady ? words.data.length : words.isError ? '—' : '…'}
+          </strong>
+        </span>
+      </div>
+      {bulkPending && (
+        <p className={ui.muted} role="status">
+          Выполняем действие…
+        </p>
+      )}
+      {bulk.variables?.visit === visit && bulk.isError && (
+        <p className={ui.error} role="alert">
+          Не удалось подтвердить действие. Проверьте список перед повтором.
+        </p>
+      )}
+      {bulk.variables?.visit === visit && bulk.isSuccess && (
+        <p role="status">Обработано слов: {bulk.variables.ids.length}.</p>
+      )}
+      {saveNotice?.visit === visit && (
+        <div className={css.saveNotice}>
+          <p role="status">{saveNotice.created ? 'Слово добавлено.' : 'Изменения сохранены.'}</p>
+          <button
+            type="button"
+            className={ui.button}
+            disabled={selecting || bulkPending}
+            onClick={() => startEditing({ kind: 'edit', word: saveNotice.word })}
+          >
+            Открыть
+          </button>
+        </div>
+      )}
+      <div className={`${css.stack} ${css.dictionaryStatus}`}>
         {remove.isError && (
           <p className={ui.error} role="alert">
             {errorMessage(remove.error)}
@@ -721,37 +724,44 @@ export function WordsPage({ userId }: { userId: string }) {
                 />
               </label>
             )}
-            <div className={css.wordMain}>
-              <div className={css.wordHead}>
+            <div className={css.wordHead}>
+              <div className={css.wordIdentity}>
                 <strong lang="en">{word.headword}</strong>
                 {word.transcription && (
-                  <span className={ui.muted}>
-                    {word.transcription_dialect && `${word.transcription_dialect} · `}
-                    {word.transcription}
-                  </span>
+                  <>
+                    {' '}
+                    <span className={`${ui.muted} ${css.wordTranscription}`}>
+                      {word.transcription_dialect && `${word.transcription_dialect} · `}
+                      {word.transcription}
+                    </span>
+                  </>
                 )}
-                <SpeakButton
-                  text={word.headword}
-                  lang="en-US"
-                  locale={
-                    word.transcription_dialect === 'UK'
-                      ? 'en-GB'
-                      : word.transcription_dialect === 'US'
-                        ? 'en-US'
-                        : undefined
-                  }
-                />
               </div>
+              <SpeakButton
+                className={css.wordSpeak}
+                text={word.headword}
+                lang="en-US"
+                locale={
+                  word.transcription_dialect === 'UK'
+                    ? 'en-GB'
+                    : word.transcription_dialect === 'US'
+                      ? 'en-US'
+                      : undefined
+                }
+              />
+            </div>
+            <div className={css.wordSide}>
+              <span className={css.percent}>
+                <span className="visually-hidden">Прогресс: </span>
+                {Math.min(100, word.progress)}%
+              </span>
+              <div className={css.meter}>
+                <ProgressBar value={word.progress} />
+              </div>
+            </div>
+            <div className={css.wordMain}>
               <div className={css.wordTranslations} lang="ru">
-                {word.translations.map((translation, i) => (
-                  <span
-                    className={i === 0 ? css.primaryTranslation : css.wordTranslation}
-                    key={`${translation}-${i}`}
-                  >
-                    <span>{translation}</span>
-                    <SpeakButton text={translation} lang="ru-RU" />
-                  </span>
-                ))}
+                {word.translations.join(', ')}
               </div>
               {word.tags.length > 0 && (
                 <div className={css.wordTags} aria-label="Теги слова">
@@ -850,6 +860,13 @@ export function WordsPage({ userId }: { userId: string }) {
                   <span>Удалить</span>
                 </button>
               </div>
+              <div className={css.translationSpeech} role="group" aria-label="Озвучить переводы">
+                {word.translations.map((translation, i) => (
+                  <SpeakButton key={`${translation}-${i}`} text={translation} lang="ru-RU">
+                    <span lang="ru">{translation}</span>
+                  </SpeakButton>
+                ))}
+              </div>
               <div
                 className={css.pronunciationLinks}
                 role="group"
@@ -875,12 +892,6 @@ export function WordsPage({ userId }: { userId: string }) {
                 )}
               </div>
             </details>
-            <div className={css.wordSide}>
-              <span className={css.percent}>{Math.min(100, word.progress)}%</span>
-              <div className={css.meter}>
-                <ProgressBar value={word.progress} />
-              </div>
-            </div>
           </li>
         ))}
       </ul>

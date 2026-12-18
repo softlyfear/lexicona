@@ -1182,7 +1182,7 @@ function WordFields({
             )}
           </div>
           <label className={ui.field}>
-            <span className={ui.label}>Переводы — по одному в строке, первый основной</span>
+            <span className={ui.label}>Переводы — по одному в строке</span>
             <textarea
               ref={translationsInput}
               className={`${ui.input} ${formCss.translationsInput}`}
