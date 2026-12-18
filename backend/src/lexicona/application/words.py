@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -71,6 +72,35 @@ def ref_key(value: str) -> str:
     return unicodedata.normalize("NFC", value.strip())
 
 
+def _single_line_form(value: object) -> object:
+    if isinstance(value, str) and value and value.splitlines() != [value]:
+        raise ValueError("verb forms must be single-line")
+    return value
+
+
+VerbFormText = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=99),
+    BeforeValidator(_single_line_form),
+]
+
+
+class VerbForms(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    past_simple: list[VerbFormText] = Field(min_length=1, max_length=10)
+    past_participle: list[VerbFormText] = Field(min_length=1, max_length=10)
+
+    @field_validator("past_simple", "past_participle")
+    @classmethod
+    def unique_forms(cls, value: list[str]) -> list[str]:
+        for form in value:
+            form.encode("utf-8")
+        normalized = {normalize(form) for form in value}
+        if "" in normalized or len(normalized) != len(value):
+            raise ValueError("verb forms must be nonblank and unique within each tense")
+        return value
+
+
 class WordIn(BaseModel):
     headword: Text200
     translations: list[Text200] = Field(min_length=1, max_length=10)
@@ -81,6 +111,7 @@ class WordIn(BaseModel):
     note: Annotated[Text4000 | None, Blank] = None
     tags: list[str] = Field(default_factory=list, max_length=MAX_WORD_TAGS)
     source_refs: list[SourceRef] = Field(default_factory=list, max_length=20)
+    verb_forms: VerbForms | None = None
 
     @model_validator(mode="after")
     def valid_transcription_dialect(self) -> Self:
@@ -137,6 +168,7 @@ class WordOut(BaseModel):
     tags: list[TagOut]
     headword: str
     source_refs: list[SourceRef]
+    verb_forms: VerbForms | None = None
     translations: list[str]
     transcription: str | None
     transcription_dialect: Literal["US", "UK"] | None
@@ -157,6 +189,7 @@ class WordOut(BaseModel):
             tags=tags,
             headword=word.headword,
             source_refs=word.source_refs or [],
+            verb_forms=VerbForms.model_validate(word.verb_forms) if word.verb_forms else None,
             translations=[t.text for t in word.translations],
             transcription=word.transcription,
             transcription_dialect=word.transcription_dialect,
@@ -196,12 +229,13 @@ async def _ensure_unique_headword(
         raise WordError("word_exists")
 
 
-def _meaning(word: Word) -> tuple[str, frozenset[str]]:
-    # Order is not part of the meaning. The same translations keep their progress.
-    return word.normalized_headword, frozenset(item.normalized_text for item in word.translations)
+def _forms_key(forms: dict[str, list[str]] | None) -> dict[str, frozenset[str]] | None:
+    if forms is None:
+        return None
+    return {tense: frozenset(map(normalize, variants)) for tense, variants in forms.items()}
 
 
-def _fill(word: Word, body: WordIn) -> None:
+def _fill(word: Word, body: WordIn, verb_forms: dict[str, list[str]] | None) -> None:
     normalized_headword = normalize(body.headword)
     if (
         "transcription_dialect" in body.model_fields_set
@@ -211,6 +245,7 @@ def _fill(word: Word, body: WordIn) -> None:
         word.transcription_dialect = body.transcription_dialect
     word.headword = body.headword
     word.normalized_headword = normalized_headword
+    word.verb_forms = verb_forms
     word.transcription = body.transcription
     word.example_en = body.example_en
     word.example_ru = body.example_ru
@@ -307,7 +342,7 @@ async def project_words(db: AsyncSession, owner_id: str, words: list[Word]) -> l
 
 async def create_word(db: AsyncSession, owner_id: str, body: WordIn) -> Word:
     word = Word(owner_id=owner_id)
-    _fill(word, body)
+    _fill(word, body, body.verb_forms.model_dump() if body.verb_forms else None)
     await _ensure_unique_headword(db, owner_id, word.normalized_headword)
     db.add(word)
     await db.flush()
@@ -370,15 +405,26 @@ def reset_word_learning(
 
 async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_reset: bool) -> None:
     owner_id = word.owner_id
-    meaning_before = _meaning(word)
-    meaning_after = normalize(body.headword), frozenset(map(normalize, body.translations))
-    if meaning_after[0] != meaning_before[0]:
-        await _ensure_unique_headword(db, owner_id, meaning_after[0], except_id=word.id)
-    if meaning_before != meaning_after and not confirm_reset:
+    headword = normalize(body.headword)
+    headword_changed = headword != word.normalized_headword
+    if headword_changed:
+        await _ensure_unique_headword(db, owner_id, headword, except_id=word.id)
+
+    verb_forms = word.verb_forms
+    if headword_changed or "verb_forms" in body.model_fields_set:
+        verb_forms = body.verb_forms.model_dump() if body.verb_forms else None
+    # Variant and translation order do not affect what the user has to learn.
+    meaning_changed = (
+        headword_changed
+        or {row.normalized_text for row in word.translations}
+        != {normalize(text) for text in body.translations}
+        or _forms_key(verb_forms) != _forms_key(word.verb_forms)
+    )
+    if meaning_changed and not confirm_reset:
         raise WordError("confirm_word_reset")
-    _fill(word, body)
+    _fill(word, body, verb_forms)
     word.edit_revision += 1
-    if meaning_before != meaning_after:
+    if meaning_changed:
         # A different word or meaning is a new thing to learn, with a monotonic version.
         word.content_version += 1
         reset_word_learning(

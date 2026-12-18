@@ -702,6 +702,14 @@ Resume marks an item unavailable when its word training_version changed (exclude
 and restore). The session summary tolerates a corrupt matching snapshot; legacy
 answered rows with NULL delta are read as delta 0.
 
+Dictionary lookup suggests irregular forms by base headword from a bundled list.
+Words optionally store variant lists for `past_simple` and `past_participle`;
+changing either normalized set is a content edit. Online written RU→EN sessions
+that opt in replace at most one prompt with the base form and ask for both inflections.
+The item snapshots both variant lists; its public prompt contains neither list.
+Incorrect answers identify the fields to retry without revealing the correct forms.
+A content edit makes an unfinished forms item unavailable.
+
 api.ts bounds requests (20 s default, 70 s for AI drafts, 40 s for speech
 synthesis) and reports a timeout instead of hanging the screen. The word editor
 warns about unsaved changes (beforeunload and internal navigation) and about a

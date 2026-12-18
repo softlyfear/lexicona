@@ -1,5 +1,16 @@
-import { ApiError, type Word } from './api'
+import { ApiError, type VerbForms, type Word } from './api'
 import { normalizedAnswer } from './words'
+
+export function verbFormsKey(forms?: VerbForms | null) {
+  const normalize = (variants: string[]) => [...new Set(variants.map(normalizedAnswer))].sort()
+  return JSON.stringify(
+    forms ? [normalize(forms.past_simple), normalize(forms.past_participle)] : [],
+  )
+}
+
+export function verbFormsSequence(headword: string, forms: VerbForms) {
+  return `${headword} → ${forms.past_simple.join(' / ')} → ${forms.past_participle.join(' / ')}`
+}
 
 export function isWordEditConflict(error: unknown) {
   return error instanceof ApiError && error.status === 412 && error.message === 'word_changed'
@@ -14,12 +25,13 @@ export function wordEditOutcome(
   const sameTranslations =
     before.translations.map(normalizedAnswer).sort().join('\0') ===
     saved.translations.map(normalizedAnswer).sort().join('\0')
+  const sameVerbForms = verbFormsKey(before.verb_forms) === verbFormsKey(saved.verb_forms)
   // IPA belongs to the English prompt. A new headword still shows the old question.
   const showTranscription =
     sameHeadword && session.mode !== 'cloze' && session.direction !== 'ru_en'
   return {
     note:
-      sameHeadword && sameTranslations
+      sameHeadword && sameTranslations && sameVerbForms
         ? 'Правка сохранена в словаре.'
         : 'Правка сохранена в словаре. Это задание остаётся с прежним вопросом.',
     transcription: showTranscription ? saved.transcription?.trim() || null : undefined,

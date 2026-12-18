@@ -119,6 +119,9 @@ class Word(Base):
     headword: Mapped[str] = mapped_column(String(200))
     normalized_headword: Mapped[str] = mapped_column(String(200), index=True)
     source_refs: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
+    verb_forms: Mapped[dict[str, list[str]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     transcription: Mapped[str | None] = mapped_column(String(300))
     transcription_dialect: Mapped[Literal["US", "UK"] | None] = mapped_column(String(2))
     example_en: Mapped[str | None] = mapped_column(Text)
@@ -336,6 +339,9 @@ class TrainingItem(Base):
     correct_option: Mapped[int | None]
     chosen_option: Mapped[int | None]
     expected_answers: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    expected_verb_forms: Mapped[dict[str, list[str]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     submitted_text: Mapped[str | None] = mapped_column(String(200), nullable=True)
     revealed_at: Mapped[datetime | None]
     grade: Mapped[str | None] = mapped_column(String(8), nullable=True)

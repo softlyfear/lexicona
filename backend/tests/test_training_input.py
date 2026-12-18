@@ -48,6 +48,77 @@ async def test_input_checks_snapshot_without_leaking(
     assert response.headers["cache-control"] == "no-store"
 
 
+async def test_verb_forms_are_checked_by_field_and_resume_without_revealing(alice: Client) -> None:
+    word = {
+        "headword": "forget",
+        "translations": ["забывать"],
+        "verb_forms": {"past_simple": ["forgot"], "past_participle": ["forgotten", "forgot"]},
+    }
+    saved = await alice.post("/api/words", json=word)
+    assert saved.status_code == 201, saved.text
+    regular = await start_input(alice, "ru_en")
+    assert regular["prompt"] == "забывать"
+    assert "asks_verb_forms" not in regular
+
+    started = await alice.post(
+        "/api/training/sessions",
+        json={"mode": "input", "direction": "ru_en", "include_verb_forms": True},
+    )
+    assert started.status_code == 201, started.text
+    session = started.json()
+    item = session["items"][0]
+    assert item["asks_verb_forms"] is True
+    assert item["prompt"] == "forget"
+    assert "forgot" not in started.text
+    url = f"/api/training/items/{item['id']}"
+    assert (await alice.post(f"{url}/hint", json={"text": ""})).status_code == 422
+    assert (await alice.post(f"{url}/answer", json={"text": "forgot"})).status_code == 422
+
+    swapped = {"past_simple": "forgotten", "past_participle": "forgot"}
+    wrong = await alice.post(f"{url}/answer", json=swapped)
+    assert wrong.status_code == 200
+    assert (wrong.json()["correct"], wrong.json()["delta"]) == (False, -4)
+    assert wrong.json()["incorrect_forms"] == ["past_simple"]
+    assert wrong.json()["expected_answers"] == []
+    resumed = await alice.get(f"/api/training/sessions/{session['id']}")
+    snapshot = resumed.json()["items"][0]
+    assert snapshot["asks_verb_forms"] is True
+    assert snapshot["state"] == "retryable"
+    assert snapshot["result"]["submitted_text"] == "forgotten\nforgot"
+    assert snapshot["result"]["incorrect_forms"] == ["past_simple"]
+    assert "expected_answers" not in snapshot["result"]
+
+    corrected = {"past_simple": " FORGOT. ", "past_participle": "forgot"}
+    correct = await alice.post(f"{url}/answer", json=corrected)
+    assert correct.status_code == 200
+    assert (correct.json()["correct"], correct.json()["delta"]) == (True, 0)
+    assert correct.json()["expected_answers"] == ["forgot", "forgotten / forgot"]
+
+
+async def test_editing_verb_forms_invalidates_the_open_forms_exercise(alice: Client) -> None:
+    word = {
+        "headword": "go",
+        "translations": ["идти"],
+        "verb_forms": {"past_simple": ["went"], "past_participle": ["gone"]},
+    }
+    saved = await alice.post("/api/words", json=word)
+    assert saved.status_code == 201, saved.text
+    started = await alice.post(
+        "/api/training/sessions",
+        json={"mode": "input", "direction": "ru_en", "include_verb_forms": True},
+    )
+    assert started.status_code == 201, started.text
+    session = started.json()
+    updated = await alice.put(f"/api/words/{saved.json()['id']}", json={**word, "verb_forms": None})
+    assert updated.status_code == 200, updated.text
+    item = session["items"][0]
+    resumed = await alice.get(f"/api/training/sessions/{session['id']}")
+    assert resumed.json()["items"][0]["result"]["outcome"] == "unavailable"
+    revealed = await alice.post(f"/api/training/items/{item['id']}/reveal")
+    assert revealed.json()["outcome"] == "unavailable"
+    assert "expected_answers" not in revealed.json()
+
+
 async def test_input_invalid_answers_do_not_close_item(alice: Client) -> None:
     await add_word(alice, "cat", "кот")
     item = await start_input(alice)

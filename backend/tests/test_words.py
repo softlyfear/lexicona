@@ -2,13 +2,13 @@ import asyncio
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.application import words as word_application
 from lexicona.application.tags import TagOut, tags_for_words
 from lexicona.infrastructure.db import Database
-from lexicona.infrastructure.models import AuthSession, Word, WordTranslation
+from lexicona.infrastructure.models import AuthSession, Word, WordProgress, WordTranslation
 from lexicona.interfaces.http.routers import words as words_router
 from tests.conftest import Client, add_word
 
@@ -244,6 +244,101 @@ async def test_legacy_headword_change_clears_transcription_dialect(alice: Client
     )
     assert edited.status_code == 200
     assert edited.json()["transcription_dialect"] is None
+
+
+async def test_verb_forms_edits_reset_only_substantive_changes(
+    app: FastAPI, alice: Client, bob: Client
+) -> None:
+    forms = {"past_simple": [" got "], "past_participle": ["got", "gotten"]}
+    word = await add_word(alice, "get", "получать", verb_forms=forms)
+    forms["past_simple"] = ["got"]
+    assert word["verb_forms"] == forms
+    path = f"/api/words/{word['id']}"
+    assert (await alice.get("/api/words")).json()[0]["verb_forms"] == forms
+    assert (await bob.get(path)).status_code == 404
+    assert (await bob.get("/api/words")).json() == []
+    legacy = {"headword": " Get. ", "translations": ["получать"]}
+    assert (await bob.put(path, json={**legacy, "verb_forms": None})).status_code == 404
+    await set_progress(app, word["id"], 40)
+    async with app.state.db.sessions() as db:
+        await db.execute(
+            update(WordProgress)
+            .where(WordProgress.word_id == word["id"])
+            .values(stage=3, has_review=True, success_streak=3, review_count=4)
+        )
+        await db.commit()
+    kept = await alice.put(path, json=legacy)
+    assert kept.status_code == 200
+    assert (kept.json()["verb_forms"], kept.json()["progress"]) == (forms, 40)
+
+    cosmetic = {"past_simple": ["Got."], "past_participle": ["GOTTEN", "got"]}
+    kept = await alice.put(path, json={**legacy, "verb_forms": cosmetic})
+    assert kept.status_code == 200
+    assert (kept.json()["verb_forms"], kept.json()["progress"]) == (cosmetic, 40)
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and saved.content_version == 1
+
+    changed = {**forms, "past_participle": ["gotten"]}
+    response = await alice.put(path, json={**legacy, "verb_forms": changed})
+    assert response.status_code == 200
+    assert (response.json()["verb_forms"], response.json()["progress"]) == (changed, 0)
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and (saved.content_version, saved.training_version) == (2, 1)
+        schedule = await db.get(WordProgress, {"owner_id": saved.owner_id, "word_id": saved.id})
+        assert schedule is not None and schedule.progress_version == 2
+        assert (
+            schedule.stage,
+            schedule.has_review,
+            schedule.success_streak,
+            schedule.review_count,
+        ) == (0, False, 0, 0)
+    cleared = await alice.put(path, json={**legacy, "verb_forms": None})
+    assert cleared.status_code == 200 and cleared.json()["verb_forms"] is None
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and saved.content_version == 3
+        assert await db.scalar(select(Word.verb_forms.is_(None)).where(Word.id == saved.id))
+
+
+async def test_verb_forms_omission_clears_on_rename_but_never_auto_applies(alice: Client) -> None:
+    no_forms = await add_word(alice, "write", "писать")
+    assert no_forms["verb_forms"] is None
+    forms = {"past_simple": ["went"], "past_participle": ["gone"]}
+    word = await add_word(alice, "go", "идти", verb_forms=forms)
+    path = f"/api/words/{word['id']}"
+    changed = await alice.put(path, json={"headword": "run", "translations": ["бежать"]})
+    assert changed.status_code == 200 and changed.json()["verb_forms"] is None
+    forms = {"past_simple": ["ran"], "past_participle": ["run"]}
+    changed = await alice.put(
+        path, json={"headword": "re-run", "translations": ["бежать"], "verb_forms": forms}
+    )
+    assert changed.status_code == 200 and changed.json()["verb_forms"] == forms
+
+
+async def test_rejects_invalid_verb_forms(alice: Client) -> None:
+    head = {"headword": "go", "translations": ["идти"]}
+    fields = {"past_simple": ["went"], "past_participle": ["gone"]}
+    for forms in (
+        {"past_simple": ["went"]},
+        {**fields, "past_simple": []},
+        {**fields, "past_simple": ["Went.", "went"]},
+        {**fields, "past_simple": [" . "]},
+        {**fields, "past_simple": [12]},
+        {**fields, "past_simple": [str(i) for i in range(11)]},
+        {**fields, "past_simple": ["x" * 100]},
+        {**fields, "past_simple": ["went\nsomewhere"]},
+        {**fields, "past_simple": ["went\r"]},
+        {**fields, "past_simple": ["went\u2028somewhere"]},
+        {**fields, "other": ["go"]},
+    ):
+        response = await alice.post("/api/words", json={**head, "verb_forms": forms})
+        assert response.status_code == 422, (forms, response.text)
+    fields["past_simple"] = [" " + "x" * 99 + " "]
+    saved = await alice.post("/api/words", json={**head, "verb_forms": fields})
+    assert saved.status_code == 201
+    assert saved.json()["verb_forms"]["past_simple"] == ["x" * 99]
 
 
 @pytest.mark.parametrize(

@@ -55,6 +55,9 @@ _OFFLINE_CHOICE_TRACKS: tuple[tuple[OfflineMode, OfflineDirection], ...] = (
     ("choice", "en_ru"),
     ("choice", "ru_en"),
 )
+VerbFormKey = Literal["past_simple", "past_participle"]
+_VERB_FORM_KEYS: tuple[VerbFormKey, ...] = ("past_simple", "past_participle")
+VerbFormAnswer = Annotated[str, StringConstraints(max_length=99, strict=True)]
 
 
 class SessionIn(BaseModel):
@@ -79,6 +82,7 @@ class SessionIn(BaseModel):
     ] = "random"
     shuffle: StrictBool = False
     include_learned: StrictBool = False
+    include_verb_forms: StrictBool = False
     selection_seed: (
         Annotated[str, StringConstraints(pattern=r"^[0-9a-fA-F]{32}$", strict=True)] | None
     ) = None
@@ -112,12 +116,16 @@ class ItemOut(BaseModel):
     word_id: str | None = None
 
 
+class VerbFormsItemOut(ItemOut):
+    asks_verb_forms: Literal[True] = True
+
+
 class SessionOut(BaseModel):
     id: str
     mode: str
     direction: str
     purpose: Literal["scheduled", "free"]
-    items: list[ItemOut]
+    items: list[VerbFormsItemOut | ItemOut]
 
 
 class OfflinePackIn(BaseModel):
@@ -191,6 +199,21 @@ class TextAnswerIn(BaseModel):
         return value
 
 
+class VerbFormsAnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    past_simple: VerbFormAnswer
+    past_participle: VerbFormAnswer
+
+    @field_validator("past_simple", "past_participle")
+    @classmethod
+    def valid_form(cls, value: str) -> str:
+        if "\n" in value or "\r" in value or not normalize_answer(value):
+            raise ValueError("answer must be a nonblank single line")
+        value.encode("utf-8")
+        return value
+
+
 class LetterHintIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -224,6 +247,10 @@ class TextAnswerOut(BaseModel):
     expected_answers: list[str]
     delta: int
     progress: int | None
+
+
+class VerbFormsAnswerOut(TextAnswerOut):
+    incorrect_forms: list[VerbFormKey]
 
 
 class RevealOut(BaseModel):
@@ -265,6 +292,7 @@ class UnavailableOut(BaseModel):
 
 TerminalOut = (
     AnswerOut
+    | VerbFormsAnswerOut
     | TextAnswerOut
     | GradeAnswerOut
     | ChoiceAssistedOut
@@ -355,20 +383,24 @@ def _prompt_text(word: Word, direction: str) -> str:
     return ", ".join(translation.text for translation in word.translations)
 
 
-def _input_item(word: Word, direction: str, position: int, schedule: WordProgress) -> TrainingItem:
+def _input_item(
+    word: Word, direction: str, position: int, schedule: WordProgress, *, verb_forms: bool = False
+) -> TrainingItem:
+    answers = (
+        [translation.text for translation in word.translations]
+        if direction == "en_ru"
+        else [word.headword]
+    )
     return TrainingItem(
         word_id=word.id,
         word_content_version=word.content_version,
         word_training_version=word.training_version,
         word_progress_version=schedule.progress_version,
         position=position,
-        prompt=_prompt_text(word, direction),
+        prompt=word.headword if verb_forms else _prompt_text(word, direction),
         options=[],
-        expected_answers=(
-            [translation.text for translation in word.translations]
-            if direction == "en_ru"
-            else [word.headword]
-        ),
+        expected_verb_forms=word.verb_forms if verb_forms else None,
+        expected_answers=None if verb_forms else answers,
     )
 
 
@@ -594,6 +626,13 @@ async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionO
                     )
                 )
     else:
+        # Keep the regular word prompts and replace at most one with a forms question.
+        forms_candidates = (
+            [word.id for word in targets if word.verb_forms]
+            if body.include_verb_forms and body.mode == "input" and body.direction == "ru_en"
+            else []
+        )
+        forms_word = rng.choice(forms_candidates) if forms_candidates else None
         for target in targets:
             if body.size != "all" and len(session.items) == body.size:
                 break
@@ -604,7 +643,13 @@ async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionO
                 prompt, options, correct = built
             else:
                 session.items.append(
-                    _input_item(target, body.direction, len(session.items), schedules[target.id])
+                    _input_item(
+                        target,
+                        body.direction,
+                        len(session.items),
+                        schedules[target.id],
+                        verb_forms=target.id == forms_word,
+                    )
                 )
                 continue
             session.items.append(
@@ -627,21 +672,24 @@ async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionO
     }
     db.add(session)
     await db.commit()
+    items: list[VerbFormsItemOut | ItemOut] = []
+    for item in session.items:
+        public = ItemOut(
+            id=item.id,
+            prompt=item.prompt,
+            options=item.options,
+            transcription=shown_transcription.get(item.word_id) if item.word_id else None,
+            word_id=item.word_id,
+        )
+        if item.expected_verb_forms is not None:
+            public = VerbFormsItemOut(**public.model_dump())
+        items.append(public)
     return SessionOut(
         id=session.id,
         mode=session.mode,
         direction=session.direction,
         purpose=body.purpose,
-        items=[
-            ItemOut(
-                id=i.id,
-                prompt=i.prompt,
-                options=i.options,
-                transcription=shown_transcription.get(i.word_id) if i.word_id else None,
-                word_id=i.word_id,
-            )
-            for i in session.items
-        ],
+        items=items,
     )
 
 
@@ -993,6 +1041,10 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
                 result["chosen_option"] = item.chosen_option
             if item.submitted_text is not None:
                 result["submitted_text"] = item.submitted_text
+                if item.expected_verb_forms is not None:
+                    result["incorrect_forms"] = _incorrect_forms(
+                        item.expected_verb_forms, item.submitted_text
+                    )
         elif item.revealed_at is not None:
             state = "revealed"
             result = RevealOut(expected_answers=item.expected_answers or []).model_dump()
@@ -1005,6 +1057,7 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
                 "prompt": item.prompt,
                 "options": item.options,
                 "transcription": _prompt_transcription(word, session.mode, session.direction),
+                **({"asks_verb_forms": True} if item.expected_verb_forms is not None else {}),
                 "state": state,
                 "result": result,
             }
@@ -1085,6 +1138,21 @@ async def session_summary(session_id: str, auth: CurrentAuth, db: Db) -> Session
     return await summarize_session(db, session)
 
 
+def _display_answers(item: TrainingItem) -> list[str]:
+    if item.expected_verb_forms is not None:
+        return [" / ".join(item.expected_verb_forms[key]) for key in _VERB_FORM_KEYS]
+    assert item.expected_answers is not None
+    return item.expected_answers
+
+
+def _incorrect_forms(forms: dict[str, list[str]], submitted: str) -> list[VerbFormKey]:
+    return [
+        key
+        for key, value in zip(_VERB_FORM_KEYS, submitted.split("\n", 1), strict=True)
+        if normalize_answer(value) not in {normalize_answer(answer) for answer in forms[key]}
+    ]
+
+
 def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
     delta = item.delta if item.delta is not None else 0
     if item.outcome == "unavailable":
@@ -1101,8 +1169,7 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
                 correct_option=item.correct_option,
                 progress=word_progress,
             )
-        assert item.expected_answers is not None
-        return AssistedOut(expected_answers=item.expected_answers, progress=word_progress)
+        return AssistedOut(expected_answers=_display_answers(item), progress=word_progress)
     assert item.outcome in (None, "answered") and item.answered_at is not None
     if item.session.mode == "cards":
         assert item.grade is not None
@@ -1116,11 +1183,19 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
     assert item.is_correct is not None
     if item.session.mode in ("input", "cloze"):
         assert item.submitted_text is not None
-        assert item.expected_answers is not None
+        if item.expected_verb_forms is not None:
+            return VerbFormsAnswerOut(
+                correct=item.is_correct,
+                submitted_text=item.submitted_text,
+                expected_answers=_display_answers(item) if item.is_correct else [],
+                incorrect_forms=_incorrect_forms(item.expected_verb_forms, item.submitted_text),
+                delta=delta,
+                progress=word_progress,
+            )
         return TextAnswerOut(
             correct=item.is_correct,
             submitted_text=item.submitted_text,
-            expected_answers=item.expected_answers,
+            expected_answers=_display_answers(item),
             delta=delta,
             progress=word_progress,
         )
@@ -1207,7 +1282,11 @@ async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | Te
     if item.outcome is not None:
         return _answer_out(item, word.progress)
 
-    eligible = _eligible(auth, include_learned=item.session.include_learned)
+    eligible = _eligible(
+        auth,
+        include_learned=item.session.include_learned,
+        current_content=item.expected_verb_forms is not None,
+    )
     now = utcnow()
     if item.session.mode == "cards":
         await db.execute(
@@ -1272,7 +1351,9 @@ async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
                         _eligible(
                             auth,
                             include_learned=item.session.include_learned,
-                            current_content=item.session.is_offline,
+                            current_content=(
+                                item.session.is_offline or item.expected_verb_forms is not None
+                            ),
                         ),
                         "skipped",
                     ),
@@ -1330,7 +1411,10 @@ async def hint_item(item_id: str, body: LetterHintIn, auth: CurrentAuth, db: Db)
 
 @router.post("/items/{item_id}/answer")
 async def answer_item(
-    item_id: str, body: AnswerIn | TextAnswerIn | GradeAnswerIn, auth: CurrentAuth, db: Db
+    item_id: str,
+    body: AnswerIn | TextAnswerIn | VerbFormsAnswerIn | GradeAnswerIn,
+    auth: CurrentAuth,
+    db: Db,
 ) -> TerminalOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
 
@@ -1341,9 +1425,13 @@ async def answer_item(
             raise HTTPException(409, "session_finished")
         return UnavailableOut(reason="word_deleted", progress=None)
 
+    asks_verb_forms = item.expected_verb_forms is not None
     if (
         (item.session.mode in ("choice", "matching") and not isinstance(body, AnswerIn))
-        or (item.session.mode in ("input", "cloze") and not isinstance(body, TextAnswerIn))
+        or (
+            item.session.mode in ("input", "cloze")
+            and not isinstance(body, VerbFormsAnswerIn if asks_verb_forms else TextAnswerIn)
+        )
         or (item.session.mode == "cards" and not isinstance(body, GradeAnswerIn))
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer_for_mode")
@@ -1359,14 +1447,20 @@ async def answer_item(
         chosen_option = body.option
         submitted_text = None
         grade = "good" if correct else "again"
-    elif isinstance(body, TextAnswerIn):
-        assert item.expected_answers is not None
-        correct = normalize_answer(body.text) in {
-            normalize_answer(answer) for answer in item.expected_answers
-        }
+    elif isinstance(body, (TextAnswerIn, VerbFormsAnswerIn)):
+        if isinstance(body, VerbFormsAnswerIn):
+            forms = item.expected_verb_forms
+            assert forms is not None
+            submitted_text = f"{body.past_simple}\n{body.past_participle}"
+            correct = not _incorrect_forms(forms, submitted_text)
+        else:
+            assert item.expected_answers is not None
+            correct = normalize_answer(body.text) in {
+                normalize_answer(answer) for answer in item.expected_answers
+            }
+            submitted_text = body.text
         kind = AnswerKind.TYPED
         chosen_option = None
-        submitted_text = body.text
         grade = "good" if correct else "again"
     else:
         correct = None  # Card ratings are self-assessment, not objective answers.
@@ -1404,7 +1498,7 @@ async def answer_item(
     eligible = _eligible(
         auth,
         include_learned=item.session.include_learned,
-        current_content=item.session.is_offline,
+        current_content=item.session.is_offline or asks_verb_forms,
     )
     card_ready = (
         or_(~eligible, TrainingItem.revealed_at.is_not(None))

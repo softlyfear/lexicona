@@ -95,12 +95,40 @@ async def test_lookup_auth_csrf_and_unavailable(
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["matches"][0]["headword"] == "apple"
+        assert response.json()["verb_forms"] is None
         assert (await client.get("/api/dictionary/notices")).json()["copying"] == "license"
     path.unlink()
     response = await alice.post("/api/dictionary/lookup", json={"headword": "apple"})
     assert response.status_code == 503 and response.json()["detail"] == "dictionary_unavailable"
     assert response.headers["cache-control"] == "no-store"
     await add_word(alice, "manual", "ручной")
+
+
+async def test_lookup_suggests_only_the_requested_base_verb(
+    app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index.sqlite3"
+    data = archive(TEI.replace(b"apple", b"get"))
+    build_fixture(monkeypatch, path, data)
+    app.state.settings.dictionary_path = path
+    expected = {"past_simple": ["got"], "past_participle": ["got", "gotten"]}
+    url = "/api/dictionary/lookup"
+    for headword in ("get", " GeT "):
+        response = await alice.post(url, json={"headword": headword})
+        assert response.status_code == 200 and response.json()["matches"]
+        assert response.json()["verb_forms"] == expected
+
+    for headword in ("got", "get up", "gget", "walk"):
+        response = await alice.post(url, json={"headword": headword})
+        assert response.status_code == 200 and response.json()["verb_forms"] is None
+
+    # A missing optional index does not prevent returning deterministic forms.
+    path.unlink()
+    response = await alice.post(url, json={"headword": "get"})
+    assert response.status_code == 200
+    assert response.json()["matches"] == []
+    assert response.json()["machine_translation"] is None
+    assert response.json()["verb_forms"] == expected
 
 
 async def test_refs_survival_validation_and_ownership(
@@ -240,10 +268,12 @@ async def test_missing_index_keeps_the_machine_fallback(
         _key: str, _model: str, headword: str, dialect: translation.Dialect
     ) -> translation.MachineTranslation:
         calls.append(headword)
-        return translation.MachineTranslation("openrouter", "яблоко")
+        # Provider data has no verb forms; lookup adds them independently.
+        return translation.MachineTranslation("openrouter", "идти")
 
     monkeypatch.setattr(translation, "translate_openrouter", fake_translate)
-    response = await alice.post("/api/dictionary/lookup", json={"headword": "apple"})
+    response = await alice.post("/api/dictionary/lookup", json={"headword": "go"})
     assert response.status_code == 200
-    assert response.json()["machine_translation"]["text"] == "яблоко"
-    assert calls == ["apple"]
+    assert response.json()["machine_translation"]["text"] == "идти"
+    assert response.json()["verb_forms"] == {"past_simple": ["went"], "past_participle": ["gone"]}
+    assert calls == ["go"]
