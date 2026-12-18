@@ -164,6 +164,14 @@ export function WordsPage({ userId }: { userId: string }) {
     created: boolean
     visit: { key: string }
   } | null>(null)
+  useEffect(() => {
+    if (!saveNotice?.created) return
+    const timer = window.setTimeout(
+      () => setSaveNotice((current) => (current === saveNotice ? null : current)),
+      2500,
+    )
+    return () => window.clearTimeout(timer)
+  }, [saveNotice])
   if (visit.key !== visitKey) {
     setVisit({ key: visitKey })
     setSelected(null)

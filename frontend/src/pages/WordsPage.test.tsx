@@ -1357,6 +1357,33 @@ describe('сортировка словаря', () => {
     expect(screen.getByText('Фильтры').closest('summary')).toHaveFocus()
   })
 
+  it('убирает уведомление о добавлении слова вместе с кнопкой через 2,5 секунды', async () => {
+    vi.mocked(api.createWord).mockResolvedValue(word('3', 'tension'))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'tension')
+    await user.type(screen.getByLabelText('Переводы — по одному в строке'), 'напряжение')
+
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Сохранить слово' }))
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(screen.getByText('Слово добавлено.')).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Открыть' })).toBeVisible()
+
+      act(() => vi.advanceTimersByTime(2000))
+      expect(screen.getByText('Слово добавлено.')).toBeVisible()
+      act(() => vi.advanceTimersByTime(500))
+      expect(screen.queryByText('Слово добавлено.')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Открыть' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('совмещает фильтр любого тега с URL и историей и позволяет снять пустой результат', async () => {
     vi.mocked(api.listTags).mockResolvedValue([
       { id: 'b', name: 'Работа' },
