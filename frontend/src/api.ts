@@ -177,6 +177,7 @@ export interface DictionaryLookup {
   spelling_suggestions?: string[]
   machine_translation?: MachineTranslation | null
   machine_transcription?: string | null
+  verb_forms?: VerbForms | null
 }
 export interface DictionaryNotices {
   source: DictionarySource
@@ -188,9 +189,15 @@ export interface DictionaryNotices {
 
 export type TranscriptionDialect = 'US' | 'UK'
 
+export interface VerbForms {
+  past_simple: string[]
+  past_participle: string[]
+}
+
 export interface WordInput {
   headword: string
   translations: string[]
+  verb_forms?: VerbForms | null
   transcription: string | null
   transcription_dialect?: TranscriptionDialect | null
   example_en: string | null
@@ -249,6 +256,7 @@ export interface TrainingItem {
   options: string[]
   transcription?: string | null
   word_id?: string | null
+  asks_verb_forms?: boolean
 }
 
 export interface TrainingSession {
@@ -331,6 +339,7 @@ export interface RetryableResult {
   correct: false
   chosen_option?: number
   submitted_text?: string
+  incorrect_forms?: VerbFormKey[]
   delta: number
   progress: number
 }
@@ -378,9 +387,12 @@ export interface TextAnswerResult {
   correct: boolean
   submitted_text: string
   expected_answers: string[]
+  incorrect_forms?: VerbFormKey[]
   delta: number
   progress: number
 }
+
+type VerbFormKey = 'past_simple' | 'past_participle'
 
 export interface CardRevealResult {
   outcome: 'revealed'
@@ -1216,6 +1228,7 @@ export const api = {
       purpose,
       include_new: includeNew,
       selection_seed: selectionSeed,
+      include_verb_forms: mode === 'input' && direction === 'ru_en' ? true : undefined,
       ...filters,
     }),
   previewTraining: (
@@ -1275,6 +1288,11 @@ export const api = {
     request<TerminalResult>('POST', `/training/items/${itemId}/answer`, { option }),
   answerText: (itemId: string, text: string) =>
     request<TerminalResult>('POST', `/training/items/${itemId}/answer`, { text }),
+  answerVerbForms: (itemId: string, pastSimple: string, pastParticiple: string) =>
+    request<TerminalResult>('POST', `/training/items/${itemId}/answer`, {
+      past_simple: pastSimple,
+      past_participle: pastParticiple,
+    }),
   letterHint: (itemId: string, text: string) =>
     request<{ text: string; complete: boolean }>('POST', `/training/items/${itemId}/hint`, {
       text,

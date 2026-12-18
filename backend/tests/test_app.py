@@ -32,6 +32,51 @@ def test_migrations_match_models(tmp_path: Path) -> None:
     command.downgrade(config, "base")
 
 
+def test_verb_forms_migration_preserves_words_and_snapshots(tmp_path: Path) -> None:
+    path = tmp_path / "verb-forms.db"
+    config = alembic_config(f"sqlite+aiosqlite:///{path}")
+    prior = "b8f1c2d4e6a7"
+    command.upgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO users (id, login, password_hash, is_admin, difficulty, created_at) "
+            "VALUES ('u', 'alice', 'hash', 0, 'medium', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO words (id, owner_id, headword, normalized_headword, progress, "
+            "content_version, created_at, updated_at) "
+            "VALUES ('w', 'u', 'go', 'go', 20, 2, '2026-01-01', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO training_sessions (id, owner_id, mode, direction, difficulty, created_at) "
+            "VALUES ('s', 'u', 'input', 'ru_en', 'medium', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO training_items (id, session_id, word_id, word_content_version, "
+            "position, prompt, options, expected_answers) "
+            "VALUES ('i', 's', 'w', 2, 0, 'идти', '[]', '[\"go\"]')"
+        )
+        words = db.execute("SELECT * FROM words").fetchall()
+        items = db.execute("SELECT * FROM training_items").fetchall()
+    command.upgrade(config, "4e6d9f8c217a")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM words").fetchall() == [(*words[0], None)]
+        assert db.execute("SELECT * FROM training_items").fetchall() == [(*items[0], None)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        db.execute(
+            "UPDATE training_items SET expected_verb_forms = ?",
+            ('{"past_simple":["went"],"past_participle":["gone"]}',),
+        )
+    with pytest.raises(RuntimeError, match="verb forms or their snapshots"):
+        command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE training_items SET expected_verb_forms = NULL")
+    command.downgrade(config, prior)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM words").fetchall() == words
+        assert db.execute("SELECT * FROM training_items").fetchall() == items
+
+
 def test_admin_account_audit_has_no_content_and_blocks_downgrade(tmp_path: Path) -> None:
     import sqlite3
 

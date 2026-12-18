@@ -73,6 +73,115 @@ beforeEach(() => {
 
 const duplicateMessage = 'Такое слово или выражение уже есть в словаре.'
 
+it('clears forms for the previous headword after changing the word', async () => {
+  const { submit } = form({
+    ...word,
+    headword: 'write',
+    verb_forms: { past_simple: ['wrote'], past_participle: ['written'] },
+  })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Слово или выражение (EN)' }), {
+    target: { value: 'read' },
+  })
+  expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ headword: 'read', verb_forms: null }),
+  )
+})
+
+it('offers irregular forms separately from translations and accepts them with the keyboard', async () => {
+  const user = userEvent.setup()
+  const dirty = vi.fn()
+  vi.spyOn(api, 'lookupDictionary').mockResolvedValue({
+    source,
+    matches: [
+      {
+        entry_id: 2,
+        headword: 'write',
+        part_of_speech: 'verb',
+        translations: ['писать'],
+        transcriptions: [],
+        match: 'exact',
+      },
+    ],
+    verb_forms: { past_simple: ['wrote'], past_participle: ['written'] },
+  })
+  const { submit } = form({ ...word, headword: 'write' }, dirty)
+  const lookup = screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' })
+  await user.click(lookup)
+
+  const addForms = await screen.findByRole('button', { name: 'Добавить формы' })
+  expect(screen.getByText('write → wrote → written')).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
+  expect(dirty).not.toHaveBeenCalled()
+  addForms.focus()
+  await user.keyboard('{Enter}')
+  const simple = screen.getByRole('textbox', { name: 'Past Simple' })
+  const participle = screen.getByRole('textbox', { name: 'Past Participle' })
+  expect(simple).toHaveFocus()
+  expect(simple).toHaveValue('wrote')
+  expect(participle).toHaveValue('written')
+  expect(dirty).toHaveBeenCalledWith(true)
+  await user.type(participle, '{End}{Enter}writ')
+  await user.click(lookup)
+  expect(await screen.findByRole('button', { name: 'Добавить формы' })).toBeDisabled()
+  expect(participle).toHaveValue('written\nwrit')
+  await user.click(screen.getByRole('button', { name: /писать/ }))
+  await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(window.confirm).toHaveBeenCalledWith('Изменение форм глагола сбросит прогресс. Сохранить?')
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      headword: 'write',
+      translations: ['ручной', 'писать'],
+      verb_forms: { past_simple: ['wrote'], past_participle: ['written', 'writ'] },
+    }),
+  )
+})
+
+it('supports manual forms and does not save until both fields are filled', async () => {
+  const user = userEvent.setup()
+  const { submit } = form({ ...word, headword: 'be' })
+  await user.click(screen.getByRole('button', { name: 'Ввести формы вручную' }))
+  const simple = screen.getByRole('textbox', { name: 'Past Simple' })
+  expect(simple).toHaveFocus()
+  await user.type(simple, 'was{Enter}were')
+  const save = screen.getByRole('button', { name: 'Сохранить' })
+  await user.click(save)
+  expect(screen.getByRole('alert')).toHaveTextContent('Заполните обе формы глагола или удалите их.')
+  expect(submit).not.toHaveBeenCalled()
+  await user.type(screen.getByRole('textbox', { name: 'Past Participle' }), 'been')
+  await user.click(save)
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      verb_forms: { past_simple: ['was', 'were'], past_participle: ['been'] },
+    }),
+  )
+})
+
+it('marks removal of saved forms dirty, permits canceling the reset and sends null when confirmed', async () => {
+  const user = userEvent.setup()
+  const dirty = vi.fn()
+  vi.mocked(window.confirm).mockReturnValueOnce(false)
+  const { submit } = form(
+    {
+      ...word,
+      headword: 'be',
+      verb_forms: { past_simple: ['was', 'were'], past_participle: ['been'] },
+    },
+    dirty,
+  )
+  expect(screen.getByRole('textbox', { name: 'Past Simple' })).toHaveValue('was\nwere')
+  await user.click(screen.getByRole('button', { name: 'Удалить формы' }))
+  expect(screen.getByRole('button', { name: 'Ввести формы вручную' })).toHaveFocus()
+  expect(dirty).toHaveBeenCalledWith(true)
+  const save = screen.getByRole('button', { name: 'Сохранить' })
+  await user.click(save)
+  expect(window.confirm).toHaveBeenCalledWith('Изменение форм глагола сбросит прогресс. Сохранить?')
+  expect(submit).not.toHaveBeenCalled()
+  await user.click(save)
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verb_forms: null }))
+})
+
 function newForm(initial?: Word) {
   const submit = vi.fn()
   const cancel = vi.fn()

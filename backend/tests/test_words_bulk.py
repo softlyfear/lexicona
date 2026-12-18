@@ -174,11 +174,12 @@ async def test_delete_is_serialized_replays_after_restart_and_keeps_history(
 async def test_bulk_state_versions_preserve_progress_and_schedules(
     app: FastAPI, alice: Client
 ) -> None:
-    cat = await add_word(alice, "cat", "кот")
+    forms = {"past_simple": ["went"], "past_participle": ["gone"]}
+    go = await add_word(alice, "go", "идти", verb_forms=forms)
     dog = await add_word(alice, "dog", "пёс")
     owl = await add_word(alice, "owl", "сова")
-    ids = [cat["id"], dog["id"]]
-    await set_progress(app, cat["id"], 37)
+    ids = [go["id"], dog["id"]]
+    await set_progress(app, go["id"], 37)
     assert (
         await alice.patch(f"/api/words/{dog['id']}/training", json={"is_excluded": True})
     ).status_code == 200
@@ -191,7 +192,7 @@ async def test_bulk_state_versions_preserve_progress_and_schedules(
     database: Database = app.state.db
     async with database.sessions() as db:
         for word_id, progress, excluded in [
-            (cat["id"], 37, True),
+            (go["id"], 37, True),
             (dog["id"], 0, True),
             (owl["id"], 0, False),
         ]:
@@ -199,6 +200,7 @@ async def test_bulk_state_versions_preserve_progress_and_schedules(
             assert word is not None
             assert word.is_excluded is excluded and word.is_learned
             assert word.progress == progress and word.content_version == 1
+            assert word.verb_forms == (forms if word_id == go["id"] else None)
             assert word.training_version == (2 if excluded else 1)
             assert word.edit_revision == 1
             schedule = await db.get(WordProgress, (word.owner_id, word.id))
@@ -206,10 +208,10 @@ async def test_bulk_state_versions_preserve_progress_and_schedules(
             assert (schedule.stage, schedule.progress_version, schedule.review_count) == (0, 1, 0)
     # A replay acknowledges the completed intent but must not exclude again.
     assert (
-        await alice.patch(f"/api/words/{cat['id']}/training", json={"is_excluded": False})
+        await alice.patch(f"/api/words/{go['id']}/training", json={"is_excluded": False})
     ).status_code == 200
     assert (await bulk(alice, first, "exclude", *ids)).status_code == 204
-    assert (await alice.get(f"/api/words/{cat['id']}")).json()["is_excluded"] is False
+    assert (await alice.get(f"/api/words/{go['id']}")).json()["is_excluded"] is False
 
 
 async def test_receipt_expiration_does_not_refresh_on_replay_and_new_intent_prunes(

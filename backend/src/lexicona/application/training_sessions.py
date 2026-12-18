@@ -60,12 +60,15 @@ def item_unavailable(session: TrainingSession, item: TrainingItem, word: Word | 
         or word.is_excluded
         or (word.is_learned and not session.include_learned)
         or word.training_version != item.word_training_version
-        or (session.is_offline and word.content_version != item.word_content_version)
+        or (
+            (session.is_offline or item.expected_verb_forms is not None)
+            and word.content_version != item.word_content_version
+        )
     )
 
 
 async def summarize_session(db: AsyncSession, session: TrainingSession) -> SessionSummaryOut:
-    # Neither projection needs prompt, option, answer, or dictionary text.
+    # Load only the fields needed to classify attempts and check item availability.
     statement = (
         select(TrainingItem, Word, AnswerEvent.correct, User.statistics_started_at)
         .select_from(TrainingItem)
@@ -88,6 +91,7 @@ async def summarize_session(db: AsyncSession, session: TrainingSession) -> Sessi
                 TrainingItem.answered_at,
                 TrainingItem.word_training_version,
                 TrainingItem.word_content_version,
+                TrainingItem.expected_verb_forms,
                 raiseload=True,
             ),
             load_only(

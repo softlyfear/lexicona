@@ -25,6 +25,7 @@ vi.mock('../api', async (original) => {
       listTags: () => Promise.resolve([]),
       answer: vi.fn(),
       answerText: vi.fn(),
+      answerVerbForms: vi.fn(),
       revealAnswer: vi.fn(),
       skipItem: vi.fn(),
       letterHint: vi.fn(),
@@ -136,6 +137,37 @@ describe('письменная тренировка', () => {
     expect(results).toHaveTextContent('Точность50%')
     expect(results).toHaveTextContent('Верно1')
     expect(results).toHaveTextContent('Неверно1')
+  })
+
+  it('отправляет две формы и показывает допустимые ответы по отдельности', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.startTraining).mockResolvedValue({
+      id: 's',
+      purpose: 'free',
+      mode: 'input',
+      direction: 'ru_en',
+      items: [{ id: 'i1', prompt: 'learn', options: [], asks_verb_forms: true }],
+    })
+    vi.mocked(api.answerVerbForms).mockResolvedValue({
+      outcome: 'answered',
+      correct: true,
+      submitted_text: 'learnt\nlearned',
+      expected_answers: ['learnt / learned', 'learnt / learned'],
+      delta: 8,
+      progress: 8,
+    })
+    renderPage()
+    await user.click(screen.getByLabelText('Написание слова: RU → EN'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Past Simple' }), 'learnt')
+    expect(screen.getByRole('button', { name: 'Проверить' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Подсказка' })).not.toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Past Participle' }), 'learned{Enter}')
+    expect(api.answerVerbForms).toHaveBeenCalledWith('i1', 'learnt', 'learned')
+    expect(api.answerText).not.toHaveBeenCalled()
+    expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent(
+      'Past Simple: learnt / learned · Past Participle: learnt / learned',
+    )
   })
 
   it('подсказка открывает одну букву и сама отправляет полное слово без баллов', async () => {

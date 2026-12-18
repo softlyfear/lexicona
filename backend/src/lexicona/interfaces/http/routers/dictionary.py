@@ -10,6 +10,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.application.accounts import AI_TRANSLATION_ENABLED
+from lexicona.domain.irregular_verbs import suggest_irregular_forms
 from lexicona.infrastructure import dictionary, translation
 from lexicona.infrastructure.models import AdminAccountAudit, User
 from lexicona.infrastructure.provider_limits import ProviderBusy, ProviderLimits
@@ -272,18 +273,25 @@ async def _machine_translation(
 @router.post("/lookup")
 async def lookup(body: PronunciationIn, settings: AppSettings, calls: Calls) -> dict[str, Any]:
     result = await _lookup_local(body, settings, calls)
+    verb_forms = suggest_irregular_forms(body.headword)
     if result is not None and result["matches"]:
         generated = None
         if not any(match["transcriptions"] for match in result["matches"]):
             generated = await _generated_transcription(calls, settings, body)
-        return {**result, "machine_translation": None, "machine_transcription": generated}
+        return {
+            **result,
+            "machine_translation": None,
+            "machine_transcription": generated,
+            "verb_forms": verb_forms,
+        }
     machine = await _machine_translation(body, settings, calls)
-    if result is None and machine is None:
+    if result is None and machine is None and verb_forms is None:
         raise HTTPException(503, "dictionary_unavailable")
     return {
         **(result or {"source": dictionary.SOURCE, "matches": [], "spelling_suggestions": []}),
         "machine_translation": _machine_payload(machine),
         "machine_transcription": None,
+        "verb_forms": verb_forms,
     }
 
 

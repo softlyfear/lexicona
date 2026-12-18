@@ -432,6 +432,35 @@ describe('сортировка словаря', () => {
     expect(screen.queryByText(/US ·/)).not.toBeInTheDocument()
   })
 
+  it('показывает сохранённые формы глагола и не сбрасывает прогресс при перестановке вариантов', async () => {
+    const saved: Word = {
+      ...word('1', 'be'),
+      verb_forms: { past_simple: ['was', 'were'], past_participle: ['been'] },
+    }
+    const reordered = { past_simple: ['were', 'was'], past_participle: ['been'] }
+    vi.mocked(api.listWords).mockResolvedValue([saved])
+    vi.mocked(api.updateWord).mockResolvedValue({ ...saved, verb_forms: reordered })
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByText('be → was / were → been')).toBeVisible()
+    await user.click(screen.getByLabelText('Действия со словом «be»'))
+    await user.click(screen.getByRole('button', { name: 'Изменить «be»' }))
+    const simple = screen.getByRole('textbox', { name: 'Past Simple' })
+    expect(simple).toHaveValue('was\nwere')
+    await user.clear(simple)
+    await user.type(simple, 'were{Enter}was')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(api.updateWord).toHaveBeenCalledExactlyOnceWith(
+      '1',
+      expect.objectContaining({ verb_forms: reordered }),
+      saved.edit_revision,
+    )
+    confirm.mockRestore()
+  })
+
   it('uses the original dictionary revision after a list refresh and preserves the rejected draft', async () => {
     const user = userEvent.setup()
     const original = { ...word('1', 'book'), edit_revision: 7 }

@@ -69,6 +69,31 @@ def check(response: Response, status: int, detail: str | None = None) -> None:
         assert response.json() == {"detail": detail}
 
 
+async def test_admin_verb_forms_use_the_existing_reset_confirmation(
+    operator: Client, alice: Client
+) -> None:
+    target = await selected(alice)
+    original = {"headword": "go", "translations": ["идти"]}
+    forms = {"past_simple": ["went"], "past_participle": ["gone"]}
+    created = await operator.post(f"{target}/words", json={**original, "verb_forms": forms})
+    check(created, 201)
+    word = created.json()
+    assert word["verb_forms"] == forms
+    path = f"{target}/words/{word['id']}"
+    legacy = await operator.put(
+        path, headers={"If-Match": word["edit_token"]}, json={"word": original}
+    )
+    check(legacy, 200)
+    assert legacy.json()["verb_forms"] == forms
+    headers = {"If-Match": legacy.json()["edit_token"]}
+    payload = {"word": {**original, "verb_forms": None}}
+    check(await operator.put(path, headers=headers, json=payload), 409, "confirm_word_reset")
+    assert (await operator.get(path)).json()["verb_forms"] == forms
+    confirmed = await operator.put(path, headers=headers, json={**payload, "confirm_reset": True})
+    check(confirmed, 200)
+    assert confirmed.json()["verb_forms"] is None
+
+
 @pytest.mark.parametrize(
     ("method", "suffix", "params", "needs_csrf"),
     [
@@ -756,7 +781,12 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
     event = ("a", "2026-01-01", "a", "u", "w", "delete")
     with sqlite3.connect(path) as db:
         version_before = db.execute("SELECT version_num FROM alembic_version").fetchone()
-        assert read_word(db) == {**word, "edit_revision": 1, "manual_score_revision": 0}
+        assert read_word(db) == {
+            **word,
+            "edit_revision": 1,
+            "manual_score_revision": 0,
+            "verb_forms": None,
+        }
         assert db.execute("SELECT * FROM word_translations").fetchall() == translations
         assert db.execute("SELECT * FROM word_tags").fetchall() == links
         assert db.execute("SELECT * FROM admin_word_audit").fetchall() == []
@@ -770,7 +800,12 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
     with pytest.raises(RuntimeError, match="admin word audit events"):
         command.downgrade(config, prior)
     with sqlite3.connect(path) as db:
-        assert read_word(db) == {**word, "edit_revision": 1, "manual_score_revision": 7}
+        assert read_word(db) == {
+            **word,
+            "edit_revision": 1,
+            "manual_score_revision": 7,
+            "verb_forms": None,
+        }
         assert db.execute("SELECT * FROM word_translations").fetchall() == translations
         assert db.execute("SELECT * FROM word_tags").fetchall() == links
         assert db.execute("SELECT * FROM admin_word_audit").fetchall() == [event]

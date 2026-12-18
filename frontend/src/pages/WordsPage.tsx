@@ -16,7 +16,7 @@ import { setDraftDirty } from '../drafts'
 import { ProgressBar, SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
-import { isWordEditConflict } from '../wordEdit'
+import { isWordEditConflict, verbFormsSequence } from '../wordEdit'
 import { readWordFilters, writeWordFilters } from '../wordFilters'
 import css from './pages.module.css'
 
@@ -808,6 +808,11 @@ export function WordsPage({ userId }: { userId: string }) {
                 )}
                 <span lang="ru">{word.translations.join(', ')}</span>
               </div>
+              {word.verb_forms && (
+                <p className={ui.muted}>
+                  Формы: <span lang="en">{verbFormsSequence(word.headword, word.verb_forms)}</span>
+                </p>
+              )}
               {word.tags.length > 0 && (
                 <div className={css.wordTags} aria-label="Теги слова">
                   {word.tags.map((tag) => (

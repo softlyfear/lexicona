@@ -240,7 +240,7 @@ export function TrainingPage({
       onStart={(session, requestedSize) => {
         if (!active.current) return
         setStarted({ session, requestedSize })
-        const promptLanguage = session.direction === 'ru_en' ? 'ru' : 'en'
+        const promptLanguage = trainingPromptLanguage(session, session.items[0])
         if (
           preferences.autoPrompt &&
           speechEnabled(promptLanguage, preferences) &&
@@ -802,9 +802,22 @@ function Setup({
 type Action =
   | { kind: 'choice'; option: number }
   | { kind: 'text'; text: string }
+  | { kind: 'verbForms'; pastSimple: string; pastParticiple: string }
   | { kind: 'grade'; grade: CardGrade }
   | { kind: 'reveal' }
   | { kind: 'skip' }
+
+function trainingPromptLanguage(
+  session: TrainingSession,
+  item: TrainingSession['items'][number] | undefined,
+) {
+  return session.direction === 'ru_en' && !item?.asks_verb_forms ? 'ru' : 'en'
+}
+
+function writtenAnswer(result: TerminalResult | undefined, asksVerbForms: boolean | undefined) {
+  const submitted = result && 'submitted_text' in result ? result.submitted_text : ''
+  return asksVerbForms ? submitted.split('\n', 2) : [submitted]
+}
 
 export function Run({
   session,
@@ -833,9 +846,12 @@ export function Run({
   const initial = snapshots[initialIndex]
   const initialResult = initial && resumedResult(initial)
   const [index, setIndex] = useState(initialIndex)
-  const [text, setText] = useState(
-    initialResult && 'submitted_text' in initialResult ? initialResult.submitted_text : '',
+  const [initialText = '', initialParticiple = ''] = writtenAnswer(
+    initialResult,
+    initial?.asks_verb_forms,
   )
+  const [text, setText] = useState(initialText)
+  const [participle, setParticiple] = useState(initialParticiple)
   const [revealed, setRevealed] = useState<string[] | null>(
     initial?.result?.outcome === 'revealed' ? initial.result.expected_answers : null,
   )
@@ -855,9 +871,11 @@ export function Run({
   const choiceOptions = useRef<HTMLDivElement>(null)
   const retryFocus = useRef<HTMLElement | null>(null)
   const item = session.items[index]
+  const asksVerbForms = item?.asks_verb_forms ?? false
   const result = attempt ?? undefined
   const done = index >= session.items.length
   const canRetry = result?.outcome === 'answered' && 'correct' in result && !result.correct
+  const incorrectForms = result && 'incorrect_forms' in result ? result.incorrect_forms : undefined
   const objectiveReveal = session.mode !== 'cards' && revealed !== null
   const itemKey = item ? `${session.id}:${item.id}` : null
   const { cancel: cancelAuto, pending: autoPending } = useAutoAdvance(
@@ -873,6 +891,8 @@ export function Run({
           return api.answer(item.id, value.option)
         case 'text':
           return api.answerText(item.id, value.text)
+        case 'verbForms':
+          return api.answerVerbForms(item.id, value.pastSimple, value.pastParticiple)
         case 'grade':
           return api.answerCard(item.id, value.grade)
         case 'reveal':
@@ -889,7 +909,11 @@ export function Run({
         locked.current = false
         return
       }
-      if (data.outcome === 'answered' && 'submitted_text' in data) setText(data.submitted_text)
+      if (data.outcome === 'answered' && 'submitted_text' in data) {
+        const [answer = '', second = ''] = writtenAnswer(data, asksVerbForms)
+        setText(answer)
+        setParticiple(second)
+      }
       if (
         (session.mode === 'input' || session.mode === 'cloze') &&
         (data.outcome === 'assisted' ||
@@ -968,26 +992,35 @@ export function Run({
   const [composing, setComposing] = useState(false)
   const submittedText =
     result?.outcome === 'answered' && 'submitted_text' in result ? result.submitted_text : null
+  const emptyAnswer =
+    /^\s*\.?\s*$/u.test(text) || (asksVerbForms && /^\s*\.?\s*$/u.test(participle))
 
   useEffect(() => {
     if (!autoCheck || (session.mode !== 'input' && session.mode !== 'cloze')) return
     if (disabled || paused || finishing || revealed || editingId) return
-    if (!typedSinceHint.current || composing || text === submittedText || /^\s*\.?\s*$/u.test(text))
-      return
+    const enteredText = asksVerbForms ? `${text}\n${participle}` : text
+    if (!typedSinceHint.current || composing || enteredText === submittedText || emptyAnswer) return
     const timer = window.setTimeout(() => {
       if (locked.current || !typedSinceHint.current) return
       typedSinceHint.current = false
-      performRef.current({ kind: 'text', text })
+      performRef.current(
+        asksVerbForms
+          ? { kind: 'verbForms', pastSimple: text, pastParticiple: participle }
+          : { kind: 'text', text },
+      )
     }, autoCheckSeconds * 1000)
     return () => window.clearTimeout(timer)
   }, [
+    asksVerbForms,
     autoCheck,
     autoCheckSeconds,
     composing,
     disabled,
     editingId,
+    emptyAnswer,
     finishing,
     paused,
+    participle,
     revealed,
     session.mode,
     submittedText,
@@ -1000,14 +1033,15 @@ export function Run({
     const input = answerInput.current
     retryFocus.current = null
     if (
-      value.kind === 'text' &&
+      (value.kind === 'text' || value.kind === 'verbForms') &&
       input &&
       (focused === input ||
+        (focused instanceof HTMLInputElement && focused.form === input.form) ||
         (focused instanceof HTMLButtonElement &&
           focused.type === 'submit' &&
           focused.form === input.form))
     ) {
-      retryFocus.current = input
+      retryFocus.current = focused instanceof HTMLInputElement ? focused : input
     } else if (
       value.kind === 'choice' &&
       focused instanceof HTMLButtonElement &&
@@ -1068,7 +1102,7 @@ export function Run({
     )
     const nextIndex = following < 0 ? session.items.length : following
     const nextItem = session.items[nextIndex]
-    const promptLanguage = session.direction === 'ru_en' ? 'ru' : 'en'
+    const promptLanguage = trainingPromptLanguage(session, nextItem)
     if (preferences.autoPrompt && speechEnabled(promptLanguage, preferences) && nextItem)
       speak(nextItem.prompt, promptLanguage)
     locked.current = false
@@ -1077,7 +1111,9 @@ export function Run({
     typedSinceHint.current = false
     const snapshot = snapshots[nextIndex]
     const nextResult = snapshot && resumedResult(snapshot)
-    setText(nextResult && 'submitted_text' in nextResult ? nextResult.submitted_text : '')
+    const [answer = '', second = ''] = writtenAnswer(nextResult, nextItem?.asks_verb_forms)
+    setText(answer)
+    setParticiple(second)
     setRevealed(snapshot?.result?.outcome === 'revealed' ? snapshot.result.expected_answers : null)
     setAttempt(nextResult ?? null)
     setEditNote('')
@@ -1086,7 +1122,12 @@ export function Run({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!composing && !/^\s*\.?\s*$/u.test(text)) perform({ kind: 'text', text })
+    if (composing || emptyAnswer) return
+    perform(
+      asksVerbForms
+        ? { kind: 'verbForms', pastSimple: text, pastParticiple: participle }
+        : { kind: 'text', text },
+    )
   }
 
   async function hint() {
@@ -1147,7 +1188,7 @@ export function Run({
     return <TrainingSummary sessionId={session.id} onFinish={onFinish} finishing={finishing} />
   }
 
-  const promptLang = session.direction === 'ru_en' ? 'ru' : 'en'
+  const promptLang = trainingPromptLanguage(session, item)
   const shownTranscription =
     item.id in transcriptions ? transcriptions[item.id] : item.transcription
   const answerLang = session.direction === 'en_ru' ? 'ru' : 'en'
@@ -1287,10 +1328,25 @@ export function Run({
                 </div>
               )}
               {canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
+              {!!incorrectForms?.length && (
+                <p>
+                  Проверьте:{' '}
+                  {incorrectForms
+                    .map((form) => (form === 'past_simple' ? 'Past Simple' : 'Past Participle'))
+                    .join(', ')}
+                </p>
+              )}
               {!!objectiveAnswer?.length && (
                 <p className={css.answerText} role="group" aria-label="Ответ">
                   <span className={css.answerLabel}>Ответ: </span>
-                  <span lang={answerLang}>{objectiveAnswer.join(', ')}</span>
+                  {asksVerbForms ? (
+                    <>
+                      Past Simple: <span lang="en">{objectiveAnswer[0]}</span> · Past Participle:{' '}
+                      <span lang="en">{objectiveAnswer[1]}</span>
+                    </>
+                  ) : (
+                    <span lang={answerLang}>{objectiveAnswer.join(', ')}</span>
+                  )}
                 </p>
               )}
             </div>
@@ -1354,11 +1410,13 @@ export function Run({
             <form key={item.id} className={css.form} onSubmit={submit}>
               <label className={ui.field}>
                 <span className={ui.label}>
-                  {session.mode === 'cloze'
-                    ? 'Введите пропущенное выражение'
-                    : session.direction === 'en_ru'
-                      ? 'Введите перевод'
-                      : 'Введите слово'}
+                  {asksVerbForms
+                    ? 'Past Simple'
+                    : session.mode === 'cloze'
+                      ? 'Введите пропущенное выражение'
+                      : session.direction === 'en_ru'
+                        ? 'Введите перевод'
+                        : 'Введите слово'}
                 </span>
                 <input
                   ref={answerInput}
@@ -1373,29 +1431,48 @@ export function Run({
                   }}
                   onCompositionStart={() => setComposing(true)}
                   onCompositionEnd={() => setComposing(false)}
-                  maxLength={200}
+                  maxLength={asksVerbForms ? 99 : 200}
                   disabled={disabled}
                   autoComplete="off"
                   autoFocus
                 />
               </label>
+              {asksVerbForms && (
+                <label className={ui.field}>
+                  <span className={ui.label}>Past Participle</span>
+                  <input
+                    className={ui.input}
+                    type="text"
+                    lang="en"
+                    value={participle}
+                    onChange={(event) => {
+                      typedSinceHint.current = true
+                      setHintError('')
+                      setParticiple(event.target.value)
+                    }}
+                    onCompositionStart={() => setComposing(true)}
+                    onCompositionEnd={() => setComposing(false)}
+                    maxLength={99}
+                    disabled={disabled}
+                    autoComplete="off"
+                  />
+                </label>
+              )}
               <div className={css.trainingActions}>
-                <button
-                  className={ui.primary}
-                  type="submit"
-                  disabled={disabled || /^\s*\.?\s*$/u.test(text)}
-                >
+                <button className={ui.primary} type="submit" disabled={disabled || emptyAnswer}>
                   Проверить
                 </button>
-                <button
-                  type="button"
-                  className={ui.button}
-                  onClick={() => void hint()}
-                  disabled={disabled}
-                  title="Открывает одну букву. Ответ, полностью раскрытый подсказками, не даёт баллов."
-                >
-                  Подсказка
-                </button>
+                {!asksVerbForms && (
+                  <button
+                    type="button"
+                    className={ui.button}
+                    onClick={() => void hint()}
+                    disabled={disabled}
+                    title="Открывает одну букву. Ответ, полностью раскрытый подсказками, не даёт баллов."
+                  >
+                    Подсказка
+                  </button>
+                )}
               </div>
             </form>
           )}
