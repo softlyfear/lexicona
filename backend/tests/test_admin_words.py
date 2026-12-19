@@ -786,6 +786,7 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
             "edit_revision": 1,
             "manual_score_revision": 0,
             "verb_forms": None,
+            "is_reviewed": 0,
         }
         assert db.execute("SELECT * FROM word_translations").fetchall() == translations
         assert db.execute("SELECT * FROM word_tags").fetchall() == links
@@ -805,6 +806,7 @@ def test_admin_word_migration_is_additive_and_nonempty_audit_blocks_downgrade(
             "edit_revision": 1,
             "manual_score_revision": 7,
             "verb_forms": None,
+            "is_reviewed": 0,
         }
         assert db.execute("SELECT * FROM word_translations").fetchall() == translations
         assert db.execute("SELECT * FROM word_tags").fetchall() == links

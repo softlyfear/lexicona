@@ -15,6 +15,7 @@ vi.mock('../api', async (original) => {
       listTags: vi.fn(),
       setWordTraining: vi.fn(),
       setWordLearned: vi.fn(),
+      setWordReviewed: vi.fn(),
     },
   }
 })
@@ -27,6 +28,7 @@ const word = (id: string, headword: string, extra: Partial<Word> = {}): Word => 
   progress: 0,
   is_excluded: false,
   is_learned: false,
+  is_reviewed: false,
   transcription: null,
   example_en: null,
   example_ru: null,
@@ -80,6 +82,10 @@ beforeEach(() => {
     ...word(id, id === '1' ? 'cat' : 'dog'),
     is_excluded: isExcluded,
   }))
+  vi.mocked(api.setWordReviewed).mockImplementation(async (id, isReviewed) => ({
+    ...word(id, id === '1' ? 'cat' : 'dog'),
+    is_reviewed: isReviewed,
+  }))
 })
 
 describe('режим разбора', () => {
@@ -88,6 +94,7 @@ describe('режим разбора', () => {
       word('1', 'cat'),
       word('2', 'dog', { is_learned: true }),
       word('3', 'bird', { is_excluded: true }),
+      word('4', 'fish', { is_reviewed: true }),
     ])
     const disabled = renderPage({ reviewModeEnabled: false })
     expect(await screen.findByText('cat')).toBeVisible()
@@ -103,14 +110,18 @@ describe('режим разбора', () => {
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 1')
     expect(screen.queryByRole('article', { name: 'Слово «dog»' })).not.toBeInTheDocument()
     expect(screen.queryByRole('article', { name: 'Слово «bird»' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Слово «fish»' })).not.toBeInTheDocument()
   })
 
   it('disables review when the filtered list has no active words and hides controls while reviewing', async () => {
-    vi.mocked(api.listWords).mockResolvedValue([word('2', 'dog', { is_learned: true })])
+    vi.mocked(api.listWords).mockResolvedValue([
+      word('2', 'dog', { is_learned: true }),
+      word('3', 'cat', { is_reviewed: true }),
+    ])
     const user = userEvent.setup()
     renderPage()
     const button = screen.getByRole('button', { name: 'Режим разбора' })
-    await waitFor(() => expect(screen.getByText('dog')).toBeVisible())
+    await waitFor(() => expect(screen.getByText('cat')).toBeVisible())
     expect(button).toBeDisabled()
     await user.click(button)
     expect(
@@ -131,20 +142,21 @@ describe('режим разбора', () => {
     expect(screen.getByRole('button', { name: 'Отменить последнее действие' })).toBeDisabled()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 3')
     await user.click(screen.getByRole('button', { name: 'Знаю' }))
-    expect(api.setWordLearned).toHaveBeenCalledExactlyOnceWith('1', true)
+    expect(api.setWordLearned).toHaveBeenCalledExactlyOnceWith('1', true, true)
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 2')
     expect(screen.queryByRole('article', { name: 'Слово «cat»' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Скрыть' }))
-    expect(api.setWordTraining).toHaveBeenCalledExactlyOnceWith('2', true)
+    expect(api.setWordTraining).toHaveBeenCalledExactlyOnceWith('2', true, true)
     expect(await screen.findByRole('article', { name: 'Слово «bird»' })).toBeVisible()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 1')
 
     await user.click(screen.getByRole('button', { name: 'Оставить' }))
+    expect(api.setWordReviewed).toHaveBeenCalledExactlyOnceWith('3', true)
     expect(api.setWordTraining).toHaveBeenCalledOnce()
     expect(api.setWordLearned).toHaveBeenCalledOnce()
-    expect(screen.getByText('Слова разобраны.')).toBeVisible()
+    expect(await screen.findByText('Слова разобраны.')).toBeVisible()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 0')
     expect(screen.queryByRole('group', { name: 'Действия со словом' })).not.toBeInTheDocument()
     expect(api.listWords).toHaveBeenCalledOnce()
@@ -162,21 +174,24 @@ describe('режим разбора', () => {
     await user.click(screen.getByRole('button', { name: 'Знаю' }))
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
-    expect(api.setWordLearned).toHaveBeenLastCalledWith('1', false)
+    expect(api.setWordLearned).toHaveBeenLastCalledWith('1', false, false)
     expect(await screen.findByRole('article', { name: 'Слово «cat»' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Отменить последнее действие' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Скрыть' }))
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
-    expect(api.setWordTraining).toHaveBeenLastCalledWith('1', false)
+    expect(api.setWordTraining).toHaveBeenLastCalledWith('1', false, false)
     expect(await screen.findByRole('article', { name: 'Слово «cat»' })).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Оставить' }))
+    expect(api.setWordReviewed).toHaveBeenLastCalledWith('1', true)
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Оставить' }))
+    expect(api.setWordReviewed).toHaveBeenLastCalledWith('2', true)
     expect(await screen.findByText('Слова разобраны.')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
+    expect(api.setWordReviewed).toHaveBeenLastCalledWith('2', false)
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 1')
   })
@@ -218,7 +233,7 @@ describe('режим разбора', () => {
     await openReview()
 
     fireEvent.keyDown(window, { key: '1' })
-    expect(api.setWordLearned).toHaveBeenCalledExactlyOnceWith('1', true)
+    expect(api.setWordLearned).toHaveBeenCalledExactlyOnceWith('1', true, true)
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
 
     fireEvent.pointerDown(card('dog'), {
@@ -233,13 +248,38 @@ describe('режим разбора', () => {
       clientX: 40,
       clientY: 105,
     })
-    expect(api.setWordTraining).toHaveBeenCalledExactlyOnceWith('2', true)
+    expect(api.setWordTraining).toHaveBeenCalledExactlyOnceWith('2', true, true)
     expect(await screen.findByRole('article', { name: 'Слово «bird»' })).toBeVisible()
 
     fireEvent.keyDown(window, { key: '3' })
     expect(await screen.findByText('Слова разобраны.')).toBeVisible()
     fireEvent.keyDown(window, { key: 'Backspace' })
     expect(await screen.findByRole('article', { name: 'Слово «bird»' })).toBeVisible()
+  })
+
+  it('excludes words reviewed in an earlier pass when review mode is reopened', async () => {
+    let reviewed = false
+    vi.mocked(api.listWords).mockImplementation(async () => [
+      { ...word('1', 'cat'), is_reviewed: reviewed },
+      word('2', 'dog'),
+    ])
+    vi.mocked(api.setWordReviewed).mockImplementation(async (id, isReviewed) => {
+      if (id === '1' && isReviewed) reviewed = true
+      return { ...word(id, id === '1' ? 'cat' : 'dog'), is_reviewed: isReviewed }
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await openReview()
+    await user.click(screen.getByRole('button', { name: 'Оставить' }))
+    expect(api.setWordReviewed).toHaveBeenCalledExactlyOnceWith('1', true)
+    expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'К словарю' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Словарь' })).toBeVisible()
+    await waitFor(() => expect(api.listWords).toHaveBeenCalledTimes(2))
+    await openReview()
+    expect(screen.getByRole('article', { name: 'Слово «dog»' })).toBeVisible()
+    expect(screen.queryByRole('article', { name: 'Слово «cat»' })).not.toBeInTheDocument()
+    expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 1')
   })
 
   it('returns to the dictionary without a refresh when nothing changed', async () => {

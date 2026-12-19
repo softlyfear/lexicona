@@ -178,6 +178,7 @@ class WordOut(BaseModel):
     progress: int
     is_excluded: bool
     is_learned: bool
+    is_reviewed: bool
     created_at: datetime
     updated_at: datetime
 
@@ -199,6 +200,7 @@ class WordOut(BaseModel):
             progress=word.progress,
             is_excluded=word.is_excluded,
             is_learned=word.is_learned,
+            is_reviewed=word.is_reviewed,
             created_at=word.created_at,
             updated_at=word.updated_at,
         )
@@ -456,4 +458,15 @@ async def set_learned(
         update(Word)
         .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_learned.is_not(is_learned))
         .values(is_learned=is_learned)
+    )
+
+
+async def set_reviewed(
+    db: AsyncSession, owner_id: str, ids: Sequence[str], is_reviewed: bool
+) -> None:
+    # Tracks participation in the dictionary review mode, not SRS review counts.
+    await db.execute(
+        update(Word)
+        .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_reviewed.is_not(is_reviewed))
+        .values(is_reviewed=is_reviewed)
     )

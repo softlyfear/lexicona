@@ -106,7 +106,9 @@ rate 0.5/0.75/1/1.25/1.5, autoPrompt default on; недоступность и �
 скалярным полем. Включённый флаг показывает в словаре «Режим разбора»: карточка
 активного слова из текущей выборки с «Знаю» (`is_learned`), «Скрыть» (`is_excluded`)
 и «Оставить». Решение применяется сразу через существующий PATCH; отмена возвращает
-предыдущее состояние, а список обновляется после выхода из режима.
+предыдущее состояние, а список обновляется после выхода из режима. `words.is_reviewed`
+запоминает разобранные слова и не даёт повторному входу показать их снова; ручное
+снятие выученности или возврат из исключённых эту отметку не сбрасывает.
 Start/Next озвучивают только публичный prompt текущего item, RU→EN — русский,
 cloze — masked EN. Ошибка/отказ не меняет обучение; route/hidden/logout/user switch
 отменяет pending/active речь; открытие new/edit редактора тоже отменяет речь, сохраняя
@@ -677,6 +679,8 @@ preferences.word_review_mode is an independent strict boolean (default false).
 When enabled, the dictionary shows a review mode over active words matching the
 current filters: each card is marked learned, excluded or skipped immediately,
 with undo restoring the previous state and the list refreshed after exit.
+words.is_reviewed records decided cards so later passes omit them; manually
+restoring a learned or excluded word does not clear it.
 
 preferences.training_auto_check is an independent strict boolean (default false).
 When on, typed input and cloze answers are submitted automatically after the
