@@ -310,6 +310,7 @@ async def test_preferences_merge_per_account(alice: Client, bob: Client, app: ob
         "training_auto_check": False,
         "training_auto_check_seconds": 2,
         "training_auto_mark_learned": False,
+        "word_review_mode": False,
     }
 
     tagged = await add_word(alice, "bird", "птица", tags=["a", "b"])
@@ -393,6 +394,29 @@ async def test_preferences_merge_per_account(alice: Client, bob: Client, app: ob
     assert restored.status_code == 200
     assert restored.json()["preferences"]["training"] is None
     assert restored.json()["preferences"]["speech"]["en_locale"] == "en-GB"
+
+
+async def test_word_review_mode_is_strict_and_persists_per_account(
+    alice: Client, bob: Client
+) -> None:
+    path = "/api/auth/settings"
+    assert (await alice.get("/api/auth/me")).json()["user"]["preferences"][
+        "word_review_mode"
+    ] is False
+    saved = await alice.put(path, json={"word_review_mode": True})
+    assert saved.status_code == 200
+    assert saved.json()["preferences"]["word_review_mode"] is True
+    assert (await alice.put(path, json={"word_review_mode": None})).status_code == 422
+    assert (await alice.put(path, json={"word_review_mode": "true"})).status_code == 422
+    assert (await alice.get("/api/auth/me")).json()["user"]["preferences"][
+        "word_review_mode"
+    ] is True
+    assert (await bob.get("/api/auth/me")).json()["user"]["preferences"][
+        "word_review_mode"
+    ] is False
+    disabled = await alice.put(path, json={"word_review_mode": False})
+    assert disabled.status_code == 200
+    assert disabled.json()["preferences"]["word_review_mode"] is False
 
 
 async def test_overlapping_preference_writes_keep_both_sections(alice: Client) -> None:

@@ -75,6 +75,7 @@ export interface AccountPreferences {
   training_auto_check?: boolean
   training_auto_check_seconds?: number
   training_auto_mark_learned?: boolean
+  word_review_mode?: boolean
   training?: TrainingPreferences | null
   speech?: SpeechPreferencesDto | null
 }
@@ -84,6 +85,7 @@ export interface SettingsUpdate {
   training_auto_check?: boolean
   training_auto_check_seconds?: number
   training_auto_mark_learned?: boolean
+  word_review_mode?: boolean
   difficulty?: Difficulty
   training?: TrainingPreferences | null
   speech?: SpeechPreferencesDto | null

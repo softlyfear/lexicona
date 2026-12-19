@@ -86,7 +86,15 @@ export function App() {
                 <Layout user={user} onLogout={offline.signOut} adminAvailable={!adminUnavailable} />
               }
             >
-              <Route index element={<WordsPage userId={user.id} />} />
+              <Route
+                index
+                element={
+                  <WordsPage
+                    userId={user.id}
+                    reviewModeEnabled={user.preferences?.word_review_mode === true}
+                  />
+                }
+              />
               <Route
                 path="training"
                 element={
