@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
 import { confirmDraftLeave, setDraftDirty } from '../drafts'
@@ -23,7 +24,9 @@ export function AdminAccountSelection({
   area: 'admin-words' | 'admin-tags' | 'admin-training'
   children: (account: AdminUser) => ReactNode
 }) {
-  const [accountId, setAccountId] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [accountId, setAccountId] = useState(() => searchParams.get('account') ?? '')
+  const [accountQuery, setAccountQuery] = useState('')
   const scope = useAdminScope(area)
   // Account metadata is also the live access probe, even with no target or while editing.
   const accounts = useQuery({
@@ -61,28 +64,63 @@ export function AdminAccountSelection({
     )
 
   const account = accounts.data.find(({ id }) => id === accountId)
+  const needle = accountQuery.trim().toLocaleLowerCase('ru-RU')
+  const visibleAccounts = accounts.data.filter(
+    (candidate) =>
+      candidate.id === account?.id ||
+      !needle ||
+      [candidate.login, candidate.display_name ?? ''].some((value) =>
+        value.toLocaleLowerCase('ru-RU').includes(needle),
+      ),
+  )
   return (
     <>
-      <label className={`${ui.field} ${admin.selection}`}>
-        <span className={ui.label}>Аккаунт</span>
-        <select
-          className={ui.input}
-          value={account?.id ?? ''}
-          onChange={(event) => {
-            const next = event.target.value
-            if (next !== accountId && scope.current() && confirmDraftLeave()) setAccountId(next)
-          }}
-        >
-          <option value="">Выберите аккаунт</option>
-          {accounts.data.map(({ id, login, display_name, is_blocked }) => (
-            <option key={id} value={id}>
-              {login}
-              {display_name ? ` — ${display_name}` : ''}
-              {is_blocked ? ' (вход заблокирован)' : ''}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className={admin.accountPicker}>
+        <label className={`${ui.field} ${admin.selection}`}>
+          <span className={ui.label}>Поиск аккаунта</span>
+          <input
+            type="search"
+            className={ui.input}
+            value={accountQuery}
+            maxLength={80}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setAccountQuery(event.target.value)}
+          />
+        </label>
+        <label className={`${ui.field} ${admin.selection}`}>
+          <span className={ui.label}>Аккаунт</span>
+          <select
+            className={ui.input}
+            value={account?.id ?? ''}
+            onChange={(event) => {
+              const next = event.target.value
+              if (next !== accountId && scope.current() && confirmDraftLeave()) {
+                setAccountId(next)
+                if (searchParams.has('account'))
+                  setSearchParams(
+                    (current) => {
+                      const params = new URLSearchParams(current)
+                      params.delete('account')
+                      return params
+                    },
+                    { replace: true },
+                  )
+              }
+            }}
+          >
+            <option value="">Выберите аккаунт</option>
+            {visibleAccounts.map(({ id, login, display_name, is_blocked }) => (
+              <option key={id} value={id}>
+                {login}
+                {display_name ? ` — ${display_name}` : ''}
+                {is_blocked ? ' (вход заблокирован)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        {needle && visibleAccounts.length === 0 && <p className={ui.muted}>Аккаунты не найдены.</p>}
+      </div>
       {account && <Fragment key={account.id}>{children(account)}</Fragment>}
     </>
   )

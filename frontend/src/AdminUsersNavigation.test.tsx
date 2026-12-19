@@ -963,3 +963,98 @@ it.each([
     expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, true)
   },
 )
+
+it('filters users by login or display name and status while keeping the active editor visible', async () => {
+  rememberSession(admin)
+  const blocked: AdminUser = {
+    ...member,
+    id: 'blocked',
+    login: 'blocked-user',
+    display_name: 'Заблокированный',
+    is_blocked: true,
+  }
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member, blocked])
+  const user = userEvent.setup()
+  mountApp()
+  expect(await screen.findAllByRole('listitem')).toHaveLength(3)
+  const search = screen.getByRole('searchbox', { name: 'Поиск пользователей' })
+  const scope = screen.getByRole('combobox', { name: 'Показывать' })
+  const count = screen.getByText(/Показано:/)
+  expect(count).toHaveTextContent('Показано: 3 из 3')
+
+  await user.type(search, 'участ')
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByText('Участник')).toBeVisible()
+  expect(count).toHaveTextContent('Показано: 1 из 3')
+
+  await user.clear(search)
+  await user.selectOptions(scope, 'blocked')
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: 'blocked-user' })).toBeVisible()
+  await user.selectOptions(scope, 'admins')
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: 'manager' })).toBeVisible()
+
+  await user.type(search, 'нет такого')
+  expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+  expect(screen.getByText('Никого не найдено.')).toBeVisible()
+  expect(count).toHaveTextContent('Показано: 0 из 3')
+
+  await user.click(screen.getByRole('button', { name: 'Сбросить' }))
+  expect(screen.getAllByRole('listitem')).toHaveLength(3)
+  expect(search).toHaveValue('')
+  expect(scope).toHaveValue('all')
+  expect(count).toHaveTextContent('Показано: 3 из 3')
+
+  await user.click(screen.getByRole('button', { name: 'Изменить профиль: member' }))
+  const name = await screen.findByLabelText('Отображаемое имя')
+  fireEvent.change(name, { target: { value: 'Черновик' } })
+  await user.type(search, 'manager')
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  expect(screen.getByRole('form', { name: 'Профиль · member' })).toBeVisible()
+  expect(name).toHaveValue('Черновик')
+})
+
+it('opens the words, tags and training tabs for the selected user from account links', async () => {
+  rememberSession(admin)
+  vi.spyOn(api, 'listAdminUsers').mockResolvedValue([adminRow, member])
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockResolvedValue({ items: [], next_offset: null })
+  const user = userEvent.setup()
+  mountApp()
+  const words = await screen.findByRole('link', { name: 'Слова: member' })
+  const card = words.closest('li')
+  expect(card).not.toBeNull()
+  expect(within(card!).getByRole('link', { name: 'Теги: member' })).toHaveAttribute(
+    'href',
+    '/admin/tags?account=member',
+  )
+  expect(within(card!).getByRole('link', { name: 'Тренировки: member' })).toHaveAttribute(
+    'href',
+    '/admin/training?account=member',
+  )
+  expect(words).toHaveAttribute('href', '/admin/words?account=member')
+
+  await user.click(words)
+  expect(await screen.findByRole('heading', { name: 'Слова аккаунтов' })).toBeVisible()
+  expect(window.location.pathname).toBe('/admin/words')
+  expect(window.location.search).toBe('?account=member')
+  const selector = await screen.findByRole('combobox', { name: 'Аккаунт' })
+  expect(selector).toHaveValue('member')
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith('member', { q: '', offset: 0 }, expect.any(AbortSignal)),
+  )
+  expect(await screen.findByText('Нет подходящих слов.')).toBeVisible()
+
+  await user.selectOptions(selector, 'manager')
+  expect(selector).toHaveValue('manager')
+  expect(window.location.search).toBe('')
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      'manager',
+      { q: '', offset: 0 },
+      expect.any(AbortSignal),
+    ),
+  )
+})

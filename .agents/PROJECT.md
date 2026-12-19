@@ -209,8 +209,12 @@ query key ['tags', userId, sessionGeneration] в словаре; сохране�
 процессе действует общий лимит попыток регистрации до хеширования пароля.
 
 Администрирование использует обычную cookie-сессию и живую проверку `is_admin`.
-`GET /api/admin/users` отдаёт только метаданные аккаунтов и сложность,
-`PATCH /api/admin/users/{id}`
+`GET /api/admin/users` отдаёт только метаданные аккаунтов и сложность.
+Список аккаунтов локально фильтруется по логину, отображаемому имени и статусу,
+а ссылки карточки открывают «Слова», «Теги» или «Тренировки» с явно выбранным
+аккаунтом через `?account=...`. Селектор аккаунта в этих вкладках тоже ищет по
+логину и имени; параметр только предвыбирает цель и очищается при ручной смене,
+поиск слов остаётся в памяти. `PATCH /api/admin/users/{id}`
 меняет исключительно блокировку обычного аккаунта с CSRF и проверкой origin.
 Блокировка отзывает сессии, запрещает новый вход и не удаляет данные.
 Роль меняется только из CLI: `lexicona-admin set-admin LOGIN` атомарно оставляет
@@ -432,8 +436,10 @@ for an admin. An admin is the actor, never the target's impersonated session.
   audit data. The log survives restart and word deletion, but is not a
   read-access log, an undo facility or tamper-proof against database operators.
 - SPA: `/admin/words` beside `/admin/users`, guarded by the same live admin
-  lifecycle. No default target; show the selected account in the editor and
-  delete/reset confirmations. Reuse `WordForm` in manual-only mode: no normal
+  lifecycle. No default target; account links may preselect an explicit target via
+  `?account=`, which is cleared on a manual switch. The accounts list and account
+  picker filter loaded login/display-name/status metadata; show the selected
+  account in the editor and delete/reset confirmations. Reuse `WordForm` in manual-only mode: no normal
   `/words` duplicate preflight, `/tags`, dictionary/AI lookup or generation,
   or speech (which can use a remote voice). Use target tags and the server's
   `word_exists` result. Keep text, drafts and search in memory only, not URL,
