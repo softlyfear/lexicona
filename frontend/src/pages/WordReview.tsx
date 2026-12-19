@@ -15,7 +15,7 @@ const SWIPE_MIN_DISTANCE = 60
 export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: () => void }) {
   const queryClient = useQueryClient()
   const [steps, setSteps] = useState<Step[]>([])
-  const [pending, setPending] = useState<'apply' | 'undo' | null>(null)
+  const [pending, setPending] = useState<'save' | 'undo' | null>(null)
   const [error, setError] = useState('')
   const lock = useRef(false)
   const changed = useRef(false)
@@ -45,12 +45,12 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
   async function apply(decision: Exclude<Decision, 'skip'>) {
     if (lock.current || !current) return
     lock.current = true
-    setPending('apply')
+    setPending('save')
     setError('')
     cancelSpeech()
     try {
-      if (decision === 'learned') await api.setWordLearned(current.id, true)
-      else await api.setWordTraining(current.id, true)
+      if (decision === 'learned') await api.setWordLearned(current.id, true, true)
+      else await api.setWordTraining(current.id, true, true)
       markWordsStale()
       setSteps((previous) => [...previous, { word: current, decision }])
     } catch (failure) {
@@ -61,29 +61,35 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
     }
   }
 
-  function skip() {
+  async function skip() {
     if (lock.current || !current) return
-    cancelSpeech()
+    lock.current = true
+    setPending('save')
     setError('')
-    setSteps((previous) => [...previous, { word: current, decision: 'skip' }])
+    cancelSpeech()
+    try {
+      await api.setWordReviewed(current.id, true)
+      markWordsStale()
+      setSteps((previous) => [...previous, { word: current, decision: 'skip' }])
+    } catch (failure) {
+      setError(`${errorMessage(failure)} Повторите действие.`)
+    } finally {
+      lock.current = false
+      setPending(null)
+    }
   }
 
   async function undo() {
     if (lock.current || steps.length === 0) return
     const last = steps[steps.length - 1]
-    if (last.decision === 'skip') {
-      cancelSpeech()
-      setError('')
-      setSteps((previous) => previous.slice(0, -1))
-      return
-    }
     lock.current = true
     setPending('undo')
     setError('')
     cancelSpeech()
     try {
-      if (last.decision === 'learned') await api.setWordLearned(last.word.id, false)
-      else await api.setWordTraining(last.word.id, false)
+      if (last.decision === 'learned') await api.setWordLearned(last.word.id, false, false)
+      else if (last.decision === 'exclude') await api.setWordTraining(last.word.id, false, false)
+      else await api.setWordReviewed(last.word.id, false)
       markWordsStale()
       setSteps((previous) => previous.slice(0, -1))
     } catch (failure) {
@@ -112,7 +118,7 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
         void apply('exclude')
       } else if (event.key === '3') {
         event.preventDefault()
-        skip()
+        void skip()
       } else if (event.key === 'Backspace') {
         event.preventDefault()
         void undo()
@@ -175,7 +181,7 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
       )}
       {pending && (
         <p className={ui.muted} role="status">
-          {pending === 'apply' ? 'Сохраняем…' : 'Отменяем…'}
+          {pending === 'save' ? 'Сохраняем…' : 'Отменяем…'}
         </p>
       )}
       {current ? (
@@ -245,7 +251,7 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
               disabled={controlsDisabled}
               aria-keyshortcuts="3"
               title="Перейти к следующему слову"
-              onClick={skip}
+              onClick={() => void skip()}
             >
               Оставить
             </button>

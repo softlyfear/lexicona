@@ -220,6 +220,7 @@ export interface Word extends Omit<WordInput, 'tags'> {
   progress: number
   is_excluded: boolean
   is_learned: boolean
+  is_reviewed?: boolean
   created_at: string
   updated_at: string
   tags: Tag[]
@@ -1209,10 +1210,18 @@ export const api = {
         'Idempotency-Key': newIdempotencyKey(),
       },
     ),
-  setWordTraining: (id: string, isExcluded: boolean) =>
-    request<Word>('PATCH', `/words/${id}/training`, { is_excluded: isExcluded }),
-  setWordLearned: (id: string, isLearned: boolean) =>
-    request<Word>('PATCH', `/words/${id}/learned`, { is_learned: isLearned }),
+  setWordTraining: (id: string, isExcluded: boolean, isReviewed?: boolean) =>
+    request<Word>('PATCH', `/words/${id}/training`, {
+      is_excluded: isExcluded,
+      ...(isReviewed === undefined ? {} : { is_reviewed: isReviewed }),
+    }),
+  setWordLearned: (id: string, isLearned: boolean, isReviewed?: boolean) =>
+    request<Word>('PATCH', `/words/${id}/learned`, {
+      is_learned: isLearned,
+      ...(isReviewed === undefined ? {} : { is_reviewed: isReviewed }),
+    }),
+  setWordReviewed: (id: string, isReviewed: boolean) =>
+    request<Word>('PATCH', `/words/${id}/reviewed`, { is_reviewed: isReviewed }),
 
   startTraining: (
     direction: Direction,

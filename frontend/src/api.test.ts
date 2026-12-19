@@ -912,6 +912,32 @@ describe('api', () => {
     expect(init.body).toBe(JSON.stringify({ is_learned: true }))
   })
 
+  it('combines review completion with learned and training state and supports the reviewed flag alone', async () => {
+    setCsrfToken('secret')
+    const learned = mockFetch(200, { id: 'word', is_learned: true, is_reviewed: true })
+    await api.setWordLearned('word', true, true)
+    let [path, init] = learned.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/words/word/learned')
+    expect(init.body).toBe(JSON.stringify({ is_learned: true, is_reviewed: true }))
+
+    const training = mockFetch(200, { id: 'word', is_excluded: false, is_reviewed: false })
+    await api.setWordTraining('word', false, false)
+    ;[path, init] = training.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/words/word/training')
+    expect(init.body).toBe(JSON.stringify({ is_excluded: false, is_reviewed: false }))
+
+    const reviewed = mockFetch(200, { id: 'word', is_reviewed: true })
+    await api.setWordReviewed('word', true)
+    ;[path, init] = reviewed.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/words/word/reviewed')
+    expect(init.method).toBe('PATCH')
+    expect(init.headers).toMatchObject({
+      'X-CSRF-Token': 'secret',
+      'Content-Type': 'application/json',
+    })
+    expect(init.body).toBe(JSON.stringify({ is_reviewed: true }))
+  })
+
   it('turns error responses into ApiError with the server detail', async () => {
     mockFetch(401, { detail: 'invalid_credentials' })
     const error = await api.login('a', 'b').catch((e: unknown) => e)

@@ -1,9 +1,9 @@
 import sqlite3
-from typing import Annotated
+from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -115,8 +115,18 @@ async def get_word(word_id: str, auth: CurrentAuth, db: Db) -> WordOut:
         )
 
 
-class TrainingStateIn(BaseModel):
+class OptionalReviewedIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    is_reviewed: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def reviewed_flag_is_boolean(self) -> Self:
+        if "is_reviewed" in self.model_fields_set and self.is_reviewed is None:
+            raise ValueError("is_reviewed must be boolean")
+        return self
+
+
+class TrainingStateIn(OptionalReviewedIn):
     is_excluded: StrictBool
 
 
@@ -125,6 +135,8 @@ async def set_training_state(
     word_id: str, body: TrainingStateIn, auth: CurrentAuth, db: Db
 ) -> WordOut:
     await words.set_excluded(db, auth.user.id, [word_id], body.is_excluded)
+    if body.is_reviewed is not None:
+        await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
     with word_errors():
         result = await words.word_out(
             db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
@@ -133,8 +145,7 @@ async def set_training_state(
     return result
 
 
-class LearnedStateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class LearnedStateIn(OptionalReviewedIn):
     is_learned: StrictBool
 
 
@@ -143,6 +154,26 @@ async def set_learned_state(
     word_id: str, body: LearnedStateIn, auth: CurrentAuth, db: Db
 ) -> WordOut:
     await words.set_learned(db, auth.user.id, [word_id], body.is_learned)
+    if body.is_reviewed is not None:
+        await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
+    with word_errors():
+        result = await words.word_out(
+            db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
+        )
+    await db.commit()
+    return result
+
+
+class ReviewedStateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_reviewed: StrictBool
+
+
+@router.patch("/{word_id}/reviewed")
+async def set_reviewed_state(
+    word_id: str, body: ReviewedStateIn, auth: CurrentAuth, db: Db
+) -> WordOut:
+    await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
     with word_errors():
         result = await words.word_out(
             db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)

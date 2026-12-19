@@ -302,10 +302,14 @@ export function WordsPage({
     () => words.data?.filter((word) => !word.is_excluded && !word.is_learned) ?? [],
     [words.data],
   )
+  const reviewEligible = useMemo(
+    () => activeWords.filter((word) => word.is_reviewed !== true),
+    [activeWords],
+  )
   const canEnterReview =
     reviewModeEnabled &&
     countReady &&
-    activeWords.length > 0 &&
+    reviewEligible.length > 0 &&
     !bulkPending &&
     !singlePending &&
     !selecting
@@ -347,12 +351,12 @@ export function WordsPage({
       bulkInFlight() ||
       queryClient.isMutating(singleMutations) ||
       !currentRows() ||
-      activeWords.length === 0
+      reviewEligible.length === 0
     )
       return
     cancelSpeech()
     setSaveNotice(null)
-    setReviewWords([...activeWords])
+    setReviewWords([...reviewEligible])
   }
 
   function selectWord(id: string, checked: boolean) {
