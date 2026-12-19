@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type MouseEvent } from 'react'
+import { useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Link } from 'react-router'
 import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
-import { confirmDraftLeave } from '../drafts'
+import { confirmDraftLeave, guardDraftNavigation } from '../drafts'
 import { updateSessionAiAccess } from '../session'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
 import { AdminPreferencesEditor } from './AdminPreferencesEditor'
@@ -14,6 +15,7 @@ import css from './pages.module.css'
 type Operation = 'profile' | 'password' | 'block' | 'ai-translation' | 'ai-default'
 type EditorKind = 'profile' | 'password' | 'preferences'
 type Editor = { kind: EditorKind; id: string; trigger: HTMLButtonElement }
+type UserScope = 'all' | 'active' | 'blocked' | 'admins'
 type FailedNotice = { kind: 'error'; text: string; reload?: 'stale' | 'unknown' | 'forbidden' }
 type Notice = { kind: 'success'; text: string } | FailedNotice
 
@@ -63,6 +65,8 @@ export function AdminUsersPage() {
   const [pending, setPending] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [notice, setNotice] = useState<Notice>()
+  const [userSearch, setUserSearch] = useState('')
+  const [userScope, setUserScope] = useState<UserScope>('all')
   const users = useQuery({
     queryKey: scope.key,
     queryFn: ({ signal }) => scope.run(() => api.listAdminUsers(signal), signal),
@@ -86,6 +90,22 @@ export function AdminUsersPage() {
   })
   const reload = notice?.kind === 'error' ? notice.reload : undefined
   const busy = pending || users.isFetching || Boolean(reload)
+  const filteredUsers = useMemo(() => {
+    if (!users.data) return []
+    const needle = userSearch.trim().toLocaleLowerCase('ru-RU')
+    return users.data.filter((user) => {
+      // Keep the active editor reachable while the list is filtered.
+      if (editor?.id === user.id) return true
+      if (userScope === 'active' && user.is_blocked) return false
+      if (userScope === 'blocked' && !user.is_blocked) return false
+      if (userScope === 'admins' && !user.is_admin) return false
+      if (!needle) return true
+      return [user.login, user.display_name ?? ''].some((value) =>
+        value.toLocaleLowerCase('ru-RU').includes(needle),
+      )
+    })
+  }, [editor?.id, userScope, userSearch, users.data])
+  const userFilterActive = userSearch.trim() !== '' || userScope !== 'all'
 
   function closeEditor() {
     editor?.trigger.focus()
@@ -278,8 +298,57 @@ export function AdminUsersPage() {
         </div>
       )}
       {showList && !!users.data?.length && (
+        <div className={admin.userFilters}>
+          <label className={`${ui.field} ${admin.userSearch}`}>
+            <span className={ui.label}>Поиск пользователей</span>
+            <input
+              type="search"
+              className={ui.input}
+              value={userSearch}
+              maxLength={80}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setUserSearch(event.target.value)}
+            />
+          </label>
+          <label className={`${ui.field} ${admin.userScope}`}>
+            <span className={ui.label}>Показывать</span>
+            <select
+              className={ui.input}
+              value={userScope}
+              onChange={(event) => setUserScope(event.target.value as UserScope)}
+            >
+              <option value="all">Все</option>
+              <option value="active">Активные</option>
+              <option value="blocked">Заблокированные</option>
+              <option value="admins">Администраторы</option>
+            </select>
+          </label>
+          {userFilterActive && (
+            <button
+              type="button"
+              className={ui.button}
+              onClick={() => {
+                setUserSearch('')
+                setUserScope('all')
+              }}
+            >
+              Сбросить
+            </button>
+          )}
+        </div>
+      )}
+      {showList && !!users.data?.length && (
+        <p className={`${ui.muted} ${admin.resultCount}`} aria-live="polite">
+          Показано: <strong>{filteredUsers.length}</strong> из {users.data.length}
+        </p>
+      )}
+      {showList && !!users.data?.length && filteredUsers.length === 0 && (
+        <p className={admin.notice}>Никого не найдено.</p>
+      )}
+      {showList && filteredUsers.length > 0 && (
         <ul className={admin.users} role="list">
-          {users.data.map((user) => {
+          {filteredUsers.map((user) => {
             const regular = !user.is_admin && user.id !== actor.userId
             const selected = editor?.id === user.id ? editor.kind : undefined
             const action = user.is_blocked ? 'Разблокировать' : 'Заблокировать'
@@ -293,6 +362,31 @@ export function AdminUsersPage() {
                     {user.is_blocked ? 'Вход заблокирован' : 'Вход разрешён'}
                   </p>
                   <p className={ui.muted}>Сложность: {difficultyLabels[user.difficulty]}</p>
+                  <nav
+                    className={admin.accountSections}
+                    aria-label={`Разделы аккаунта ${user.login}`}
+                  >
+                    {(
+                      [
+                        ['words', 'Слова', `/admin/words?account=${encodeURIComponent(user.id)}`],
+                        ['tags', 'Теги', `/admin/tags?account=${encodeURIComponent(user.id)}`],
+                        [
+                          'training',
+                          'Тренировки',
+                          `/admin/training?account=${encodeURIComponent(user.id)}`,
+                        ],
+                      ] as const
+                    ).map(([area, label, to]) => (
+                      <Link
+                        key={area}
+                        to={to}
+                        aria-label={`${label}: ${user.login}`}
+                        onClick={guardDraftNavigation}
+                      >
+                        {label}
+                      </Link>
+                    ))}
+                  </nav>
                 </div>
                 <div className={admin.accountActions}>
                   <button

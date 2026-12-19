@@ -7,6 +7,46 @@
   list-style: none;
 }
 
+.userFilters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+  min-width: 0;
+}
+
+.userFilters > button {
+  justify-self: start;
+}
+
+.userSearch,
+.userScope {
+  min-width: 0;
+}
+
+.resultCount {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.accountSections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.75rem;
+  margin-top: 0.15rem;
+  font-size: 0.9rem;
+}
+
+.accountSections a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  font-weight: 600;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 .user {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -154,11 +194,18 @@
   overflow-wrap: anywhere;
 }
 
+.accountPicker {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 34rem;
+  min-width: 0;
+}
+
 .selection {
   display: grid;
   gap: 0.3rem;
   width: 100%;
-  max-width: 34rem;
   min-width: 0;
 }
 

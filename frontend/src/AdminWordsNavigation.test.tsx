@@ -203,7 +203,7 @@ it('opens the tab by keyboard, requires a target, searches all states and pagina
   expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
   expect(screen.getByText('Исключено · Выучено')).toBeVisible()
   expect(search).toHaveBeenLastCalledWith('one', { q: '', offset: 0 }, expect.any(AbortSignal))
-  const searchBox = screen.getByRole('searchbox')
+  const searchBox = screen.getByRole('searchbox', { name: 'Поиск по словам и переводам' })
   await user.type(searchBox, 'частный поиск{Enter}')
   await waitFor(() =>
     expect(search).toHaveBeenLastCalledWith(
@@ -225,6 +225,29 @@ it('opens the tab by keyboard, requires a target, searches all states and pagina
   expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toMatch(
     /частный поиск|ledger|word-a/,
   )
+})
+
+it('filters the account picker by login or display name and reports no matches', async () => {
+  window.history.replaceState(null, '', '/admin/users')
+  rememberSession(actor)
+  vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
+  const search = vi.mocked(api.searchAdminWords)
+  const user = userEvent.setup()
+  mountApp()
+  await user.click(screen.getByRole('link', { name: 'Слова' }))
+  const selector = await screen.findByRole('combobox', { name: 'Аккаунт' })
+  const filter = screen.getByRole('searchbox', { name: 'Поиск аккаунта' })
+  await user.type(filter, 'нет такого')
+  expect(screen.getByText('Аккаунты не найдены.')).toBeVisible()
+  expect(within(selector).getAllByRole('option')).toHaveLength(1)
+  await user.clear(filter)
+  await user.type(filter, 'ПЕРВЫЙ')
+  expect(within(selector).getByRole('option', { name: /owner-one/ })).toBeVisible()
+  expect(within(selector).queryByRole('option', { name: /owner-two/ })).not.toBeInTheDocument()
+  await user.selectOptions(selector, 'one')
+  expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
+  expect(search).toHaveBeenCalledWith('one', { q: '', offset: 0 }, expect.any(AbortSignal))
+  expect(window.location.search).toBe('')
 })
 
 it.each(['new', 'edit', 'status', 'tag'])(
