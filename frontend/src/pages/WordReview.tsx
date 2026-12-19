@@ -239,21 +239,21 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
               type="button"
               className={ui.button}
               disabled={controlsDisabled}
-              aria-keyshortcuts="2"
-              title="Исключить из обучения"
-              onClick={() => void apply('exclude')}
-            >
-              Скрыть
-            </button>
-            <button
-              type="button"
-              className={ui.button}
-              disabled={controlsDisabled}
               aria-keyshortcuts="3"
               title="Перейти к следующему слову"
               onClick={() => void skip()}
             >
               Оставить
+            </button>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={controlsDisabled}
+              aria-keyshortcuts="2"
+              title="Исключить из обучения"
+              onClick={() => void apply('exclude')}
+            >
+              Скрыть
             </button>
           </div>
         </>
@@ -270,11 +270,11 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
           type="button"
           className={ui.button}
           disabled={controlsDisabled || steps.length === 0}
-          aria-label="Отменить последнее действие"
           aria-keyshortcuts="Backspace"
+          title="Вернуть предыдущее слово и отменить его решение"
           onClick={() => void undo()}
         >
-          Отменить
+          Отменить прошлое действие
         </button>
       </div>
     </section>
