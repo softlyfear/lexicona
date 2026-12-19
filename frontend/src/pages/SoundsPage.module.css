@@ -189,6 +189,7 @@
   color: var(--accent-strong);
   font-weight: 750;
   text-decoration: underline;
+  text-decoration-skip-ink: none;
   text-underline-offset: 0.14em;
 }
 
