@@ -139,7 +139,7 @@ describe('режим разбора', () => {
     renderPage()
     await openReview()
 
-    expect(screen.getByRole('button', { name: 'Отменить последнее действие' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Отменить прошлое действие' })).toBeDisabled()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 3')
     await user.click(screen.getByRole('button', { name: 'Знаю' }))
     expect(api.setWordLearned).toHaveBeenCalledExactlyOnceWith('1', true, true)
@@ -173,14 +173,14 @@ describe('режим разбора', () => {
 
     await user.click(screen.getByRole('button', { name: 'Знаю' }))
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
+    await user.click(screen.getByRole('button', { name: 'Отменить прошлое действие' }))
     expect(api.setWordLearned).toHaveBeenLastCalledWith('1', false, false)
     expect(await screen.findByRole('article', { name: 'Слово «cat»' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Отменить последнее действие' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Отменить прошлое действие' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Скрыть' }))
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
+    await user.click(screen.getByRole('button', { name: 'Отменить прошлое действие' }))
     expect(api.setWordTraining).toHaveBeenLastCalledWith('1', false, false)
     expect(await screen.findByRole('article', { name: 'Слово «cat»' })).toBeVisible()
 
@@ -190,7 +190,7 @@ describe('режим разбора', () => {
     await user.click(screen.getByRole('button', { name: 'Оставить' }))
     expect(api.setWordReviewed).toHaveBeenLastCalledWith('2', true)
     expect(await screen.findByText('Слова разобраны.')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Отменить последнее действие' }))
+    await user.click(screen.getByRole('button', { name: 'Отменить прошлое действие' }))
     expect(api.setWordReviewed).toHaveBeenLastCalledWith('2', false)
     expect(await screen.findByRole('article', { name: 'Слово «dog»' })).toBeVisible()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 1')
@@ -288,7 +288,11 @@ describe('режим разбора', () => {
     await openReview()
     expect(screen.getByText(/^Осталось:/)).toHaveTextContent('Осталось: 2')
     const actions = screen.getByRole('group', { name: 'Действия со словом' })
-    expect(within(actions).getAllByRole('button')).toHaveLength(3)
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Знаю', 'Оставить', 'Скрыть'])
     await user.click(screen.getByRole('button', { name: 'К словарю' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Словарь' })).toBeVisible()
     expect(api.listWords).toHaveBeenCalledOnce()
