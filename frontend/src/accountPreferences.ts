@@ -298,6 +298,7 @@ const automationDefaults = {
   training_auto_check: false,
   training_auto_check_seconds: DEFAULT_AUTO_CHECK_SECONDS,
   training_auto_mark_learned: false,
+  word_review_mode: false,
 }
 type TrainingAutomation = keyof typeof automationDefaults
 const automationEpochs: Record<TrainingAutomation, number> = {
@@ -305,6 +306,7 @@ const automationEpochs: Record<TrainingAutomation, number> = {
   training_auto_check: 0,
   training_auto_check_seconds: 0,
   training_auto_mark_learned: 0,
+  word_review_mode: 0,
 }
 
 export async function putTrainingAutomation<K extends TrainingAutomation>(

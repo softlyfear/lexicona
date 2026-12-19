@@ -18,21 +18,11 @@ import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
 import { isWordEditConflict, verbFormsSequence } from '../wordEdit'
 import { readWordFilters, writeWordFilters } from '../wordFilters'
+import { translationSpeechParts } from '../wordSpeech'
 import css from './pages.module.css'
+import { WordReview } from './WordReview'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; word: Word }
-
-function translationSpeechParts(translations: readonly string[]) {
-  const parts: string[] = []
-  for (const translation of translations) {
-    const previous = parts.at(-1)
-    const joined = previous ? `${previous}; ${translation}` : translation
-    // Keep each request within the existing length of a single translation.
-    if (previous && [...joined].length <= 200) parts[parts.length - 1] = joined
-    else parts.push(translation)
-  }
-  return parts
-}
 
 const BULK_LIMIT = 500
 const BULK_ACTIONS: { action: BulkWordAction; text: string; label?: string }[] = [
@@ -56,7 +46,13 @@ const TRAINING_OPTIONS: { value: WordTrainingFilter; label: string }[] = [
   { value: 'all', label: 'Все слова' },
 ]
 
-export function WordsPage({ userId }: { userId: string }) {
+export function WordsPage({
+  userId,
+  reviewModeEnabled = false,
+}: {
+  userId: string
+  reviewModeEnabled?: boolean
+}) {
   const queryClient = useQueryClient()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -159,6 +155,7 @@ export function WordsPage({ userId }: { userId: string }) {
   ])
   const [visit, setVisit] = useState({ key: visitKey })
   const [selected, setSelected] = useState<Set<string> | null>(null)
+  const [reviewWords, setReviewWords] = useState<Word[] | null>(null)
   const [saveNotice, setSaveNotice] = useState<{
     word: Word
     created: boolean
@@ -175,8 +172,10 @@ export function WordsPage({ userId }: { userId: string }) {
   if (visit.key !== visitKey) {
     setVisit({ key: visitKey })
     setSelected(null)
+    setReviewWords(null)
     setSaveNotice(null)
   }
+  if (!reviewModeEnabled && reviewWords !== null) setReviewWords(null)
   const selecting = selected !== null
   const selectedCount = selected?.size ?? 0
   const selectionToggle = useRef<HTMLButtonElement>(null)
@@ -299,6 +298,17 @@ export function WordsPage({ userId }: { userId: string }) {
     },
   })
   const canEnterSelection = countReady && words.data.length > 0 && !bulkPending && !singlePending
+  const activeWords = useMemo(
+    () => words.data?.filter((word) => !word.is_excluded && !word.is_learned) ?? [],
+    [words.data],
+  )
+  const canEnterReview =
+    reviewModeEnabled &&
+    countReady &&
+    activeWords.length > 0 &&
+    !bulkPending &&
+    !singlePending &&
+    !selecting
   const rowActionsDisabled = !countReady || bulkPending || selecting
   const bulkActionsDisabled = !countReady || bulkPending || singlePending || selectedCount === 0
 
@@ -329,6 +339,20 @@ export function WordsPage({ userId }: { userId: string }) {
       return
     bulk.reset()
     setSelected(selecting ? null : new Set())
+  }
+
+  function startReview() {
+    if (
+      !canEnterReview ||
+      bulkInFlight() ||
+      queryClient.isMutating(singleMutations) ||
+      !currentRows() ||
+      activeWords.length === 0
+    )
+      return
+    cancelSpeech()
+    setSaveNotice(null)
+    setReviewWords([...activeWords])
   }
 
   function selectWord(id: string, checked: boolean) {
@@ -435,6 +459,14 @@ export function WordsPage({ userId }: { userId: string }) {
   const hasSort = sort !== 'created_desc'
   const activeFilterCount = tagIds.length + Number(hasScope) + Number(hasSort)
 
+  if (reviewWords) {
+    return (
+      <section ref={pageRef}>
+        <WordReview words={reviewWords} onExit={() => setReviewWords(null)} />
+      </section>
+    )
+  }
+
   if (editing) {
     return (
       <section ref={pageRef} className={`${css.stack} ${css.dictionaryEditor}`}>
@@ -481,6 +513,16 @@ export function WordsPage({ userId }: { userId: string }) {
             >
               Выбор слов
             </button>
+            {reviewModeEnabled && (
+              <button
+                type="button"
+                className={ui.button}
+                disabled={!canEnterReview}
+                onClick={startReview}
+              >
+                Режим разбора
+              </button>
+            )}
           </div>
         </div>
         <div className={css.dictionarySearch}>

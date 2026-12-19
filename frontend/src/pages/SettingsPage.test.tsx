@@ -180,6 +180,7 @@ describe('профиль и смена пароля', () => {
         'Автоматически переходить после верного ответа',
         'Автоматически проверять ввод после паузы',
         'Автоматически отмечать слова выученными при 100%',
+        'Режим разбора',
       ].map((name) => learning.getByRole('checkbox', { name })),
     )
     expect(speech.getAllByRole('checkbox')).toHaveLength(3)
@@ -301,6 +302,25 @@ describe('профиль и смена пароля', () => {
     renderSettings()
     expect(await screen.findByRole('checkbox', { name })).toBeChecked()
     expect(me).toHaveBeenCalledOnce()
+  })
+
+  it('defaults word review mode off and saves it as an independent flag', async () => {
+    const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({
+      ...initial.user,
+      preferences: { word_review_mode: true },
+    })
+    const user = userEvent.setup()
+    renderSettings()
+    const toggle = screen.getByRole('checkbox', { name: 'Режим разбора' })
+    const autoMark = screen.getByRole('checkbox', {
+      name: 'Автоматически отмечать слова выученными при 100%',
+    })
+    expect(toggle).not.toBeChecked()
+    expect(autoMark).toBeEnabled()
+    await user.click(toggle)
+    expect(update).toHaveBeenCalledExactlyOnceWith({ word_review_mode: true })
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(autoMark).not.toBeChecked()
   })
 
   it('keeps the confirmed automatic-next flag on save failure and allows retry', async () => {

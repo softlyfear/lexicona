@@ -83,6 +83,12 @@ export function SettingsPage({ user, offline }: { user: User; offline?: OfflineS
           label="Автоматически отмечать слова выученными при 100%"
           pendingLabel="Сохраняем автоматическую отметку…"
         />
+        <TrainingFlagControl
+          user={user}
+          field="word_review_mode"
+          label="Режим разбора"
+          pendingLabel="Сохраняем режим разбора…"
+        />
       </section>
       <SpeechSettings />
       <section className={`${ui.card} ${css.stack}`} aria-labelledby="device-settings-heading">
@@ -257,7 +263,11 @@ function TrainingFlagControl({
   pendingLabel,
 }: {
   user: User
-  field: 'training_auto_advance' | 'training_auto_check' | 'training_auto_mark_learned'
+  field:
+    | 'training_auto_advance'
+    | 'training_auto_check'
+    | 'training_auto_mark_learned'
+    | 'word_review_mode'
   label: string
   pendingLabel: string
 }) {
