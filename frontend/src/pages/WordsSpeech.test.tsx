@@ -175,6 +175,36 @@ it('озвучивает английское слово с сохранённо
   expect(current).toMatchObject({ text: 'cat', lang: 'en-GB', voice: british })
 })
 
+it('озвучивает базовую форму и все варианты по порядку, включая повторы', async () => {
+  const british = { ...voice, lang: 'en-GB', voiceURI: 'gb', default: false }
+  voices = [voice, british]
+  vi.mocked(api.listWords).mockResolvedValue([
+    {
+      ...word,
+      headword: 'Learns',
+      verb_base: 'learn',
+      verb_forms: { past_simple: ['learned', 'learnt'], past_participle: ['learned', 'learnt'] },
+      transcription_dialect: 'UK',
+    },
+  ])
+  setSpeechOwner('a')
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <WordsPage userId="a" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('learn → learned / learnt → learned / learnt')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Озвучить формы «Learns»' }))
+  for (const text of ['learn', 'learned', 'learnt', 'learned', 'learnt']) {
+    expect(current).toMatchObject({ text, lang: 'en-GB', voice: british })
+    act(() => current.onend?.({} as SpeechSynthesisEvent))
+  }
+  expect(engine.speak).toHaveBeenCalledTimes(5)
+})
+
 it.each(['Добавить слово', 'Изменить «cat»'])('%s отменяет текущую речь', async (action) => {
   voices = [voice]
   setSpeechOwner('a')

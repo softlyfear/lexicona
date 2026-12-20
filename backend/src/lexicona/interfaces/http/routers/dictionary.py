@@ -10,7 +10,8 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.application.accounts import AI_TRANSLATION_ENABLED
-from lexicona.domain.irregular_verbs import suggest_irregular_forms
+from lexicona.application.words import VerbForms
+from lexicona.domain.irregular_verbs import irregular_verb_alias_base, suggest_irregular_forms
 from lexicona.infrastructure import dictionary, translation
 from lexicona.infrastructure.models import AdminAccountAudit, User
 from lexicona.infrastructure.provider_limits import ProviderBusy, ProviderLimits
@@ -155,6 +156,11 @@ class TranslationsOut(BaseModel):
     )
 
 
+class VerbFormsOut(BaseModel):
+    verb_forms: VerbForms | None
+    verb_base: str | None
+
+
 def _machine_payload(machine: translation.MachineTranslation | None) -> dict[str, Any] | None:
     if machine is None:
         return None
@@ -268,6 +274,15 @@ async def _machine_translation(
     if deepl_error is not None:
         raise deepl_error
     return None
+
+
+@router.post("/verb-forms", dependencies=[Depends(current_auth)])
+async def verb_forms_lookup(body: LookupIn) -> VerbFormsOut:
+    forms = suggest_irregular_forms(body.headword)
+    return VerbFormsOut(
+        verb_forms=VerbForms.model_validate(forms) if forms is not None else None,
+        verb_base=irregular_verb_alias_base(body.headword),
+    )
 
 
 @router.post("/lookup")

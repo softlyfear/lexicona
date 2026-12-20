@@ -104,7 +104,7 @@ async def test_lookup_auth_csrf_and_unavailable(
     await add_word(alice, "manual", "ручной")
 
 
-async def test_lookup_suggests_only_the_requested_base_verb(
+async def test_lookup_keeps_legacy_verb_forms_shape(
     app: FastAPI, alice: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "index.sqlite3"
@@ -117,6 +117,11 @@ async def test_lookup_suggests_only_the_requested_base_verb(
         response = await alice.post(url, json={"headword": headword})
         assert response.status_code == 200 and response.json()["matches"]
         assert response.json()["verb_forms"] == expected
+        assert "verb_base" not in response.json()
+
+    inflected = await alice.post(url, json={"headword": "gets"})
+    assert inflected.status_code == 200 and inflected.json()["verb_forms"] == expected
+    assert "verb_base" not in inflected.json()
 
     for headword in ("got", "get up", "gget", "walk"):
         response = await alice.post(url, json={"headword": headword})
@@ -142,6 +147,94 @@ async def test_lookup_suggests_only_the_requested_base_verb(
             "past_simple": simple,
             "past_participle": participle,
         }
+
+
+async def test_verb_forms_lookup_auth_csrf_provider_free_and_owner_neutral(
+    app: FastAPI, anon: Client, alice: Client, bob: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object) -> None:
+        pytest.fail("verb forms must not look up translations or pronunciations")
+
+    app.state.settings.deepl_api_key = SecretStr("unused")
+    app.state.settings.openrouter_api_key = SecretStr("unused")
+    monkeypatch.setattr(dictionary, "lookup", forbidden)
+    monkeypatch.setattr(translation, "translate_deepl", forbidden)
+    monkeypatch.setattr(translation, "translate_openrouter", forbidden)
+    monkeypatch.setattr(translation, "transcribe", forbidden)
+    url = "/api/dictionary/verb-forms"
+    body = {"headword": " GoEs "}
+    assert (await anon.post(url, json=body)).status_code == 401
+    csrf = alice.headers.pop("X-CSRF-Token")
+    assert (await alice.post(url, json=body)).status_code == 403
+    alice.headers["X-CSRF-Token"] = csrf
+    assert (await alice.post(url, json={"headword": " "})).status_code == 422
+
+    word = await add_word(
+        alice, "goes", "идёт", verb_forms={"past_simple": ["custom"], "past_participle": ["custom"]}
+    )
+    assert word["verb_base"] == "go"
+    assert (await bob.get(f"/api/words/{word['id']}")).status_code == 404
+    expected = {
+        "verb_forms": {"past_simple": ["went"], "past_participle": ["gone"]},
+        "verb_base": "go",
+    }
+    for client in (alice, bob):
+        response = await client.post(url, json=body)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == expected
+    auto_saved = await add_word(bob, "goes", "идёт")
+    assert auto_saved["verb_forms"] == expected["verb_forms"]
+    renamed = await bob.put(
+        f"/api/words/{auto_saved['id']}", json={"headword": "does", "translations": ["делает"]}
+    )
+    assert renamed.status_code == 200 and renamed.json()["verb_base"] == "do"
+
+
+@pytest.mark.parametrize(
+    ("headword", "base", "simple", "participle"),
+    [
+        (" Be ", None, ["was", "were"], ["been"]),
+        ("Is", "be", ["was", "were"], ["been"]),
+        ("am", "be", ["was", "were"], ["been"]),
+        ("are", "be", ["was", "were"], ["been"]),
+        ("has", "have", ["had"], ["had"]),
+        ("DOES", "do", ["did"], ["done"]),
+        ("flies", "fly", ["flew"], ["flown"]),
+        ("catches", "catch", ["caught"], ["caught"]),
+        ("gets", "get", ["got"], ["got", "gotten"]),
+        ("says", "say", ["said"], ["said"]),
+        ("saw", None, ["sawed"], ["sawed", "sawn"]),
+        ("babysits", "babysit", ["babysat"], ["babysat"]),
+        ("crossbreed", None, ["crossbred"], ["crossbred"]),
+        ("test-drives", "test-drive", ["test-drove"], ["test-driven"]),
+        ("shoes", "shoe", ["shod", "shoed"], ["shod", "shoed"]),
+        ("waylays", "waylay", ["waylaid"], ["waylaid"]),
+        ("cats", None, None, None),
+        ("walks", None, None, None),
+        ("flys", None, None, None),
+        ("haves", None, None, None),
+        ("catchs", None, None, None),
+        ("went", None, None, None),
+        ("been", None, None, None),
+        ("gone", None, None, None),
+        ("goes up", None, None, None),
+        ("ultraflies", None, None, None),
+    ],
+)
+async def test_verb_forms_catalog(
+    alice: Client,
+    headword: str,
+    base: str | None,
+    simple: list[str] | None,
+    participle: list[str] | None,
+) -> None:
+    result = await alice.post("/api/dictionary/verb-forms", json={"headword": headword})
+    assert result.status_code == 200
+    assert result.json() == {
+        "verb_forms": {"past_simple": simple, "past_participle": participle} if simple else None,
+        "verb_base": base,
+    }
 
 
 async def test_refs_survival_validation_and_ownership(

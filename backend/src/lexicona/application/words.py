@@ -24,6 +24,7 @@ from lexicona.application.tags import (
     tag_name,
     tags_for_words,
 )
+from lexicona.domain.irregular_verbs import irregular_verb_alias_base, suggest_irregular_forms
 from lexicona.domain.normalize import normalize
 from lexicona.infrastructure.models import Word, WordProgress, WordTag, WordTranslation
 
@@ -169,6 +170,7 @@ class WordOut(BaseModel):
     headword: str
     source_refs: list[SourceRef]
     verb_forms: VerbForms | None = None
+    verb_base: str | None = None
     translations: list[str]
     transcription: str | None
     transcription_dialect: Literal["US", "UK"] | None
@@ -191,6 +193,7 @@ class WordOut(BaseModel):
             headword=word.headword,
             source_refs=word.source_refs or [],
             verb_forms=VerbForms.model_validate(word.verb_forms) if word.verb_forms else None,
+            verb_base=irregular_verb_alias_base(word.headword) if word.verb_forms else None,
             translations=[t.text for t in word.translations],
             transcription=word.transcription,
             transcription_dialect=word.transcription_dialect,
@@ -235,6 +238,12 @@ def _forms_key(forms: dict[str, list[str]] | None) -> dict[str, frozenset[str]] 
     if forms is None:
         return None
     return {tense: frozenset(map(normalize, variants)) for tense, variants in forms.items()}
+
+
+def _resolve_verb_forms(body: WordIn) -> dict[str, list[str]] | None:
+    if "verb_forms" in body.model_fields_set:
+        return body.verb_forms.model_dump() if body.verb_forms else None
+    return suggest_irregular_forms(body.headword)
 
 
 def _fill(word: Word, body: WordIn, verb_forms: dict[str, list[str]] | None) -> None:
@@ -344,7 +353,7 @@ async def project_words(db: AsyncSession, owner_id: str, words: list[Word]) -> l
 
 async def create_word(db: AsyncSession, owner_id: str, body: WordIn) -> Word:
     word = Word(owner_id=owner_id)
-    _fill(word, body, body.verb_forms.model_dump() if body.verb_forms else None)
+    _fill(word, body, _resolve_verb_forms(body))
     await _ensure_unique_headword(db, owner_id, word.normalized_headword)
     db.add(word)
     await db.flush()
@@ -414,7 +423,7 @@ async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_re
 
     verb_forms = word.verb_forms
     if headword_changed or "verb_forms" in body.model_fields_set:
-        verb_forms = body.verb_forms.model_dump() if body.verb_forms else None
+        verb_forms = _resolve_verb_forms(body)
     # Variant and translation order do not affect what the user has to learn.
     meaning_changed = (
         headword_changed

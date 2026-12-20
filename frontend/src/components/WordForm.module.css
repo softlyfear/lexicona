@@ -84,16 +84,12 @@ button.transcriptionButton[data-filled]:disabled {
   background: var(--surface-raised);
 }
 
-.verbFormsSuggestion,
 .verbFormsActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 0.65rem;
-}
-
-.verbFormsSuggestion p {
-  margin: 0;
+  margin-block-start: 0.5rem;
 }
 
 .verbForms {
@@ -108,14 +104,6 @@ button.transcriptionButton[data-filled]:disabled {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: 0.65rem;
-}
-
-.verbFormsActions {
-  margin-block-start: 0.5rem;
-}
-
-.verbFormsToggle {
-  align-self: flex-start;
 }
 
 .dictionaryEntry {

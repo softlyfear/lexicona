@@ -50,7 +50,7 @@ async def test_input_checks_snapshot_without_leaking(
 
 async def test_verb_forms_are_checked_by_field_and_resume_without_revealing(alice: Client) -> None:
     word = {
-        "headword": "forget",
+        "headword": "Forgets",
         "translations": ["забывать"],
         "verb_forms": {"past_simple": ["forgot"], "past_participle": ["forgotten", "forgot"]},
     }
