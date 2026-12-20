@@ -95,6 +95,48 @@ async def test_verb_forms_are_checked_by_field_and_resume_without_revealing(alic
     assert correct.json()["expected_answers"] == ["forgot", "forgotten / forgot"]
 
 
+@pytest.mark.parametrize(
+    ("headword", "translation", "verb_forms"),
+    [
+        ("put", "класть", None),
+        ("come", "приходить", None),
+        (
+            "Costs",
+            "стоить",
+            {"past_simple": ["costed", "COST."], "past_participle": ["costed"]},
+        ),
+        (
+            "re-read",
+            "перечитывать",
+            {"past_simple": ["reread"], "past_participle": ["RE READ."]},
+        ),
+    ],
+)
+async def test_verb_forms_fall_back_to_translation_when_prompt_reveals_an_answer(
+    alice: Client, headword: str, translation: str, verb_forms: dict[str, list[str]] | None
+) -> None:
+    word: dict[str, Any] = {"headword": headword, "translations": [translation]}
+    if verb_forms is not None:
+        word["verb_forms"] = verb_forms
+    saved = await alice.post("/api/words", json=word)
+    assert saved.status_code == 201, saved.text
+
+    started = await alice.post(
+        "/api/training/sessions",
+        json={"mode": "input", "direction": "ru_en", "include_verb_forms": True},
+    )
+    assert started.status_code == 201, started.text
+    (item,) = started.json()["items"]
+    assert item["prompt"] == translation
+    assert item["word_id"] == saved.json()["id"]
+    assert "asks_verb_forms" not in item
+
+    answer = await alice.post(f"/api/training/items/{item['id']}/answer", json={"text": headword})
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["correct"], answer.json()["delta"]) == (True, 8)
+    assert answer.json()["expected_answers"] == [headword]
+
+
 async def test_editing_verb_forms_invalidates_the_open_forms_exercise(alice: Client) -> None:
     word = {
         "headword": "go",

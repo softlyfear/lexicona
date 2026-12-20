@@ -250,6 +250,38 @@ it('filters the account picker by login or display name and reports no matches',
   expect(window.location.search).toBe('')
 })
 
+it('restores a deep-linked account on same-tab browser Back without retaining the other owner’s draft', async () => {
+  window.history.replaceState(null, '', '/admin/words?account=one')
+  rememberSession(actor)
+  const search = vi
+    .spyOn(api, 'searchAdminWords')
+    .mockImplementation(async (id) => page(id === 'one' ? first : second))
+  const user = userEvent.setup()
+  mountApp(true)
+  expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
+
+  await user.click(screen.getByRole('link', { name: 'Слова' }))
+  expect(window.location.search).toBe('')
+  await selectTarget('two')
+  expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+  const draft = screen.getByRole('textbox', { name: /Слово или выражение/ })
+  await user.type(draft, 'private draft')
+
+  window.history.back()
+  await waitFor(() => expect(window.location.search).toBe('?account=one'))
+  expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Аккаунт' })).toHaveValue('one')
+  expect(draft).not.toBeInTheDocument()
+  expect(search).toHaveBeenLastCalledWith('one', { q: '', offset: 0 }, expect.any(AbortSignal))
+
+  window.history.forward()
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Аккаунт' })).toHaveValue(''))
+  expect(window.location.search).toBe('')
+  expect(screen.queryByRole('heading', { name: 'harbor' })).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('private draft')).not.toBeInTheDocument()
+})
+
 it.each(['new', 'edit', 'status', 'tag'])(
   'abandons an unsaved %s word draft only after confirming the target switch',
   async (kind) => {

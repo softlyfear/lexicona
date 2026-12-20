@@ -1338,6 +1338,17 @@ function WordFields({
                 </button>
               </div>
             </fieldset>
+          ) : manualOnly && headwordKey && !sameHeadword ? (
+            <label className={css.settingsChoice}>
+              <input
+                type="checkbox"
+                checked={verbFormsOverride === null}
+                onChange={(event) =>
+                  setVerbFormsOverride(event.currentTarget.checked ? null : undefined)
+                }
+              />
+              Без форм глагола
+            </label>
           ) : null}
           <label className={ui.field}>
             <span className={ui.label}>Переводы — по одному в строке</span>

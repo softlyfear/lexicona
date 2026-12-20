@@ -33,20 +33,21 @@ export function wordEditOutcome(
   session: { mode: string; direction: string },
   before: Word,
   saved: Word,
-): { note: string; transcription: string | null | undefined } {
+): { contentChanged: boolean; note: string; transcription: string | null | undefined } {
   const sameHeadword = normalizedAnswer(before.headword) === normalizedAnswer(saved.headword)
   const sameTranslations =
     before.translations.map(normalizedAnswer).sort().join('\0') ===
     saved.translations.map(normalizedAnswer).sort().join('\0')
   const sameVerbForms = verbFormsKey(before.verb_forms) === verbFormsKey(saved.verb_forms)
+  const contentChanged = !sameHeadword || !sameTranslations || !sameVerbForms
   // IPA belongs to the English prompt. A new headword still shows the old question.
   const showTranscription =
     sameHeadword && session.mode !== 'cloze' && session.direction !== 'ru_en'
   return {
-    note:
-      sameHeadword && sameTranslations && sameVerbForms
-        ? 'Правка сохранена в словаре.'
-        : 'Правка сохранена в словаре. Это задание остаётся с прежним вопросом.',
+    contentChanged,
+    note: contentChanged
+      ? 'Правка сохранена в словаре. Это задание остаётся с прежним вопросом.'
+      : 'Правка сохранена в словаре.',
     transcription: showTranscription ? saved.transcription?.trim() || null : undefined,
   }
 }
