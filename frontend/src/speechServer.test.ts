@@ -12,6 +12,7 @@ import {
 } from './speech'
 import { Layout } from './components/Layout'
 import { createElement } from 'react'
+import { verbFormsSpeech } from './wordEdit'
 
 const serverVoices: ServerVoice[] = [
   { id: 'us', name: 'Lessac', language: 'en-US', gender: 'female' },
@@ -58,6 +59,25 @@ async function owner(id = 'a') {
 }
 
 describe('серверная речь', () => {
+  it('запрашивает три формы глагола одним аудиофрагментом', async () => {
+    const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
+    await owner()
+    const parts = verbFormsSpeech('go', { past_simple: ['went'], past_participle: ['gone'] })
+
+    await act(async () => speak(parts, 'en', { locale: 'en-GB' }))
+    const player = FakeAudio.instances[0]!
+    expect(player.play).toHaveBeenCalledOnce()
+    await act(async () => player.onended?.())
+
+    expect(synthesize).toHaveBeenCalledExactlyOnceWith(
+      'go, went, gone',
+      'gb',
+      1,
+      expect.any(AbortSignal),
+    )
+    expect(isSpeechBusy()).toBe(false)
+  })
+
   it('продолжает список с заблокированного фрагмента и отменяет оставшиеся при новой речи', async () => {
     const synthesize = vi.spyOn(api, 'synthesizeSpeech').mockResolvedValue(new Blob(['wav']))
     vi.stubGlobal(
