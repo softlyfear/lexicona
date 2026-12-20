@@ -646,6 +646,8 @@ kills/reaps the worker. Explicit `make voices` downloads SHA-256-pinned models i
 are the automatic US/GB/RU server defaults.
 
 speech.ts keeps fetch/audio/Blob URLs in memory with generation/owner cancellation.
+Dictionary verb pronunciation reads the base and both variant lists in order
+as one comma-separated phrase, splitting only at the speech API text limit.
 Blocked autoplay retains ready audio for synchronous manual replay without fetch;
 cancel clears it. Settings shows full speech status; other pages show actionable
 errors. Automatic unsupported English variants outside US/UK require a browser

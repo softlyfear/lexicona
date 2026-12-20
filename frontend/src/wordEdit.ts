@@ -13,7 +13,16 @@ export function verbFormsSequence(headword: string, forms: VerbForms) {
 }
 
 export function verbFormsSpeech(base: string, forms: VerbForms) {
-  return [base, ...forms.past_simple, ...forms.past_participle]
+  const parts: string[] = []
+  for (const form of [base, ...forms.past_simple, ...forms.past_participle]) {
+    const previous = parts.at(-1)
+    const joined = previous ? `${previous}, ${form}` : form
+    // Let the voice pause within a phrase rather than restarting synthesis for each form.
+    // Split only at form boundaries if the phrase would exceed the synthesis API limit.
+    if (previous && [...joined].length <= 2000) parts[parts.length - 1] = joined
+    else parts.push(form)
+  }
+  return parts
 }
 
 export function isWordEditConflict(error: unknown) {
