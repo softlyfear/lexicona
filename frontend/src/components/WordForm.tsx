@@ -19,12 +19,13 @@ import {
   type Tag,
   type TranscriptionDialect,
   type VerbForms,
+  type VerbFormsLookup,
   type Word,
   type WordInput,
 } from '../api'
 import { forgetSession, getSessionRevision } from '../session'
 import { useSpeech } from '../speech'
-import { verbFormsKey, verbFormsSequence } from '../wordEdit'
+import { verbFormsKey, verbFormsSpeech } from '../wordEdit'
 import { normalizeTagName, normalizedAnswer, parseTranslations, tagKey } from '../words'
 import css from '../pages/pages.module.css'
 import { SpeakButton } from './ui'
@@ -72,8 +73,7 @@ const partsOfSpeech: Record<string, string> = {
 const partOfSpeech = (value: string) => partsOfSpeech[value.toLowerCase()] ?? value
 const optional = (value: string) => value.trim() || null
 const verbFormFields = { past_simple: 'Past Simple', past_participle: 'Past Participle' } as const
-const emptyVerbForms = { past_simple: '', past_participle: '' }
-type VerbFormsDraft = typeof emptyVerbForms
+type VerbFormsDraft = Record<keyof VerbForms, string>
 
 function toVerbFormsDraft(forms: VerbForms): VerbFormsDraft {
   return {
@@ -238,20 +238,22 @@ function WordFields({
 }: Props & { defaultDialect: TranscriptionDialect }) {
   const aiAccess = useContext(AiTranslationAccess)
   const [headword, setHeadword] = useState(word?.headword ?? '')
-  const [verbFormsDraft, setVerbFormsDraft] = useState<VerbFormsDraft | null>(() =>
-    word?.verb_forms ? toVerbFormsDraft(word.verb_forms) : null,
-  )
-  const verbFormsToggle = useRef<HTMLButtonElement>(null)
-  const pastSimpleInput = useRef<HTMLTextAreaElement>(null)
+  // Undefined leaves the server default untouched; null explicitly opts out.
+  const [verbFormsOverride, setVerbFormsOverride] = useState<VerbFormsDraft | null>()
+  const [verbFormsLookup, setVerbFormsLookup] = useState<
+    (VerbFormsLookup & { key: string }) | null
+  >(null)
+  const headwordKey = normalizedAnswer(headword)
+  const sameHeadword = word !== undefined && normalizedAnswer(word.headword) === headwordKey
+  const matchingForms = verbFormsLookup?.key === headwordKey ? verbFormsLookup : null
+  const defaultForms = sameHeadword ? word.verb_forms : matchingForms?.verb_forms
+  const verbBase = (sameHeadword ? word.verb_base : matchingForms?.verb_base) ?? headword.trim()
+  const verbFormsDraft =
+    verbFormsOverride === undefined
+      ? defaultForms && toVerbFormsDraft(defaultForms)
+      : verbFormsOverride
+  const headwordInput = useRef<HTMLInputElement>(null)
   const verbFormsHintId = useId()
-  const focusVerbFormsControl = useRef(false)
-  const verbFormsDraftOpen = verbFormsDraft !== null
-  useLayoutEffect(() => {
-    if (!focusVerbFormsControl.current) return
-    focusVerbFormsControl.current = false
-    if (verbFormsDraftOpen) pastSimpleInput.current?.focus()
-    else verbFormsToggle.current?.focus()
-  }, [verbFormsDraftOpen])
   const [translations, setTranslations] = useState(word?.translations.join('\n') ?? '')
   const translationsDraft = useRef(translations)
   const translationsRequestId = useRef(0)
@@ -317,6 +319,23 @@ function WordFields({
   const transcriptionId = useId()
   const transcriptionMessageId = useId()
   const revision = useRef(getSessionRevision())
+  useEffect(() => {
+    if (manualOnly || sameHeadword || !/^[a-z]+(?:-[a-z]+)*$/.test(headwordKey)) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api.lookupVerbForms(headwordKey, controller.signal)
+        if (!controller.signal.aborted && revision.current === getSessionRevision())
+          setVerbFormsLookup({ ...result, key: headwordKey })
+      } catch {
+        // This preview is advisory. Saving without an override still resolves forms on the server.
+      }
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [headwordKey, manualOnly, sameHeadword])
   const aiRequestRevision = useRef(0)
   if (aiEnabled !== aiAccess.enabled) {
     setAiEnabled(aiAccess.enabled)
@@ -412,7 +431,10 @@ function WordFields({
   function changeHeadword(value: string) {
     invalidateTranslations()
     invalidateTranscription()
-    if (normalizedAnswer(value) !== normalizedAnswer(headword)) setVerbFormsDraft(null)
+    if (normalizedAnswer(value) !== headwordKey) {
+      setVerbFormsOverride(undefined)
+      setVerbFormsLookup(null)
+    }
     setTranscriptionDraft((current) =>
       current.savedDialect ? { ...current, savedDialect: null } : current,
     )
@@ -850,7 +872,8 @@ function WordFields({
     const verbForms = pastSimple.length
       ? { past_simple: pastSimple, past_participle: pastParticiple }
       : null
-    const verbFormsChanged = verbFormsKey(verbForms) !== verbFormsKey(word?.verb_forms)
+    const verbFormsChanged =
+      verbFormsOverride !== undefined && verbFormsKey(verbForms) !== verbFormsKey(word?.verb_forms)
     setLocalError(null)
     const key = normalizedAnswer(head)
     // The server skips this check when the normalized headword stays the same,
@@ -895,7 +918,7 @@ function WordFields({
     onSubmit({
       headword: head,
       translations: parsed,
-      ...((verbForms || word?.verb_forms) && { verb_forms: verbForms }),
+      ...(verbFormsOverride !== undefined && { verb_forms: verbForms }),
       transcription: ipa,
       ...(dialect !== undefined && { transcription_dialect: dialect }),
       example_en: optional(exampleEn),
@@ -933,18 +956,9 @@ function WordFields({
       ? null
       : lookup?.machine_translation
   const machineChoices = machine ? [machine.text, ...(machine.alternatives ?? [])] : []
-  const suggestedVerbForms = lookup?.verb_forms
-  const hasVerbFormsInput = Boolean(
-    verbFormsDraft?.past_simple.trim() || verbFormsDraft?.past_participle.trim(),
-  )
-
-  function applySuggestedVerbForms(forms: VerbForms) {
-    if (hasVerbFormsInput || pending || revision.current !== getSessionRevision()) return
-    if (verbFormsDraftOpen) pastSimpleInput.current?.focus()
-    else focusVerbFormsControl.current = true
-    setVerbFormsDraft(toVerbFormsDraft(forms))
-    onDirtyChange?.(true)
-  }
+  const spokenPast = parseTranslations(verbFormsDraft?.past_simple ?? '')
+  const spokenParticiple = parseTranslations(verbFormsDraft?.past_participle ?? '')
+  const speaksForms = spokenPast.length > 0 && spokenParticiple.length > 0
 
   function translationChoice(value: string, entryId: number | null, generated = false) {
     const added = selectedTranslations.has(normalizedAnswer(value))
@@ -998,6 +1012,7 @@ function WordFields({
               <label className={ui.field}>
                 <span className={ui.label}>Слово или выражение (EN)</span>
                 <input
+                  ref={headwordInput}
                   className={ui.input}
                   value={headword}
                   aria-describedby={duplicateWarning ? duplicateWarningId : undefined}
@@ -1010,7 +1025,23 @@ function WordFields({
                 />
               </label>
               {!manualOnly && (
-                <SpeakButton text={headword.trim()} lang="en-US" disabled={!headword.trim()} />
+                <SpeakButton
+                  text={
+                    speaksForms
+                      ? verbFormsSpeech(verbBase, {
+                          past_simple: spokenPast,
+                          past_participle: spokenParticiple,
+                        })
+                      : headword.trim()
+                  }
+                  lang="en-US"
+                  aria-label={
+                    speaksForms
+                      ? `Озвучить формы «${headword.trim()}»`
+                      : `Произнести EN «${headword.trim()}»`
+                  }
+                  disabled={!headword.trim()}
+                />
               )}
             </div>
             <div className={ui.field}>
@@ -1203,7 +1234,7 @@ function WordFields({
                 </p>
               ) : (
                 <p role="status">
-                  {suggestedVerbForms
+                  {lookup.verb_forms
                     ? 'Перевод не найден. Введите его вручную.'
                     : 'Слово не найдено. Проверьте написание или введите перевод вручную.'}
                 </p>
@@ -1259,28 +1290,17 @@ function WordFields({
                 {choiceError}
               </p>
             )}
-            {suggestedVerbForms && (
-              <div className={formCss.verbFormsSuggestion}>
-                <p role="status">
-                  Неправильный глагол:{' '}
-                  <strong lang="en">
-                    {verbFormsSequence(headword.trim(), suggestedVerbForms)}
-                  </strong>
-                </p>
-                <button
-                  type="button"
-                  className={ui.button}
-                  disabled={hasVerbFormsInput || pending}
-                  onClick={() => applySuggestedVerbForms(suggestedVerbForms)}
-                >
-                  Добавить формы
-                </button>
-              </div>
-            )}
           </div>
           {verbFormsDraft ? (
             <fieldset className={formCss.verbForms} disabled={pending}>
-              <legend className={ui.label}>Формы глагола</legend>
+              <legend className={ui.label}>
+                Формы глагола
+                {verbBase !== headword.trim() && (
+                  <>
+                    : <span lang="en">{verbBase}</span>
+                  </>
+                )}
+              </legend>
               <div className={formCss.verbFormsInputs}>
                 {(['past_simple', 'past_participle'] as const).map((field) => (
                   <label className={ui.field} key={field}>
@@ -1288,7 +1308,6 @@ function WordFields({
                       {verbFormFields[field]}
                     </span>
                     <textarea
-                      ref={field === 'past_simple' ? pastSimpleInput : undefined}
                       className={`${ui.input} ${formCss.translationsInput}`}
                       rows={2}
                       lang="en"
@@ -1296,7 +1315,7 @@ function WordFields({
                       aria-describedby={verbFormsHintId}
                       value={verbFormsDraft[field]}
                       onChange={(event) =>
-                        setVerbFormsDraft({ ...verbFormsDraft, [field]: event.target.value })
+                        setVerbFormsOverride({ ...verbFormsDraft, [field]: event.target.value })
                       }
                     />
                   </label>
@@ -1310,29 +1329,16 @@ function WordFields({
                   type="button"
                   className={ui.button}
                   onClick={() => {
-                    if (hasVerbFormsInput) onDirtyChange?.(true)
-                    focusVerbFormsControl.current = true
-                    setVerbFormsDraft(null)
+                    onDirtyChange?.(true)
+                    headwordInput.current?.focus()
+                    setVerbFormsOverride(null)
                   }}
                 >
                   Удалить формы
                 </button>
               </div>
             </fieldset>
-          ) : (
-            <button
-              ref={verbFormsToggle}
-              type="button"
-              className={`${ui.button} ${formCss.verbFormsToggle}`}
-              disabled={pending}
-              onClick={() => {
-                focusVerbFormsControl.current = true
-                setVerbFormsDraft(emptyVerbForms)
-              }}
-            >
-              Ввести формы вручную
-            </button>
-          )}
+          ) : null}
           <label className={ui.field}>
             <span className={ui.label}>Переводы — по одному в строке</span>
             <textarea

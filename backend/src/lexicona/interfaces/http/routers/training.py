@@ -25,6 +25,7 @@ from lexicona.application.training_sessions import (
     summarize_session,
 )
 from lexicona.domain import distractors, progress, srs
+from lexicona.domain.irregular_verbs import irregular_verb_alias_base
 from lexicona.domain.normalize import hinted_steps, hinted_text, normalize, normalize_answer
 from lexicona.domain.progress import AnswerKind
 from lexicona.domain.srs import Grade
@@ -397,7 +398,11 @@ def _input_item(
         word_training_version=word.training_version,
         word_progress_version=schedule.progress_version,
         position=position,
-        prompt=word.headword if verb_forms else _prompt_text(word, direction),
+        prompt=(
+            irregular_verb_alias_base(word.headword) or word.headword
+            if verb_forms
+            else _prompt_text(word, direction)
+        ),
         options=[],
         expected_verb_forms=word.verb_forms if verb_forms else None,
         expected_answers=None if verb_forms else answers,

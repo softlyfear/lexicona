@@ -1,15 +1,19 @@
 from lexicona.domain.normalize import normalize
 
 # Forms checked against Cambridge Dictionary and Englishpage's learner reference.
-# Includes established single-word compounds; no guessing from prefixes or senses.
+# Includes established compounds (some hyphenated); no guessing from prefixes or senses.
 # https://dictionary.cambridge.org/grammar/british-grammar/table-of-irregular-verbs
 # https://www.englishpage.com/irregularverbs/irregularverbs.html
 # https://dictionary.cambridge.org/grammar/british-grammar/lay-or-lie
 # https://dictionary.cambridge.org/dictionary/english/get
 # https://dictionary.cambridge.org/dictionary/english/learn
+# https://dictionary.cambridge.org/dictionary/english/babysit
+# https://dictionary.cambridge.org/dictionary/english/shoe
 _FORMS = {
     "arise": ("arose", "arisen"),
     "awake": ("awoke", "awoken"),
+    "babysit": ("babysat", "babysat"),
+    "backslide": ("backslid", "backslid backslidden"),
     "be": ("was were", "been"),
     "bear": ("bore", "borne born"),
     "beat": ("beat", "beaten"),
@@ -26,6 +30,7 @@ _FORMS = {
     "breed": ("bred", "bred"),
     "bring": ("brought", "brought"),
     "broadcast": ("broadcast broadcasted", "broadcast broadcasted"),
+    "browbeat": ("browbeat", "browbeaten"),
     "build": ("built", "built"),
     "burn": ("burned burnt", "burned burnt"),
     "burst": ("burst", "burst"),
@@ -39,6 +44,7 @@ _FORMS = {
     "come": ("came", "come"),
     "cost": ("cost", "cost"),
     "creep": ("crept", "crept"),
+    "crossbreed": ("crossbred", "crossbred"),
     "cut": ("cut", "cut"),
     "daydream": ("daydreamed daydreamt", "daydreamed daydreamt"),
     "deal": ("dealt", "dealt"),
@@ -79,11 +85,15 @@ _FORMS = {
     "hang": ("hung", "hung"),
     "have": ("had", "had"),
     "hear": ("heard", "heard"),
+    "hew": ("hewed", "hewed hewn"),
     "hide": ("hid", "hidden"),
     "hit": ("hit", "hit"),
     "hold": ("held", "held"),
     "hurt": ("hurt", "hurt"),
+    "inlay": ("inlaid", "inlaid"),
     "input": ("input inputted", "input inputted"),
+    "interbreed": ("interbred", "interbred"),
+    "interweave": ("interwove", "interwoven"),
     "keep": ("kept", "kept"),
     "kneel": ("knelt kneeled", "knelt kneeled"),
     "knit": ("knitted knit", "knitted knit"),
@@ -98,27 +108,36 @@ _FORMS = {
     "let": ("let", "let"),
     "lie": ("lay", "lain"),
     "light": ("lit lighted", "lit lighted"),
+    "lip-read": ("lip-read", "lip-read"),
     "lose": ("lost", "lost"),
     "make": ("made", "made"),
     "mean": ("meant", "meant"),
     "meet": ("met", "met"),
+    "miscast": ("miscast", "miscast"),
     "mishear": ("misheard", "misheard"),
     "mislay": ("mislaid", "mislaid"),
     "mislead": ("misled", "misled"),
     "misread": ("misread", "misread"),
     "misspeak": ("misspoke", "misspoken"),
     "misspell": ("misspelled misspelt", "misspelled misspelt"),
+    "misspend": ("misspent", "misspent"),
     "mistake": ("mistook", "mistaken"),
     "misunderstand": ("misunderstood", "misunderstood"),
     "mow": ("mowed", "mowed mown"),
     "offset": ("offset", "offset"),
     "outbid": ("outbid", "outbid"),
     "outdo": ("outdid", "outdone"),
+    "outfight": ("outfought", "outfought"),
+    "outfly": ("outflew", "outflown"),
     "outgrow": ("outgrew", "outgrown"),
     "outrun": ("outran", "outrun"),
     "outsell": ("outsold", "outsold"),
     "outshine": ("outshone outshined", "outshone outshined"),
+    "outshoot": ("outshot", "outshot"),
     "outspend": ("outspent", "outspent"),
+    "outswim": ("outswam", "outswum"),
+    "overbid": ("overbid", "overbid"),
+    "overbuild": ("overbuilt", "overbuilt"),
     "overcome": ("overcame", "overcome"),
     "overdo": ("overdid", "overdone"),
     "overdraw": ("overdrew", "overdrawn"),
@@ -135,6 +154,7 @@ _FORMS = {
     "overshoot": ("overshot", "overshot"),
     "oversleep": ("overslept", "overslept"),
     "overspend": ("overspent", "overspent"),
+    "overspill": ("overspilled overspilt", "overspilled overspilt"),
     "overtake": ("overtook", "overtaken"),
     "overthink": ("overthought", "overthought"),
     "overthrow": ("overthrew", "overthrown"),
@@ -143,17 +163,23 @@ _FORMS = {
     "pay": ("paid", "paid"),
     "plead": ("pleaded pled", "pleaded pled"),
     "prepay": ("prepaid", "prepaid"),
+    "presell": ("presold", "presold"),
     "preset": ("preset", "preset"),
     "proofread": ("proofread", "proofread"),
     "prove": ("proved", "proved proven"),
     "put": ("put", "put"),
     "quit": ("quit", "quit"),
     "read": ("read", "read"),
+    "rebind": ("rebound", "rebound"),
+    "rebroadcast": ("rebroadcast rebroadcasted", "rebroadcast rebroadcasted"),
     "rebuild": ("rebuilt", "rebuilt"),
     "recast": ("recast", "recast"),
+    "recut": ("recut", "recut"),
     "redo": ("redid", "redone"),
     "redraw": ("redrew", "redrawn"),
+    "refit": ("refitted refit", "refitted refit"),
     "regrow": ("regrew", "regrown"),
+    "rehang": ("rehung", "rehung"),
     "relearn": ("relearned relearnt", "relearned relearnt"),
     "relight": ("relit relighted", "relit relighted"),
     "remake": ("remade", "remade"),
@@ -164,8 +190,11 @@ _FORMS = {
     "resend": ("resent", "resent"),
     "reset": ("reset", "reset"),
     "retake": ("retook", "retaken"),
+    "reteach": ("retaught", "retaught"),
     "retell": ("retold", "retold"),
     "rethink": ("rethought", "rethought"),
+    "retrofit": ("retrofitted retrofit", "retrofitted retrofit"),
+    "reweave": ("rewove reweaved", "rewoven reweaved"),
     "rewind": ("rewound", "rewound"),
     "rewrite": ("rewrote", "rewritten"),
     "rid": ("rid", "rid"),
@@ -186,10 +215,12 @@ _FORMS = {
     "shear": ("sheared", "sheared shorn"),
     "shed": ("shed", "shed"),
     "shine": ("shone shined", "shone shined"),
+    "shoe": ("shod shoed", "shod shoed"),
     "shoot": ("shot", "shot"),
     "show": ("showed", "shown"),
     "shrink": ("shrank shrunk", "shrunk"),
     "shut": ("shut", "shut"),
+    "sight-read": ("sight-read", "sight-read"),
     "sing": ("sang", "sung"),
     "sink": ("sank", "sunk"),
     "sit": ("sat", "sat"),
@@ -211,6 +242,7 @@ _FORMS = {
     "spit": ("spat spit", "spat spit"),
     "split": ("split", "split"),
     "spoil": ("spoiled spoilt", "spoiled spoilt"),
+    "spoon-feed": ("spoon-fed", "spoon-fed"),
     "spread": ("spread", "spread"),
     "spring": ("sprang sprung", "sprung"),
     "stand": ("stood", "stood"),
@@ -233,26 +265,37 @@ _FORMS = {
     "take": ("took", "taken"),
     "teach": ("taught", "taught"),
     "tear": ("tore", "torn"),
+    "telecast": ("telecast", "telecast"),
     "tell": ("told", "told"),
+    "test-drive": ("test-drove", "test-driven"),
     "think": ("thought", "thought"),
     "throw": ("threw", "thrown"),
     "thrust": ("thrust", "thrust"),
     "tread": ("trod", "trodden trod"),
     "typecast": ("typecast", "typecast"),
     "typeset": ("typeset", "typeset"),
+    "unbend": ("unbent", "unbent"),
+    "unbind": ("unbound", "unbound"),
+    "underbid": ("underbid", "underbid"),
     "undercut": ("undercut", "undercut"),
+    "underfeed": ("underfed", "underfed"),
     "undergo": ("underwent", "undergone"),
     "underlie": ("underlay", "underlain"),
+    "undersell": ("undersold", "undersold"),
+    "underspend": ("underspent", "underspent"),
     "understand": ("understood", "understood"),
     "undertake": ("undertook", "undertaken"),
     "underwrite": ("underwrote", "underwritten"),
     "undo": ("undid", "undone"),
     "unfreeze": ("unfroze", "unfrozen"),
     "unlearn": ("unlearned unlearnt", "unlearned unlearnt"),
+    "unstick": ("unstuck", "unstuck"),
+    "unstring": ("unstrung", "unstrung"),
     "unwind": ("unwound", "unwound"),
     "uphold": ("upheld", "upheld"),
     "upset": ("upset", "upset"),
     "wake": ("woke", "woken"),
+    "waylay": ("waylaid", "waylaid"),
     "wear": ("wore", "worn"),
     "weave": ("wove weaved", "woven weaved"),
     "wed": ("wed wedded", "wed wedded"),
@@ -268,8 +311,34 @@ _FORMS = {
 }
 
 
+def _present_aliases(base: str) -> tuple[str, ...]:
+    if base == "be":
+        return ("am", "is", "are")
+    if base == "have":
+        return ("has",)
+    if base == "do":
+        return ("does",)
+    if base.endswith("y") and base[-2] not in "aeiou":
+        return (base[:-1] + "ies",)
+    if base.endswith(("ch", "sh", "s", "x", "z", "o")):
+        return (base + "es",)
+    return (base + "s",)
+
+
+# Spell present forms from known verbs; never try stripping an ending from an
+# arbitrary input. An exact base always takes priority over an alias.
+_PRESENT_BASES = {
+    alias: base for base in _FORMS for alias in _present_aliases(base) if alias not in _FORMS
+}
+
+
+def irregular_verb_alias_base(headword: str) -> str | None:
+    return _PRESENT_BASES.get(normalize(headword))
+
+
 def suggest_irregular_forms(headword: str) -> dict[str, list[str]] | None:
-    forms = _FORMS.get(normalize(headword))
+    key = normalize(headword)
+    forms = _FORMS.get(_PRESENT_BASES.get(key, key))
     if forms is None:
         return None
     past, participle = forms

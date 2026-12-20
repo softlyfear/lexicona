@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { AiTranslationAccess } from '../aiTranslationAccess'
-import { ApiError, api, type DictionaryLookup, type Word } from '../api'
+import { ApiError, api, type DictionaryLookup, type VerbFormsLookup, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
 import * as speech from '../speech'
 import { WordForm } from './WordForm'
@@ -68,12 +68,13 @@ beforeEach(() => {
   vi.restoreAllMocks()
   speech.updateSpeechPreferences({ enLocale: 'en-US' })
   vi.spyOn(api, 'listWords').mockResolvedValue([])
+  vi.spyOn(api, 'lookupVerbForms').mockResolvedValue({ verb_forms: null, verb_base: null })
   vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
 const duplicateMessage = 'Такое слово или выражение уже есть в словаре.'
 
-it('clears forms for the previous headword after changing the word', async () => {
+it('drops old forms on rename and lets the server resolve forms for the new headword', async () => {
   const { submit } = form({
     ...word,
     headword: 'write',
@@ -84,72 +85,86 @@ it('clears forms for the previous headword after changing the word', async () =>
   })
   expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-  expect(submit).toHaveBeenCalledWith(
-    expect.objectContaining({ headword: 'read', verb_forms: null }),
-  )
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ headword: 'read' }))
+  expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('verb_forms')
 })
 
-it('offers irregular forms separately from translations and accepts them with the keyboard', async () => {
+const winLookup: VerbFormsLookup = {
+  verb_forms: { past_simple: ['won'], past_participle: ['won'] },
+  verb_base: 'win',
+}
+const headwordField = 'Слово или выражение (EN)'
+
+it('previews forms for a capitalized inflection without a translation lookup and saves by default', async () => {
   const user = userEvent.setup()
-  const dirty = vi.fn()
-  vi.spyOn(api, 'lookupDictionary').mockResolvedValue({
-    source,
-    matches: [
-      {
-        entry_id: 2,
-        headword: 'write',
-        part_of_speech: 'verb',
-        translations: ['писать'],
-        transcriptions: [],
-        match: 'exact',
-      },
-    ],
-    verb_forms: { past_simple: ['wrote'], past_participle: ['written'] },
+  const translationLookup = vi.spyOn(api, 'lookupDictionary')
+  vi.mocked(api.lookupVerbForms).mockResolvedValue(winLookup)
+  const { submit } = newForm()
+  const headword = screen.getByRole('textbox', { name: headwordField })
+  expect(screen.queryByRole('button', { name: 'Ввести формы вручную' })).not.toBeInTheDocument()
+  await user.type(headword, 'Wins')
+  expect(await screen.findByRole('textbox', { name: 'Past Simple' })).toHaveValue('won')
+  expect(screen.getByRole('textbox', { name: 'Past Participle' })).toHaveValue('won')
+  expect(screen.getByRole('group', { name: 'Формы глагола: win' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Озвучить формы «Wins»' })).toBeVisible()
+  expect(headword).toHaveFocus()
+  expect(api.lookupVerbForms).toHaveBeenCalledWith('wins', expect.any(AbortSignal))
+  expect(translationLookup).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
+    target: { value: 'выигрывать' },
   })
-  const { submit } = form({ ...word, headword: 'write' }, dirty)
-  const lookup = screen.getByRole('button', { name: 'Подобрать перевод и транскрипцию' })
-  await user.click(lookup)
-
-  const addForms = await screen.findByRole('button', { name: 'Добавить формы' })
-  expect(screen.getByText('write → wrote → written')).toBeVisible()
-  expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
-  expect(dirty).not.toHaveBeenCalled()
-  addForms.focus()
-  await user.keyboard('{Enter}')
-  const simple = screen.getByRole('textbox', { name: 'Past Simple' })
-  const participle = screen.getByRole('textbox', { name: 'Past Participle' })
-  expect(simple).toHaveFocus()
-  expect(simple).toHaveValue('wrote')
-  expect(participle).toHaveValue('written')
-  expect(dirty).toHaveBeenCalledWith(true)
-  await user.type(participle, '{End}{Enter}writ')
-  await user.click(lookup)
-  expect(await screen.findByRole('button', { name: 'Добавить формы' })).toBeDisabled()
-  expect(participle).toHaveValue('written\nwrit')
-  await user.click(screen.getByRole('button', { name: /писать/ }))
-  await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  expect(window.confirm).toHaveBeenCalledWith('Изменение форм глагола сбросит прогресс. Сохранить?')
+  await user.click(screen.getByRole('button', { name: 'Добавить' }))
   expect(submit).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      headword: 'write',
-      translations: ['ручной', 'писать'],
-      verb_forms: { past_simple: ['wrote'], past_participle: ['written', 'writ'] },
-    }),
+    expect.objectContaining({ headword: 'Wins', translations: ['выигрывать'] }),
   )
+  expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('verb_forms')
 })
 
-it('supports manual forms and does not save until both fields are filled', async () => {
+it('ignores a stale forms result even when the previous request resolves after the new one', async () => {
+  let resolve!: (result: VerbFormsLookup) => void
+  vi.mocked(api.lookupVerbForms).mockReturnValueOnce(new Promise((done) => (resolve = done)))
+  newForm()
+  const headword = screen.getByRole('textbox', { name: headwordField })
+  fireEvent.change(headword, { target: { value: 'Wins' } })
+  await waitFor(() => expect(api.lookupVerbForms).toHaveBeenCalledTimes(1))
+  const firstSignal = vi.mocked(api.lookupVerbForms).mock.calls[0]![1]
+  fireEvent.change(headword, { target: { value: 'table' } })
+  expect(firstSignal.aborted).toBe(true)
+  await waitFor(() => expect(api.lookupVerbForms).toHaveBeenCalledTimes(2))
+  await act(async () => resolve(winLookup))
+  expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
+})
+
+it('allows opting out of automatic forms for a noun with the same spelling', async () => {
   const user = userEvent.setup()
-  const { submit } = form({ ...word, headword: 'be' })
-  await user.click(screen.getByRole('button', { name: 'Ввести формы вручную' }))
-  const simple = screen.getByRole('textbox', { name: 'Past Simple' })
-  expect(simple).toHaveFocus()
-  await user.type(simple, 'was{Enter}were')
+  vi.mocked(api.lookupVerbForms).mockResolvedValue(winLookup)
+  const { submit } = newForm()
+  fireEvent.change(screen.getByRole('textbox', { name: headwordField }), {
+    target: { value: 'wins' },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Удалить формы' }))
+  expect(screen.getByRole('textbox', { name: headwordField })).toHaveFocus()
+  fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
+    target: { value: 'победы' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Добавить' }))
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verb_forms: null }))
+})
+
+it('validates edits to existing forms before saving', async () => {
+  const user = userEvent.setup()
+  const { submit } = form({
+    ...word,
+    headword: 'be',
+    verb_forms: { past_simple: ['was', 'were'], past_participle: ['be'] },
+  })
+  const participle = screen.getByRole('textbox', { name: 'Past Participle' })
+  await user.clear(participle)
   const save = screen.getByRole('button', { name: 'Сохранить' })
   await user.click(save)
   expect(screen.getByRole('alert')).toHaveTextContent('Заполните обе формы глагола или удалите их.')
   expect(submit).not.toHaveBeenCalled()
-  await user.type(screen.getByRole('textbox', { name: 'Past Participle' }), 'been')
+  await user.type(participle, 'been')
   await user.click(save)
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -172,7 +187,7 @@ it('marks removal of saved forms dirty, permits canceling the reset and sends nu
   )
   expect(screen.getByRole('textbox', { name: 'Past Simple' })).toHaveValue('was\nwere')
   await user.click(screen.getByRole('button', { name: 'Удалить формы' }))
-  expect(screen.getByRole('button', { name: 'Ввести формы вручную' })).toHaveFocus()
+  expect(screen.getByRole('textbox', { name: headwordField })).toHaveFocus()
   expect(dirty).toHaveBeenCalledWith(true)
   const save = screen.getByRole('button', { name: 'Сохранить' })
   await user.click(save)

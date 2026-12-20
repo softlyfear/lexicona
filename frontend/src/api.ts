@@ -196,6 +196,11 @@ export interface VerbForms {
   past_participle: string[]
 }
 
+export interface VerbFormsLookup {
+  verb_forms: VerbForms | null
+  verb_base: string | null
+}
+
 export interface WordInput {
   headword: string
   translations: string[]
@@ -216,6 +221,7 @@ export interface Tag {
 
 export interface Word extends Omit<WordInput, 'tags'> {
   id: string
+  verb_base?: string | null
   edit_revision: number
   progress: number
   is_excluded: boolean
@@ -1135,6 +1141,8 @@ export const api = {
       'json',
       70_000,
     ),
+  lookupVerbForms: (headword: string, signal: AbortSignal) =>
+    request<VerbFormsLookup>('POST', '/dictionary/verb-forms', { headword }, undefined, signal),
   generateExample: (headword: string, previousExamples: string[]) =>
     request<{ example_en: string; example_ru: string }>(
       'POST',

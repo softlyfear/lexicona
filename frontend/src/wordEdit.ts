@@ -12,6 +12,10 @@ export function verbFormsSequence(headword: string, forms: VerbForms) {
   return `${headword} → ${forms.past_simple.join(' / ')} → ${forms.past_participle.join(' / ')}`
 }
 
+export function verbFormsSpeech(base: string, forms: VerbForms) {
+  return [base, ...forms.past_simple, ...forms.past_participle]
+}
+
 export function isWordEditConflict(error: unknown) {
   return error instanceof ApiError && error.status === 412 && error.message === 'word_changed'
 }

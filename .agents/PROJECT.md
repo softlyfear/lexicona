@@ -13,6 +13,12 @@
   tag_id в API/URL; query key ['words', userId, sessionGeneration, q, sort, training,
   tagIds] с sorted/unique ID
   разделяет выдачи, invalidation ['words'] обновляет все порядки и области.
+- Формы известных неправильных глаголов берутся из локального списка, без AI
+  и словарного провайдера. `POST /api/dictionary/verb-forms` даёт предпросмотр.
+  При добавлении или смене нормализованного headword отсутствующее поле `verb_forms`
+  включает автоподстановку; `null` сохраняет слово без форм. При правке без смены
+  headword пропуск поля сохраняет прежнее значение. Для распознанной формы настоящего
+  времени `verb_base` показывает инфинитив, не меняя сохранённый headword.
 - Один процесс отдаёт API и собранный frontend. Docker + Caddy — целевая поставка.
 - Браузер без `HTMLScriptElement.noModule` получает `/legacy/`: статический
   ES5/XHR-клиент для входа, чтения и добавления слов и базовых онлайн-занятий
@@ -112,7 +118,9 @@ rate 0.5/0.75/1/1.25/1.5, autoPrompt default on; недоступность и �
 Start/Next озвучивают только публичный prompt текущего item, RU→EN — русский,
 cloze — masked EN. Ошибка/отказ не меняет обучение; route/hidden/logout/user switch
 отменяет pending/active речь; открытие new/edit редактора тоже отменяет речь, сохраняя
-изолированный new-редактор. Ручные RU-кнопки читают отдельные переводы, EN — headword.
+изолированный new-редактор. В словаре EN-кнопка читает либо headword, либо
+базовую форму глагола и все сохранённые варианты Past Simple и Past Participle
+по порядку, без удаления повторов.
 Backend/схема прежние; voice localService и ограничения
 слышимости объясняются, fake/browser проверки отделяются от физических устройств.
 
@@ -725,7 +733,6 @@ Resume marks an item unavailable when its word training_version changed (exclude
 and restore). The session summary tolerates a corrupt matching snapshot; legacy
 answered rows with NULL delta are read as delta 0.
 
-Dictionary lookup suggests irregular forms by base headword from a bundled list.
 Words optionally store variant lists for `past_simple` and `past_participle`;
 changing either normalized set is a content edit. Online written RU→EN sessions
 that opt in replace at most one prompt with the base form and ask for both inflections.

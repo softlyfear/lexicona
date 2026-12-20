@@ -16,7 +16,7 @@ import { setDraftDirty } from '../drafts'
 import { ProgressBar, SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
-import { isWordEditConflict, verbFormsSequence } from '../wordEdit'
+import { isWordEditConflict, verbFormsSequence, verbFormsSpeech } from '../wordEdit'
 import { readWordFilters, writeWordFilters } from '../wordFilters'
 import { translationSpeechParts } from '../wordSpeech'
 import css from './pages.module.css'
@@ -830,7 +830,16 @@ export function WordsPage({
               </div>
               <SpeakButton
                 className={css.wordSpeak}
-                text={word.headword}
+                text={
+                  word.verb_forms
+                    ? verbFormsSpeech(word.verb_base ?? word.headword, word.verb_forms)
+                    : word.headword
+                }
+                aria-label={
+                  word.verb_forms
+                    ? `Озвучить формы «${word.headword}»`
+                    : `Произнести EN «${word.headword}»`
+                }
                 lang="en-US"
                 locale={
                   word.transcription_dialect === 'UK'
@@ -865,7 +874,10 @@ export function WordsPage({
               </div>
               {word.verb_forms && (
                 <p className={ui.muted}>
-                  Формы: <span lang="en">{verbFormsSequence(word.headword, word.verb_forms)}</span>
+                  Формы:{' '}
+                  <span lang="en">
+                    {verbFormsSequence(word.verb_base ?? word.headword, word.verb_forms)}
+                  </span>
                 </p>
               )}
               {word.tags.length > 0 && (

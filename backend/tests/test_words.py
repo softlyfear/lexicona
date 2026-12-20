@@ -302,19 +302,66 @@ async def test_verb_forms_edits_reset_only_substantive_changes(
         assert await db.scalar(select(Word.verb_forms.is_(None)).where(Word.id == saved.id))
 
 
-async def test_verb_forms_omission_clears_on_rename_but_never_auto_applies(alice: Client) -> None:
-    no_forms = await add_word(alice, "write", "писать")
-    assert no_forms["verb_forms"] is None
-    forms = {"past_simple": ["went"], "past_participle": ["gone"]}
-    word = await add_word(alice, "go", "идти", verb_forms=forms)
+async def test_omitted_verb_forms_are_auto_saved_on_create_or_rename(
+    app: FastAPI, alice: Client
+) -> None:
+    word = await add_word(alice, " CatchES ", "ловит")
+    assert word["headword"] == "CatchES"
+    assert word["verb_base"] == "catch"
+    assert word["verb_forms"] == {"past_simple": ["caught"], "past_participle": ["caught"]}
     path = f"/api/words/{word['id']}"
-    changed = await alice.put(path, json={"headword": "run", "translations": ["бежать"]})
-    assert changed.status_code == 200 and changed.json()["verb_forms"] is None
-    forms = {"past_simple": ["ran"], "past_participle": ["run"]}
+    assert (await alice.get(path)).json()["verb_base"] == "catch"
+    assert (await alice.get("/api/words")).json()[0]["verb_forms"] == word["verb_forms"]
+    await set_progress(app, word["id"], 40)
+    cosmetic = await alice.put(path, json={"headword": "catches", "translations": ["ловит"]})
+    assert cosmetic.status_code == 200
+    assert cosmetic.json()["verb_forms"] == word["verb_forms"]
+    assert cosmetic.json()["progress"] == 40
+
+    changed = await alice.put(path, json={"headword": "flies", "translations": ["летает"]})
+    assert changed.status_code == 200
+    assert changed.json()["verb_forms"] == {"past_simple": ["flew"], "past_participle": ["flown"]}
+    assert changed.json()["verb_base"] == "fly"
+    assert changed.json()["progress"] == 0
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and saved.content_version == 2
+        schedule = await db.get(WordProgress, {"owner_id": saved.owner_id, "word_id": saved.id})
+        assert schedule is not None and schedule.progress_version == 2
+
+    unknown = await alice.put(path, json={"headword": "walks", "translations": ["гуляет"]})
+    assert unknown.status_code == 200
+    assert unknown.json()["verb_forms"] is None and unknown.json()["verb_base"] is None
+
+
+async def test_verb_forms_explicit_null_opts_out_and_omission_preserves_it(
+    app: FastAPI, alice: Client
+) -> None:
+    word = await add_word(alice, "writes", "пишет", verb_forms=None)
+    assert word["verb_forms"] is None and word["verb_base"] is None
+    path = f"/api/words/{word['id']}"
+    await set_progress(app, word["id"], 40)
+    unchanged = await alice.put(path, json={"headword": "Writes.", "translations": ["пишет"]})
+    assert unchanged.status_code == 200
+    assert unchanged.json()["verb_forms"] is None and unchanged.json()["verb_base"] is None
+    assert unchanged.json()["progress"] == 40
+    async with app.state.db.sessions() as db:
+        saved = await db.get(Word, word["id"])
+        assert saved is not None and saved.content_version == 1
+
     changed = await alice.put(
-        path, json={"headword": "re-run", "translations": ["бежать"], "verb_forms": forms}
+        path, json={"headword": "runs", "translations": ["бежит"], "verb_forms": None}
     )
-    assert changed.status_code == 200 and changed.json()["verb_forms"] == forms
+    assert changed.status_code == 200
+    assert changed.json()["verb_forms"] is None and changed.json()["verb_base"] is None
+    assert changed.json()["progress"] == 0
+
+    forms = {"past_simple": ["custom"], "past_participle": ["custom"]}
+    changed = await alice.put(
+        path, json={"headword": "reruns", "translations": ["повторяет"], "verb_forms": forms}
+    )
+    assert changed.status_code == 200
+    assert changed.json()["verb_forms"] == forms and changed.json()["verb_base"] == "rerun"
 
 
 async def test_rejects_invalid_verb_forms(alice: Client) -> None:
