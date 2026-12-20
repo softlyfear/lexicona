@@ -135,6 +135,8 @@ class Word(Base):
     is_learned: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Decided in the dictionary review mode; distinct from SRS review attempts.
     is_reviewed: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Changes only on a review flag transition; also identifies the last review PATCH.
+    review_token: Mapped[str | None] = mapped_column(String(32))
     training_version: Mapped[int] = mapped_column(default=1, server_default=text("1"))
     # Bumped on every meaningful edit so stale training answers stop counting.
     content_version: Mapped[int] = mapped_column(default=1)

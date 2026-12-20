@@ -1211,12 +1211,12 @@ export function Run({
   }
   let label = ''
   if (result) {
-    if (result.outcome === 'unavailable')
-      label =
-        result.reason === 'word_deleted'
-          ? 'Задание недоступно: слово удалено'
-          : 'Задание недоступно: слово больше не в обучении'
-    else if (result.outcome === 'skipped') label = 'Пропущено'
+    if (result.outcome === 'unavailable') {
+      if (result.reason === 'word_deleted') label = 'Задание недоступно: слово удалено'
+      else if (asksVerbForms)
+        label = 'Задание недоступно: изменились данные слова или его статус в обучении'
+      else label = 'Задание недоступно: слово больше не в обучении'
+    } else if (result.outcome === 'skipped') label = 'Пропущено'
     else if (result.outcome === 'assisted') label = 'С помощью'
     else if ('grade' in result)
       label = CARD_GRADES.find((option) => option.value === result.grade)?.label ?? ''
@@ -1260,7 +1260,11 @@ export function Run({
                 ...current,
                 [item.id]: outcome.transcription ?? null,
               }))
-            setEditNote(outcome.note)
+            setEditNote(
+              asksVerbForms && outcome.contentChanged && (!result || canRetry)
+                ? 'Правка сохранена в словаре. Ответ на это задание больше не засчитывается.'
+                : outcome.note,
+            )
             setEditingId(null)
           }}
         />

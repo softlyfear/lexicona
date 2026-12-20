@@ -26,7 +26,7 @@ from lexicona.application.tags import (
 )
 from lexicona.domain.irregular_verbs import irregular_verb_alias_base, suggest_irregular_forms
 from lexicona.domain.normalize import normalize
-from lexicona.infrastructure.models import Word, WordProgress, WordTag, WordTranslation
+from lexicona.infrastructure.models import Word, WordProgress, WordTag, WordTranslation, new_id
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -181,6 +181,7 @@ class WordOut(BaseModel):
     is_excluded: bool
     is_learned: bool
     is_reviewed: bool
+    review_token: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -204,6 +205,7 @@ class WordOut(BaseModel):
             is_excluded=word.is_excluded,
             is_learned=word.is_learned,
             is_reviewed=word.is_reviewed,
+            review_token=word.review_token,
             created_at=word.created_at,
             updated_at=word.updated_at,
         )
@@ -450,32 +452,51 @@ async def delete_word(db: AsyncSession, word: Word) -> None:
 
 
 async def set_excluded(
-    db: AsyncSession, owner_id: str, ids: Sequence[str], is_excluded: bool
+    db: AsyncSession,
+    owner_id: str,
+    ids: Sequence[str],
+    is_excluded: bool,
+    *,
+    review_token: str | None = None,
 ) -> None:
     await db.execute(
         update(Word)
         .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_excluded.is_not(is_excluded))
-        .values(is_excluded=is_excluded, training_version=Word.training_version + 1)
+        .values(
+            is_excluded=is_excluded,
+            training_version=Word.training_version + 1,
+            review_token=review_token or new_id(),
+        )
     )
 
 
 async def set_learned(
-    db: AsyncSession, owner_id: str, ids: Sequence[str], is_learned: bool
+    db: AsyncSession,
+    owner_id: str,
+    ids: Sequence[str],
+    is_learned: bool,
+    *,
+    review_token: str | None = None,
 ) -> None:
     # Independent of progress and meaning. An open item stops scoring while marked.
     await db.execute(
         update(Word)
         .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_learned.is_not(is_learned))
-        .values(is_learned=is_learned)
+        .values(is_learned=is_learned, review_token=review_token or new_id())
     )
 
 
 async def set_reviewed(
-    db: AsyncSession, owner_id: str, ids: Sequence[str], is_reviewed: bool
+    db: AsyncSession,
+    owner_id: str,
+    ids: Sequence[str],
+    is_reviewed: bool,
+    *,
+    review_token: str | None = None,
 ) -> None:
     # Tracks participation in the dictionary review mode, not SRS review counts.
     await db.execute(
         update(Word)
         .where(Word.owner_id == owner_id, Word.id.in_(ids), Word.is_reviewed.is_not(is_reviewed))
-        .values(is_reviewed=is_reviewed)
+        .values(is_reviewed=is_reviewed, review_token=review_token or new_id())
     )

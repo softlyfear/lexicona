@@ -180,14 +180,20 @@ async def test_bulk_state_versions_preserve_progress_and_schedules(
     owl = await add_word(alice, "owl", "сова")
     ids = [go["id"], dog["id"]]
     await set_progress(app, go["id"], 37)
-    assert (
-        await alice.patch(f"/api/words/{dog['id']}/training", json={"is_excluded": True})
-    ).status_code == 200
+    go_path, dog_path = (f"/api/words/{word_id}" for word_id in ids)
+    excluded_dog = await alice.patch(f"{dog_path}/training", json={"is_excluded": True})
+    assert excluded_dog.status_code == 200
     first = uuid4().hex
     for key in (first, first, uuid4().hex):
         assert (await bulk(alice, key, "exclude", *ids)).status_code == 204
-    for _ in range(2):
-        assert (await bulk(alice, uuid4().hex, "learned", *ids, owl["id"])).status_code == 204
+    assert (await alice.get(dog_path)).json() == excluded_dog.json()
+    excluded_go = (await alice.get(go_path)).json()
+    assert excluded_go["review_token"] is not None
+    assert (await bulk(alice, uuid4().hex, "learned", *ids, owl["id"])).status_code == 204
+    learned_go = (await alice.get(go_path)).json()
+    assert learned_go["review_token"] != excluded_go["review_token"]
+    assert (await bulk(alice, uuid4().hex, "learned", *ids, owl["id"])).status_code == 204
+    assert (await alice.get(go_path)).json() == learned_go
 
     database: Database = app.state.db
     async with database.sessions() as db:

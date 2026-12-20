@@ -227,9 +227,19 @@ export interface Word extends Omit<WordInput, 'tags'> {
   is_excluded: boolean
   is_learned: boolean
   is_reviewed?: boolean
+  review_token?: string | null
   created_at: string
   updated_at: string
   tags: Tag[]
+}
+
+export type WordReviewSnapshot = Required<
+  Pick<Word, 'edit_revision' | 'is_learned' | 'is_excluded' | 'is_reviewed' | 'review_token'>
+>
+
+interface WordReviewOperation {
+  expected: WordReviewSnapshot
+  review_token: string
 }
 
 export interface AdminWord extends Omit<Word, 'edit_revision'> {
@@ -939,7 +949,7 @@ async function adminAiTranslationDefault(
   return { ai_translation_enabled: result.ai_translation_enabled }
 }
 
-function newIdempotencyKey() {
+export function newIdempotencyKey() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   // randomUUID is restricted to secure contexts, unlike getRandomValues.
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -1218,18 +1228,30 @@ export const api = {
         'Idempotency-Key': newIdempotencyKey(),
       },
     ),
-  setWordTraining: (id: string, isExcluded: boolean, isReviewed?: boolean) =>
+  setWordTraining: (
+    id: string,
+    isExcluded: boolean,
+    isReviewed?: boolean,
+    review?: WordReviewOperation,
+  ) =>
     request<Word>('PATCH', `/words/${id}/training`, {
       is_excluded: isExcluded,
       ...(isReviewed === undefined ? {} : { is_reviewed: isReviewed }),
+      ...review,
     }),
-  setWordLearned: (id: string, isLearned: boolean, isReviewed?: boolean) =>
+  setWordLearned: (
+    id: string,
+    isLearned: boolean,
+    isReviewed?: boolean,
+    review?: WordReviewOperation,
+  ) =>
     request<Word>('PATCH', `/words/${id}/learned`, {
       is_learned: isLearned,
       ...(isReviewed === undefined ? {} : { is_reviewed: isReviewed }),
+      ...review,
     }),
-  setWordReviewed: (id: string, isReviewed: boolean) =>
-    request<Word>('PATCH', `/words/${id}/reviewed`, { is_reviewed: isReviewed }),
+  setWordReviewed: (id: string, isReviewed: boolean, review?: WordReviewOperation) =>
+    request<Word>('PATCH', `/words/${id}/reviewed`, { is_reviewed: isReviewed, ...review }),
 
   startTraining: (
     direction: Direction,

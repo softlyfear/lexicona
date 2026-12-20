@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
 import { confirmDraftLeave, setDraftDirty } from '../drafts'
@@ -24,8 +24,25 @@ export function AdminAccountSelection({
   area: 'admin-words' | 'admin-tags' | 'admin-training'
   children: (account: AdminUser) => ReactNode
 }) {
+  const { key, state } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [accountId, setAccountId] = useState(() => searchParams.get('account') ?? '')
+  const urlAccount = searchParams.get('account')
+  // Clearing a preselection after a manual switch is still the same visit.
+  // History stores only its opaque key, never the manually selected owner or draft.
+  const replacedVisit =
+    urlAccount === null
+      ? (state as { adminAccountVisit?: string } | null)?.adminAccountVisit
+      : undefined
+  const visit = replacedVisit ?? key
+  const [selection, setSelection] = useState({ visit, urlAccount, accountId: urlAccount ?? '' })
+  if (selection.visit !== visit || selection.urlAccount !== urlAccount) {
+    setSelection({
+      visit,
+      urlAccount,
+      accountId: replacedVisit === selection.visit ? selection.accountId : (urlAccount ?? ''),
+    })
+  }
+  const { accountId } = selection
   const [accountQuery, setAccountQuery] = useState('')
   const scope = useAdminScope(area)
   // Account metadata is also the live access probe, even with no target or while editing.
@@ -96,7 +113,7 @@ export function AdminAccountSelection({
             onChange={(event) => {
               const next = event.target.value
               if (next !== accountId && scope.current() && confirmDraftLeave()) {
-                setAccountId(next)
+                setSelection({ ...selection, accountId: next })
                 if (searchParams.has('account'))
                   setSearchParams(
                     (current) => {
@@ -104,7 +121,7 @@ export function AdminAccountSelection({
                       params.delete('account')
                       return params
                     },
-                    { replace: true },
+                    { replace: true, state: { adminAccountVisit: visit } },
                   )
               }
             }}
@@ -121,7 +138,9 @@ export function AdminAccountSelection({
         </label>
         {needle && visibleAccounts.length === 0 && <p className={ui.muted}>Аккаунты не найдены.</p>}
       </div>
-      {account && <Fragment key={account.id}>{children(account)}</Fragment>}
+      {account && (
+        <Fragment key={JSON.stringify([visit, account.id])}>{children(account)}</Fragment>
+      )}
     </>
   )
 }

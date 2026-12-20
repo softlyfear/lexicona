@@ -151,6 +151,59 @@ it('allows opting out of automatic forms for a noun with the same spelling', asy
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verb_forms: null }))
 })
 
+it.each([
+  ['Добавить', undefined],
+  ['Сохранить', word],
+] as const)(
+  'lets an admin use the keyboard to save without forms (%s)',
+  async (action, initial) => {
+    const user = userEvent.setup()
+    const { submit } = newForm(initial, true)
+    fireEvent.change(screen.getByRole('textbox', { name: headwordField }), {
+      target: { value: 'wins' },
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
+      target: { value: 'победы' },
+    })
+    const noForms = screen.getByRole('checkbox', { name: 'Без форм глагола' })
+    expect(noForms).not.toBeChecked()
+    screen.getByRole('textbox', { name: 'Транскрипция' }).focus()
+    await user.tab()
+    expect(noForms).toHaveFocus()
+    await user.keyboard(' ')
+    expect(noForms).toBeChecked()
+    expect(submit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Подобрать|ИИ|Произнести|Озвучить/ }),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: action }))
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headword: 'wins', verb_forms: null }),
+    )
+    expect(api.listWords).not.toHaveBeenCalled()
+    expect(api.lookupVerbForms).not.toHaveBeenCalled()
+  },
+)
+
+it('omits forms after an admin clears the opt-out', async () => {
+  const user = userEvent.setup()
+  const { submit } = newForm(undefined, true)
+  fireEvent.change(screen.getByRole('textbox', { name: headwordField }), {
+    target: { value: 'win' },
+  })
+  fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
+    target: { value: 'побеждать' },
+  })
+  const noForms = screen.getByRole('checkbox', { name: 'Без форм глагола' })
+  await user.click(noForms)
+  await user.click(noForms)
+  expect(noForms).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Добавить' }))
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ headword: 'win' }))
+  expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('verb_forms')
+})
+
 it('validates edits to existing forms before saving', async () => {
   const user = userEvent.setup()
   const { submit } = form({
@@ -197,13 +250,14 @@ it('marks removal of saved forms dirty, permits canceling the reset and sends nu
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verb_forms: null }))
 })
 
-function newForm(initial?: Word) {
+function newForm(initial?: Word, manualOnly = false) {
   const submit = vi.fn()
   const cancel = vi.fn()
   const view = render(
     <AiTranslationAccess.Provider value={{ enabled: true }}>
       <WordForm
         word={initial}
+        manualOnly={manualOnly}
         pending={false}
         error={null}
         onSubmit={submit}

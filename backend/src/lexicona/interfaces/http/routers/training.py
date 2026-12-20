@@ -40,6 +40,7 @@ from lexicona.infrastructure.models import (
     Word,
     WordProgress,
     WordTag,
+    new_id,
 )
 from lexicona.interfaces.http.deps import CurrentAuth, Db
 from lexicona.interfaces.http.preferences import public_preferences
@@ -392,20 +393,27 @@ def _input_item(
         if direction == "en_ru"
         else [word.headword]
     )
+    prompt = _prompt_text(word, direction)
+    forms = word.verb_forms if verb_forms else None
+    if forms is not None:
+        base = irregular_verb_alias_base(word.headword) or word.headword
+        base_key = normalize_answer(base)
+        if any(
+            normalize_answer(form) == base_key for variants in forms.values() for form in variants
+        ):
+            forms = None
+        else:
+            prompt = base
     return TrainingItem(
         word_id=word.id,
         word_content_version=word.content_version,
         word_training_version=word.training_version,
         word_progress_version=schedule.progress_version,
         position=position,
-        prompt=(
-            irregular_verb_alias_base(word.headword) or word.headword
-            if verb_forms
-            else _prompt_text(word, direction)
-        ),
+        prompt=prompt,
         options=[],
-        expected_verb_forms=word.verb_forms if verb_forms else None,
-        expected_answers=None if verb_forms else answers,
+        expected_verb_forms=forms,
+        expected_answers=None if forms is not None else answers,
     )
 
 
@@ -1621,7 +1629,7 @@ async def answer_item(
                     select(User.preferences).where(User.id == auth.user.id)
                 )
                 if public_preferences(preferences).training_auto_mark_learned:
-                    word_update = word_update.values(is_learned=True)
+                    word_update = word_update.values(is_learned=True, review_token=new_id())
             applied = await db.execute(word_update)
             if applied.rowcount != 1:  # type: ignore[attr-defined]
                 await db.rollback()

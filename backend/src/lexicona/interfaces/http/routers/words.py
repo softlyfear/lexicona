@@ -3,7 +3,14 @@ from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lexicona.application import words
 from lexicona.application.bulk_words import WordBulkIn, apply_word_bulk
 from lexicona.application.words import WordIn, WordOut, WordSort, WordState
+from lexicona.infrastructure.models import Word
 from lexicona.interfaces.http.deps import (
     CSRF_HEADER,
     AppSettings,
+    Auth,
     CurrentAuth,
     Db,
     current_auth,
@@ -115,71 +124,133 @@ async def get_word(word_id: str, auth: CurrentAuth, db: Db) -> WordOut:
         )
 
 
-class OptionalReviewedIn(BaseModel):
+ReviewToken = Annotated[
+    str, StringConstraints(pattern=r"^[0-9a-fA-F]{32}$", strict=True), AfterValidator(str.lower)
+]
+
+
+class ReviewSnapshotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    edit_revision: int
+    is_learned: bool
+    is_excluded: bool
+    is_reviewed: bool
+    review_token: ReviewToken | None
+
+
+class ReviewStateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     is_reviewed: StrictBool | None = None
+    expected: ReviewSnapshotIn | None = None
+    review_token: ReviewToken | None = None
 
     @model_validator(mode="after")
-    def reviewed_flag_is_boolean(self) -> Self:
+    def valid_review_request(self) -> Self:
         if "is_reviewed" in self.model_fields_set and self.is_reviewed is None:
             raise ValueError("is_reviewed must be boolean")
+        if "review_token" in self.model_fields_set and (
+            self.review_token is None or self.expected is None
+        ):
+            raise ValueError(
+                "review_token must be a non-null operation ID with an expected snapshot"
+            )
         return self
 
 
-class TrainingStateIn(OptionalReviewedIn):
+def _review_flags(word: Word | ReviewSnapshotIn) -> tuple[bool, bool, bool]:
+    return word.is_learned, word.is_excluded, word.is_reviewed
+
+
+def _review_is_replay(
+    word: Word,
+    expected: ReviewSnapshotIn,
+    token: str | None,
+    resulting_flags: tuple[bool, bool, bool],
+) -> bool:
+    if word.edit_revision == expected.edit_revision:
+        flags = _review_flags(word)
+        expected_flags = _review_flags(expected)
+        if token is not None and word.review_token == token:
+            # Only the last real transition is replayable, never a new write using its ID.
+            if expected.review_token != token and flags == resulting_flags != expected_flags:
+                return True
+        elif word.review_token == expected.review_token and flags == expected_flags:
+            return False
+    raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "word_changed")
+
+
+async def _set_review_state(
+    db: AsyncSession,
+    request: Request,
+    auth: Auth,
+    word_id: str,
+    body: ReviewStateIn,
+    *,
+    is_learned: bool | None = None,
+    is_excluded: bool | None = None,
+) -> WordOut:
+    expected = body.expected
+    token = body.review_token
+    if expected is not None:
+        # Check and apply the decision under one writer lock with live authentication.
+        await db.rollback()
+        await lock_write(db)
+        auth = await current_auth(request, db)
+    owner_id = auth.user.id
+    with word_errors():
+        if expected is not None:
+            word = await words.owned_word(db, owner_id, word_id)
+            resulting_flags = (
+                expected.is_learned if is_learned is None else is_learned,
+                expected.is_excluded if is_excluded is None else is_excluded,
+                expected.is_reviewed if body.is_reviewed is None else body.is_reviewed,
+            )
+            if _review_is_replay(word, expected, token, resulting_flags):
+                result = await words.word_out(db, owner_id, word)
+                await db.commit()
+                return result
+        if is_excluded is not None:
+            await words.set_excluded(db, owner_id, [word_id], is_excluded, review_token=token)
+        if is_learned is not None:
+            await words.set_learned(db, owner_id, [word_id], is_learned, review_token=token)
+        if body.is_reviewed is not None:
+            await words.set_reviewed(db, owner_id, [word_id], body.is_reviewed, review_token=token)
+        result = await words.word_out(db, owner_id, await words.owned_word(db, owner_id, word_id))
+    await db.commit()
+    return result
+
+
+class TrainingStateIn(ReviewStateIn):
     is_excluded: StrictBool
 
 
 @router.patch("/{word_id}/training")
 async def set_training_state(
-    word_id: str, body: TrainingStateIn, auth: CurrentAuth, db: Db
+    word_id: str, body: TrainingStateIn, request: Request, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    await words.set_excluded(db, auth.user.id, [word_id], body.is_excluded)
-    if body.is_reviewed is not None:
-        await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
-    with word_errors():
-        result = await words.word_out(
-            db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
-        )
-    await db.commit()
-    return result
+    return await _set_review_state(db, request, auth, word_id, body, is_excluded=body.is_excluded)
 
 
-class LearnedStateIn(OptionalReviewedIn):
+class LearnedStateIn(ReviewStateIn):
     is_learned: StrictBool
 
 
 @router.patch("/{word_id}/learned")
 async def set_learned_state(
-    word_id: str, body: LearnedStateIn, auth: CurrentAuth, db: Db
+    word_id: str, body: LearnedStateIn, request: Request, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    await words.set_learned(db, auth.user.id, [word_id], body.is_learned)
-    if body.is_reviewed is not None:
-        await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
-    with word_errors():
-        result = await words.word_out(
-            db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
-        )
-    await db.commit()
-    return result
+    return await _set_review_state(db, request, auth, word_id, body, is_learned=body.is_learned)
 
 
-class ReviewedStateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ReviewedStateIn(ReviewStateIn):
     is_reviewed: StrictBool
 
 
 @router.patch("/{word_id}/reviewed")
 async def set_reviewed_state(
-    word_id: str, body: ReviewedStateIn, auth: CurrentAuth, db: Db
+    word_id: str, body: ReviewedStateIn, request: Request, auth: CurrentAuth, db: Db
 ) -> WordOut:
-    await words.set_reviewed(db, auth.user.id, [word_id], body.is_reviewed)
-    with word_errors():
-        result = await words.word_out(
-            db, auth.user.id, await words.owned_word(db, auth.user.id, word_id)
-        )
-    await db.commit()
-    return result
+    return await _set_review_state(db, request, auth, word_id, body)
 
 
 @router.put("/{word_id}", dependencies=[Depends(current_auth)])

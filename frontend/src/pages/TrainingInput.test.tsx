@@ -30,6 +30,7 @@ vi.mock('../api', async (original) => {
       skipItem: vi.fn(),
       letterHint: vi.fn(),
       getWord: vi.fn(),
+      updateWord: vi.fn(),
     },
   }
 })
@@ -168,6 +169,94 @@ describe('письменная тренировка', () => {
     expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent(
       'Past Simple: learnt / learned · Past Participle: learnt / learned',
     )
+  })
+
+  it.each([
+    [
+      true,
+      ['learned'],
+      'Правка сохранена в словаре. Ответ на это задание больше не засчитывается.',
+    ],
+    [true, ['Learned.', 'learnt'], 'Правка сохранена в словаре.'],
+    [false, ['learned'], 'Правка сохранена в словаре. Это задание остаётся с прежним вопросом.'],
+  ] as const)(
+    'explains a saved form edit using the question snapshot (%s, %j)',
+    async (asksVerbForms, variants, note) => {
+      const user = userEvent.setup()
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const word = {
+        id: 'w',
+        edit_revision: 1,
+        headword: 'learn',
+        translations: ['учиться'],
+        verb_forms: { past_simple: ['learnt', 'learned'], past_participle: ['learnt', 'learned'] },
+        transcription: null,
+        example_en: null,
+        example_ru: null,
+        note: null,
+        tags: [],
+        progress: 10,
+        is_excluded: false,
+        is_learned: false,
+        created_at: '',
+        updated_at: '',
+      }
+      const prompt = asksVerbForms ? 'learn' : 'учиться'
+      vi.mocked(api.startTraining).mockResolvedValue({
+        id: 's',
+        purpose: 'free',
+        mode: 'input',
+        direction: 'ru_en',
+        items: [
+          { id: 'i1', word_id: word.id, prompt, options: [], asks_verb_forms: asksVerbForms },
+        ],
+      })
+      vi.mocked(api.getWord).mockResolvedValue(word)
+      vi.mocked(api.updateWord).mockResolvedValue({
+        ...word,
+        edit_revision: 2,
+        verb_forms: { ...word.verb_forms, past_participle: [...variants] },
+      })
+      renderPage()
+      await user.click(screen.getByLabelText('Написание слова: RU → EN'))
+      await user.click(screen.getByRole('button', { name: 'Начать' }))
+      await user.click(
+        await screen.findByRole('button', { name: `Редактировать слово «${prompt}»` }),
+      )
+      const participle = await screen.findByRole('textbox', { name: 'Past Participle' })
+      fireEvent.change(participle, { target: { value: variants.join('\n') } })
+      await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+      expect(await screen.findByText(note)).toBeInTheDocument()
+      expect(api.answerVerbForms).not.toHaveBeenCalled()
+      expect(api.answerText).not.toHaveBeenCalled()
+    },
+  )
+
+  it('объясняет недоступность задания на формы без утверждения об исключении слова', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.startTraining).mockResolvedValue({
+      id: 's',
+      purpose: 'free',
+      mode: 'input',
+      direction: 'ru_en',
+      items: [{ id: 'i1', prompt: 'learn', options: [], asks_verb_forms: true }],
+    })
+    vi.mocked(api.answerVerbForms).mockResolvedValue({
+      outcome: 'unavailable',
+      reason: 'training_state_changed',
+      delta: 0,
+      progress: 0,
+    })
+    renderPage()
+    await user.click(screen.getByLabelText('Написание слова: RU → EN'))
+    await user.click(screen.getByRole('button', { name: 'Начать' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Past Simple' }), 'learnt')
+    await user.type(screen.getByRole('textbox', { name: 'Past Participle' }), 'learned{Enter}')
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Задание недоступно: изменились данные слова или его статус в обучении',
+    )
+    expect(screen.getByRole('button', { name: 'Далее' })).toBeEnabled()
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
   })
 
   it('подсказка открывает одну букву и сама отправляет полное слово без баллов', async () => {

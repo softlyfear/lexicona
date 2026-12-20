@@ -123,6 +123,7 @@ async def test_state_checks_both_flags_after_personal_writer_commits(
     assert (await operator.get(path)).json() == {
         **before,
         flag: True,
+        "review_token": personal_result.json()["review_token"],
         "updated_at": personal_result.json()["updated_at"],
     }
     assert await audit(app.state.db) == []
@@ -213,11 +214,12 @@ async def test_state_transitions_preserve_progress_schedule_content_and_training
     schedule = progress_tuple(await get_progress(app, word_id))
     expected = ACTIVE_FLAGS
     updated_at = before["updated_at"]
+    review_token = before["review_token"]
     updates: list[tuple[str, str, str, str]] = []
     event = (await account(operator), await account(alice), word_id, "update")
 
     async def change(state: dict[str, bool], training_version: int) -> None:
-        nonlocal expected, updated_at
+        nonlocal expected, updated_at, review_token
         response = await operator.patch(
             path + "/state",
             headers={"If-Match": before["edit_token"]},
@@ -226,13 +228,21 @@ async def test_state_transitions_preserve_progress_schedule_content_and_training
         check(response, 200)
         after = response.json()
         assert after == (await operator.get(path)).json()
-        assert after == {**before, **state, "updated_at": after["updated_at"]}
+        assert after == {
+            **before,
+            **state,
+            "review_token": after["review_token"],
+            "updated_at": after["updated_at"],
+        }
         if expected != state:
+            assert after["review_token"] is not None and after["review_token"] != review_token
             updates.append(event)
         else:
             assert after["updated_at"] == updated_at
+            assert after["review_token"] == review_token
         expected = state
         updated_at = after["updated_at"]
+        review_token = after["review_token"]
         assert await audit(app.state.db) == updates
         assert progress_tuple(await get_progress(app, word_id)) == schedule
         async with app.state.db.sessions() as db:

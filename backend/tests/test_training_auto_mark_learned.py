@@ -44,6 +44,11 @@ async def test_only_a_new_crossing_with_enabled_preference_marks_word_learned(
     should_mark: bool,
 ) -> None:
     word_id = (await add_word(alice, "cat", "кот"))["id"]
+    word_url = f"/api/words/{word_id}"
+    reviewed = await alice.patch(f"{word_url}/reviewed", json={"is_reviewed": True})
+    assert reviewed.status_code == 200
+    token = reviewed.json()["review_token"]
+    assert token is not None
     await set_progress(app, word_id, initial_progress)
     session = await start(alice, mode="input", direction="ru_en")
     if enabled is not None:
@@ -59,6 +64,8 @@ async def test_only_a_new_crossing_with_enabled_preference_marks_word_learned(
         assert progress == 100
     learned = (await alice.get("/api/words?training=learned")).json()
     assert [word["id"] for word in learned] == ([word_id] if should_mark else [])
+    updated = (await alice.get(word_url)).json()
+    assert (updated["review_token"] != token) is should_mark
     if should_mark:
         assert learned[0]["is_excluded"] is False
         assert (await alice.get("/api/words?training=active")).json() == []

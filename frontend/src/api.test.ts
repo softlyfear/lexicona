@@ -914,20 +914,38 @@ describe('api', () => {
 
   it('combines review completion with learned and training state and supports the reviewed flag alone', async () => {
     setCsrfToken('secret')
+    const expected = {
+      edit_revision: 3,
+      is_learned: false,
+      is_excluded: false,
+      is_reviewed: false,
+      review_token: null,
+    }
+    const review = { expected, review_token: 'a'.repeat(32) }
     const learned = mockFetch(200, { id: 'word', is_learned: true, is_reviewed: true })
-    await api.setWordLearned('word', true, true)
+    await api.setWordLearned('word', true, true, review)
     let [path, init] = learned.mock.calls[0] as unknown as [string, RequestInit]
     expect(path).toBe('/api/words/word/learned')
-    expect(init.body).toBe(JSON.stringify({ is_learned: true, is_reviewed: true }))
+    expect(init.body).toBe(JSON.stringify({ is_learned: true, is_reviewed: true, ...review }))
 
     const training = mockFetch(200, { id: 'word', is_excluded: false, is_reviewed: false })
-    await api.setWordTraining('word', false, false)
+    const undo = {
+      expected: { ...expected, is_excluded: true, is_reviewed: true, review_token: 'b'.repeat(32) },
+      review_token: 'c'.repeat(32),
+    }
+    await api.setWordTraining('word', false, false, undo)
     ;[path, init] = training.mock.calls[0] as unknown as [string, RequestInit]
     expect(path).toBe('/api/words/word/training')
-    expect(init.body).toBe(JSON.stringify({ is_excluded: false, is_reviewed: false }))
+    expect(init.body).toBe(
+      JSON.stringify({
+        is_excluded: false,
+        is_reviewed: false,
+        ...undo,
+      }),
+    )
 
     const reviewed = mockFetch(200, { id: 'word', is_reviewed: true })
-    await api.setWordReviewed('word', true)
+    await api.setWordReviewed('word', true, review)
     ;[path, init] = reviewed.mock.calls[0] as unknown as [string, RequestInit]
     expect(path).toBe('/api/words/word/reviewed')
     expect(init.method).toBe('PATCH')
@@ -935,7 +953,7 @@ describe('api', () => {
       'X-CSRF-Token': 'secret',
       'Content-Type': 'application/json',
     })
-    expect(init.body).toBe(JSON.stringify({ is_reviewed: true }))
+    expect(init.body).toBe(JSON.stringify({ is_reviewed: true, ...review }))
   })
 
   it('turns error responses into ApiError with the server detail', async () => {
