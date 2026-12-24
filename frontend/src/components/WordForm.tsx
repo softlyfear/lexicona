@@ -1705,10 +1705,7 @@ function WordFields({
               onSetWordExcluded ||
               onShowWord ||
               onDeleteWord) && (
-              <OptionalWordSection
-                compact={compact}
-                label={`Прогресс и действия · ${Math.min(100, managedWord.progress)}%`}
-              >
+              <OptionalWordSection compact={compact} label="Прогресс и действия">
                 <p className={`${ui.muted} ${formCss.managementStatus}`}>
                   Прогресс: <strong>{Math.min(100, managedWord.progress)}%</strong>
                   {managedWord.is_learned && ' · Выучено'}
