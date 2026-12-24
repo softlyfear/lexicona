@@ -835,7 +835,7 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
       />
     </AiTranslationAccess.Provider>,
   )
-  await user.click(screen.getByText('Прогресс и действия · 60%'))
+  await user.click(screen.getByText('Прогресс и действия'))
   const summary = screen.getByText(/Прогресс:/)
   expect(summary).toHaveTextContent('60%')
   expect(summary).toHaveTextContent('Выучено')
@@ -916,7 +916,7 @@ it('keeps the word actions available when the progress reset fails', async () =>
       />
     </AiTranslationAccess.Provider>,
   )
-  await user.click(screen.getByText('Прогресс и действия · 80%'))
+  await user.click(screen.getByText('Прогресс и действия'))
   await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Слово уже удалено.')
   expect(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' })).toBeEnabled()

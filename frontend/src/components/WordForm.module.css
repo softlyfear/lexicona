@@ -83,6 +83,10 @@ button.transcriptionButton[data-filled]:disabled {
   margin: 0;
 }
 
+.duplicateNotice > button {
+  justify-self: start;
+}
+
 .managementStatus {
   margin: 0;
 }
