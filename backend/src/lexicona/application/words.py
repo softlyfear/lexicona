@@ -416,6 +416,23 @@ def reset_word_learning(
     return schedule
 
 
+def reset_word_progress_to(
+    db: AsyncSession,
+    word: Word,
+    schedule: WordProgress | None,
+    *,
+    target_progress: int,
+) -> WordProgress:
+    """Explicitly restart learning while keeping a chosen visible progress score."""
+    word.training_version += 1
+    schedule = reset_word_learning(
+        db, word, schedule, missing_schedule_version=word.training_version
+    )
+    word.progress = target_progress
+    word.manual_score_revision += 1
+    return schedule
+
+
 async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_reset: bool) -> None:
     owner_id = word.owner_id
     headword = normalize(body.headword)

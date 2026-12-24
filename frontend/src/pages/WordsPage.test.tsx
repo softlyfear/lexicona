@@ -21,6 +21,9 @@ vi.mock('../api', async (original) => {
       bulkWords: vi.fn(),
       setWordTraining: vi.fn(),
       setWordLearned: vi.fn(),
+      lookupDictionary: vi.fn(),
+      lookupVerbForms: vi.fn(),
+      resetWordProgress: vi.fn(),
     },
   }
 })
@@ -1350,6 +1353,70 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('button', { name: 'Отмена' }))
     expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
     expect(params().toString()).toBe('q=cat&sort=progress_desc&training=all')
+  })
+
+  it('открывает существующее слово из предупреждения о дубле', async () => {
+    const existing = word('1', 'cat')
+    vi.mocked(api.listWords).mockResolvedValue([existing])
+    vi.mocked(api.lookupDictionary).mockResolvedValue({
+      source: {
+        id: 'freedict-wikdict-eng-rus-2025.11.23',
+        title: 'Dictionary',
+        edition: '',
+        license: '',
+        license_url: '',
+        source_url: '',
+        credits: '',
+      },
+      matches: [],
+    })
+    vi.mocked(api.lookupVerbForms).mockResolvedValue({ verb_forms: null, verb_base: null })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('cat')
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
+    await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+    expect(
+      await screen.findByText('Такое слово или выражение уже есть в словаре.'),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
+    expect(screen.getByRole('heading', { name: 'Редактировать слово' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('cat')
+    expect(screen.getByLabelText('Переводы — по одному в строке')).toHaveValue('перевод')
+  })
+
+  it('сбрасывает прогресс существующего дубля до 50% из предупреждения', async () => {
+    const existing = { ...word('1', 'cat'), progress: 90 }
+    vi.mocked(api.listWords).mockResolvedValue([existing])
+    vi.mocked(api.lookupDictionary).mockResolvedValue({
+      source: {
+        id: 'freedict-wikdict-eng-rus-2025.11.23',
+        title: 'Dictionary',
+        edition: '',
+        license: '',
+        license_url: '',
+        source_url: '',
+        credits: '',
+      },
+      matches: [],
+    })
+    vi.mocked(api.lookupVerbForms).mockResolvedValue({ verb_forms: null, verb_base: null })
+    vi.mocked(api.resetWordProgress).mockResolvedValue({ ...existing, progress: 50 })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('cat')
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
+    await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+    await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
+    expect(api.resetWordProgress).toHaveBeenCalledWith('1', 50)
+    expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
+    expect(window.confirm).toHaveBeenCalledWith(
+      'Сбросить прогресс слова «cat» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
+    )
   })
 
   it('сохраняет черновик при ошибке создания и возвращает обновлённый список при успехе', async () => {

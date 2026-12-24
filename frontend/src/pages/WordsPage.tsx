@@ -496,6 +496,15 @@ export function WordsPage({
           }
           onCancel={() => setEditing(null)}
           onDirtyChange={setDraftDirtyState}
+          onEditDuplicate={(word) => startEditing({ kind: 'edit', word })}
+          onResetDuplicateProgress={async (word, progress) => {
+            const updated = await api.resetWordProgress(word.id, progress)
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['words'] }),
+              queryClient.invalidateQueries({ queryKey: ['word', word.id] }),
+            ])
+            return updated
+          }}
         />
       </section>
     )

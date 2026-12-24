@@ -73,6 +73,16 @@ button.transcriptionButton[data-filled]:disabled {
   margin: 0;
 }
 
+.duplicateNotice {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.duplicateNotice > p {
+  margin: 0;
+}
+
 .suggestionPanel {
   display: grid;
   gap: 0.65rem;
