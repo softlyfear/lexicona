@@ -1214,6 +1214,8 @@ export const api = {
       undefined,
       editRevision === undefined ? undefined : { 'If-Match': `"${id}:${editRevision}"` },
     ),
+  resetWordProgress: (id: string, progress: number) =>
+    request<Word>('POST', `/words/${id}/reset-progress`, { progress }),
   deleteWord: (id: string) => request<void>('DELETE', `/words/${id}`),
   bulkWords: (ids: string[], action: BulkWordAction) =>
     request<void>(

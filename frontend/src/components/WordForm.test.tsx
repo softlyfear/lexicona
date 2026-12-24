@@ -755,6 +755,71 @@ it.each([
   },
 )
 
+it('shows duplicate actions and resets the existing word progress to 50%', async () => {
+  const existing: Word = { ...word, id: 'existing', headword: 'book', progress: 80 }
+  vi.spyOn(api, 'listWords').mockResolvedValue([existing])
+  vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
+  const onEdit = vi.fn()
+  const onReset = vi.fn().mockResolvedValue({ ...existing, progress: 50 })
+  const user = userEvent.setup()
+  render(
+    <AiTranslationAccess.Provider value={{ enabled: true }}>
+      <WordForm
+        pending={false}
+        error={null}
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        onEditDuplicate={onEdit}
+        onResetDuplicateProgress={onReset}
+        availableTags={[]}
+        tagsLoading={false}
+        tagsError={null}
+      />
+    </AiTranslationAccess.Provider>,
+  )
+  await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
+  await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+  expect(await screen.findByText(duplicateMessage)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
+  expect(onEdit).toHaveBeenCalledWith(existing)
+  await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
+  expect(window.confirm).toHaveBeenCalledWith(
+    'Сбросить прогресс слова «book» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
+  )
+  await waitFor(() => expect(onReset).toHaveBeenCalledWith(existing, 50))
+  expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' })).toBeEnabled()
+})
+
+it('keeps duplicate actions available when the progress reset fails', async () => {
+  const existing: Word = { ...word, id: 'existing', headword: 'book', progress: 80 }
+  vi.spyOn(api, 'listWords').mockResolvedValue([existing])
+  vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
+  const onReset = vi.fn().mockRejectedValue(new ApiError(404, 'word_not_found'))
+  const user = userEvent.setup()
+  render(
+    <AiTranslationAccess.Provider value={{ enabled: true }}>
+      <WordForm
+        pending={false}
+        error={null}
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        onEditDuplicate={vi.fn()}
+        onResetDuplicateProgress={onReset}
+        availableTags={[]}
+        tagsLoading={false}
+        tagsError={null}
+      />
+    </AiTranslationAccess.Provider>,
+  )
+  await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
+  await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+  await screen.findByText(duplicateMessage)
+  await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Слово уже удалено.')
+  expect(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' })).toBeEnabled()
+})
+
 it('не считает подстроку дублем и повторяет раннюю проверку после ошибки перевода', async () => {
   vi.spyOn(api, 'listWords')
     .mockResolvedValueOnce([{ ...word, headword: 'book shop' }])

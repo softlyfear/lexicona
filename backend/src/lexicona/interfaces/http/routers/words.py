@@ -7,6 +7,7 @@ from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
+    Field,
     StrictBool,
     StringConstraints,
     model_validator,
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lexicona.application import words
 from lexicona.application.bulk_words import WordBulkIn, apply_word_bulk
 from lexicona.application.words import WordIn, WordOut, WordSort, WordState
+from lexicona.domain.progress import MAX_PROGRESS, MIN_PROGRESS
 from lexicona.infrastructure.models import Word
 from lexicona.interfaces.http.deps import (
     CSRF_HEADER,
@@ -253,6 +255,11 @@ async def set_reviewed_state(
     return await _set_review_state(db, request, auth, word_id, body)
 
 
+class WordProgressIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    progress: Annotated[int, Field(ge=MIN_PROGRESS, le=MAX_PROGRESS)]
+
+
 @router.put("/{word_id}", dependencies=[Depends(current_auth)])
 async def update_word(
     word_id: str,
@@ -271,6 +278,23 @@ async def update_word(
         ):
             raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "word_changed")
         await words.replace_word(db, word, body, confirm_reset=True)
+        result = await words.word_out(db, auth.user.id, word)
+        await db.commit()
+        return result
+
+
+@router.post("/{word_id}/reset-progress")
+async def reset_word_progress(
+    word_id: str, body: WordProgressIn, request: Request, db: Db
+) -> WordOut:
+    await db.rollback()
+    await lock_write(db)
+    auth = await current_auth(request, db)
+    with word_errors():
+        word = await words.owned_word(db, auth.user.id, word_id)
+        words.reset_word_progress_to(
+            db, word, await words.word_schedule(db, word), target_progress=body.progress
+        )
         result = await words.word_out(db, auth.user.id, word)
         await db.commit()
         return result

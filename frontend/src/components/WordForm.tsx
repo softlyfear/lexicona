@@ -33,6 +33,7 @@ import ui from './ui.module.css'
 import formCss from './WordForm.module.css'
 
 const sourceId = 'freedict-wikdict-eng-rus-2025.11.23' as const
+const duplicateResetProgress = 50
 
 function meaningKey(headword: string, translations: string[]): string {
   return `${normalizedAnswer(headword)}\u0000${translations.map(normalizedAnswer).sort().join('\u0000')}`
@@ -180,6 +181,8 @@ interface Props {
   onSubmit: (input: WordInput) => void
   onCancel: () => void
   onDirtyChange?: (dirty: boolean) => void
+  onEditDuplicate?: (word: Word) => void
+  onResetDuplicateProgress?: (word: Word, progress: number) => Promise<Word>
   availableTags: Tag[]
   tagsLoading: boolean
   tagsError: string | null
@@ -232,6 +235,8 @@ function WordFields({
   onSubmit,
   onCancel,
   onDirtyChange,
+  onEditDuplicate,
+  onResetDuplicateProgress,
   availableTags,
   tagsLoading,
   tagsError,
@@ -298,9 +303,14 @@ function WordFields({
   const [lookupState, setLookupState] = useState<'idle' | 'loading' | 'error'>('idle')
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [checkingDuplicate, setCheckingDuplicate] = useState(false)
-  const [duplicateWarning, setDuplicateWarning] = useState(false)
+  const [duplicate, setDuplicate] = useState<{ word: Word; alert: boolean } | null>(null)
+  const [duplicateReset, setDuplicateReset] = useState<{
+    state: 'idle' | 'pending' | 'done' | 'error'
+    message?: string
+  }>({ state: 'idle' })
   const duplicateWarningId = useId()
   const duplicateRequestId = useRef(0)
+  const duplicateResetRequestId = useRef(0)
   const submitLock = useRef(false)
   const submitGeneration = useRef(0)
   const [choiceError, setChoiceError] = useState<string | null>(null)
@@ -367,6 +377,7 @@ function WordFields({
       exampleRequestId.current++
       submitGeneration.current++
       duplicateRequestId.current++
+      duplicateResetRequestId.current++
       transcriptionRequestId.current++
       transcriptionLocked.current = false
       translationsRequestId.current++
@@ -428,6 +439,13 @@ function WordFields({
     })
   }
 
+  function clearDuplicate() {
+    duplicateRequestId.current++
+    duplicateResetRequestId.current++
+    setDuplicate(null)
+    setDuplicateReset({ state: 'idle' })
+  }
+
   function changeHeadword(value: string) {
     invalidateTranslations()
     invalidateTranscription()
@@ -441,8 +459,7 @@ function WordFields({
     lookupRequestId.current++
     lookupLocked.current = false
     exampleRequestId.current++
-    duplicateRequestId.current++
-    setDuplicateWarning(false)
+    clearDuplicate()
     setHeadword(value)
     setLookup(null)
     setLookupState('idle')
@@ -457,16 +474,56 @@ function WordFields({
     const id = ++duplicateRequestId.current
     const currentRevision = getSessionRevision()
     const key = normalizedAnswer(value)
-    setDuplicateWarning(false)
+    duplicateResetRequestId.current++
+    setDuplicate(null)
+    setDuplicateReset({ state: 'idle' })
     if (!key || (word && normalizedAnswer(word.headword) === key)) return
     try {
       const existing = await api.listWords(value.trim(), 'created_desc', 'all')
       if (id !== duplicateRequestId.current || currentRevision !== getSessionRevision()) return
-      setDuplicateWarning(
-        existing.some((item) => item.id !== word?.id && normalizedAnswer(item.headword) === key),
+      const match = existing.find(
+        (item) => item.id !== word?.id && normalizedAnswer(item.headword) === key,
       )
+      setDuplicate(match ? { word: match, alert: false } : null)
     } catch {
       // This advisory check must not block lookup or manual entry; submit checks again.
+    }
+  }
+
+  async function resetDuplicateProgress() {
+    if (!duplicate || !onResetDuplicateProgress || duplicateReset.state === 'pending') return
+    const target = duplicate.word
+    if (
+      !window.confirm(
+        `Сбросить прогресс слова «${target.headword}» до ${duplicateResetProgress}%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
+      )
+    )
+      return
+    const id = ++duplicateResetRequestId.current
+    const currentRevision = getSessionRevision()
+    const generation = getApiSessionGeneration()
+    const isCurrent = () =>
+      id === duplicateResetRequestId.current &&
+      currentRevision === getSessionRevision() &&
+      generation === getApiSessionGeneration()
+    setDuplicateReset({ state: 'pending' })
+    try {
+      const updated = await onResetDuplicateProgress(target, duplicateResetProgress)
+      if (!isCurrent()) return
+      setDuplicate((current) =>
+        current && current.word.id === target.id ? { ...current, word: updated } : current,
+      )
+      setDuplicateReset({
+        state: 'done',
+        message: `Прогресс сброшен до ${duplicateResetProgress}%.`,
+      })
+    } catch (error) {
+      if (!isCurrent()) return
+      if (error instanceof ApiError && error.status === 401) {
+        forgetSession()
+        return
+      }
+      setDuplicateReset({ state: 'error', message: errorMessage(error) })
     }
   }
 
@@ -788,11 +845,10 @@ function WordFields({
   function cancel() {
     invalidateTranslations()
     invalidateTranscription()
-    duplicateRequestId.current++
+    clearDuplicate()
     lookupRequestId.current++
     lookupLocked.current = false
     exampleRequestId.current++
-    setDuplicateWarning(false)
     submitGeneration.current++
     submitLock.current = false
     setCheckingDuplicate(false)
@@ -885,13 +941,20 @@ function WordFields({
         // Learned and excluded rows stay in this list. The open dictionary view does not.
         const existing = await api.listWords(head, 'created_desc', 'all')
         if (requestId !== submitGeneration.current) return
-        if (
-          existing.some((item) => item.id !== word?.id && normalizedAnswer(item.headword) === key)
-        ) {
-          setLocalError(errorMessage(new ApiError(409, 'word_exists')))
+        const match = existing.find(
+          (item) => item.id !== word?.id && normalizedAnswer(item.headword) === key,
+        )
+        if (match) {
+          setLocalError(null)
+          duplicateResetRequestId.current++
+          setDuplicateReset({ state: 'idle' })
+          setDuplicate({ word: match, alert: true })
           submitLock.current = false
           return
         }
+        setDuplicate(null)
+        duplicateResetRequestId.current++
+        setDuplicateReset({ state: 'idle' })
       } catch {
         // The server still rejects a duplicate when this lookup fails.
         if (requestId !== submitGeneration.current) return
@@ -1015,7 +1078,7 @@ function WordFields({
                   ref={headwordInput}
                   className={ui.input}
                   value={headword}
-                  aria-describedby={duplicateWarning ? duplicateWarningId : undefined}
+                  aria-describedby={duplicate ? duplicateWarningId : undefined}
                   onChange={(e) => changeHeadword(e.target.value)}
                   maxLength={200}
                   lang="en"
@@ -1188,10 +1251,52 @@ function WordFields({
             )}
           </div>
           <div className={formCss.dictionary}>
-            {duplicateWarning && (
-              <p id={duplicateWarningId} role="status" className={ui.error}>
-                {errorMessage(new ApiError(409, 'word_exists'))}
-              </p>
+            {duplicate && (
+              <div className={formCss.duplicateNotice}>
+                <p
+                  id={duplicateWarningId}
+                  role={duplicate.alert ? 'alert' : 'status'}
+                  className={ui.error}
+                >
+                  {errorMessage(new ApiError(409, 'word_exists'))}
+                </p>
+                {(onEditDuplicate || onResetDuplicateProgress) && (
+                  <div className={css.actions}>
+                    {onEditDuplicate && (
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={duplicateReset.state === 'pending'}
+                        onClick={() => onEditDuplicate(duplicate.word)}
+                      >
+                        Редактировать слово
+                      </button>
+                    )}
+                    {onResetDuplicateProgress && (
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={duplicateReset.state === 'pending'}
+                        onClick={() => void resetDuplicateProgress()}
+                      >
+                        {duplicateReset.state === 'pending'
+                          ? 'Сбрасываем прогресс…'
+                          : `Сбросить прогресс до ${duplicateResetProgress}%`}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {duplicateReset.state === 'done' && (
+                  <p role="status" className={ui.muted}>
+                    {duplicateReset.message}
+                  </p>
+                )}
+                {duplicateReset.state === 'error' && (
+                  <p role="alert" className={ui.error}>
+                    {duplicateReset.message}
+                  </p>
+                )}
+              </div>
             )}
             {lookupState === 'loading' && <p role="status">Ищем в словаре…</p>}
             {lookupState === 'error' && (

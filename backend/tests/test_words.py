@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 
 import pytest
 from fastapi import FastAPI
@@ -556,6 +557,76 @@ async def test_rename_onto_existing_headword_is_rejected(app: FastAPI, alice: Cl
     assert same.status_code == 200
     assert same.json()["headword"] == "UNTIL"
     assert same.json()["progress"] == 0
+
+
+async def test_reset_progress_to_50_restarts_schedule_and_is_owner_scoped(
+    app: FastAPI, alice: Client, bob: Client
+) -> None:
+    word = await add_word(alice, "cat", "кот", note="keep")
+    await set_progress(app, word["id"], 87)
+    database: Database = app.state.db
+    async with database.sessions() as db:
+        await db.execute(
+            update(WordProgress)
+            .where(WordProgress.word_id == word["id"])
+            .values(
+                stage=4,
+                has_review=True,
+                due_at=datetime(2026, 1, 2, 3, 4, 5),
+                last_review_at=datetime(2026, 1, 1, 3, 4, 5),
+                success_streak=3,
+                review_count=5,
+                lapse_count=2,
+            )
+        )
+        await db.commit()
+        before_word = await db.get(Word, word["id"])
+        assert before_word is not None
+        before_schedule = await db.get(
+            WordProgress, {"owner_id": before_word.owner_id, "word_id": word["id"]}
+        )
+        assert before_schedule is not None
+        content_version = before_word.content_version
+        training_version = before_word.training_version
+        schedule_version = before_schedule.progress_version
+
+    url = f"/api/words/{word['id']}/reset-progress"
+    assert (
+        await alice.post(url, json={"progress": 50}, headers={"X-CSRF-Token": "bad"})
+    ).status_code == 403
+    for invalid in (-1, 101, "50", True):
+        response = await alice.post(url, json={"progress": invalid})
+        assert response.status_code == 422, invalid
+    assert (await bob.post(url, json={"progress": 50})).status_code == 404
+    kept = (await alice.get(f"/api/words/{word['id']}")).json()
+    assert kept["progress"] == 87
+
+    response = await alice.post(url, json={"progress": 50})
+    assert response.status_code == 200
+    saved = response.json()
+    assert saved["progress"] == 50
+    assert saved["note"] == "keep"
+    async with database.sessions() as db:
+        saved_word = await db.get(Word, word["id"])
+        assert saved_word is not None
+        saved_schedule = await db.get(
+            WordProgress, {"owner_id": saved_word.owner_id, "word_id": word["id"]}
+        )
+        assert saved_schedule is not None
+        assert saved_word.progress == 50
+        assert saved_word.content_version == content_version
+        assert saved_word.training_version == training_version + 1
+        assert saved_word.manual_score_revision == 1
+        assert saved_schedule.progress_version == schedule_version + 1
+        assert (
+            saved_schedule.stage,
+            saved_schedule.has_review,
+            saved_schedule.due_at,
+            saved_schedule.last_review_at,
+            saved_schedule.success_streak,
+            saved_schedule.review_count,
+            saved_schedule.lapse_count,
+        ) == (0, False, None, None, 0, 0, 0)
 
 
 async def test_existing_duplicate_stays_editable(app: FastAPI, alice: Client) -> None:
