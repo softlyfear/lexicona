@@ -83,6 +83,23 @@ button.transcriptionButton[data-filled]:disabled {
   margin: 0;
 }
 
+.duplicateSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+
+.duplicateSummary > p {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.duplicateSummary button {
+  flex: none;
+}
+
 .suggestionPanel {
   display: grid;
   gap: 0.65rem;

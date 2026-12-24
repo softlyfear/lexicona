@@ -459,6 +459,12 @@ export function WordsPage({
     tagsLoading: tags.isLoading,
     tagsError: tags.isError ? errorMessage(tags.error) : null,
   }
+  function invalidateWordQueries(wordId: string) {
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['words'] }),
+      queryClient.invalidateQueries({ queryKey: ['word', wordId] }),
+    ])
+  }
   const hasScope = training !== 'active'
   const hasSort = sort !== 'created_desc'
   const activeFilterCount = tagIds.length + Number(hasScope) + Number(hasSort)
@@ -497,13 +503,34 @@ export function WordsPage({
           onCancel={() => setEditing(null)}
           onDirtyChange={setDraftDirtyState}
           onEditDuplicate={(word) => startEditing({ kind: 'edit', word })}
+          onShowDuplicate={(word) => {
+            setEditing(null)
+            setSearchParams((current) => {
+              const next = new URLSearchParams(current)
+              next.set('q', word.headword)
+              next.set('training', 'all')
+              next.delete('tag_id')
+              return next
+            })
+          }}
           onResetDuplicateProgress={async (word, progress) => {
             const updated = await api.resetWordProgress(word.id, progress)
-            void Promise.all([
-              queryClient.invalidateQueries({ queryKey: ['words'] }),
-              queryClient.invalidateQueries({ queryKey: ['word', word.id] }),
-            ])
+            invalidateWordQueries(word.id)
             return updated
+          }}
+          onSetDuplicateLearned={async (word, isLearned) => {
+            const updated = await api.setWordLearned(word.id, isLearned)
+            invalidateWordQueries(word.id)
+            return updated
+          }}
+          onSetDuplicateExcluded={async (word, isExcluded) => {
+            const updated = await api.setWordTraining(word.id, isExcluded)
+            invalidateWordQueries(word.id)
+            return updated
+          }}
+          onDeleteDuplicate={async (word) => {
+            await api.deleteWord(word.id)
+            invalidateWordQueries(word.id)
           }}
         />
       </section>

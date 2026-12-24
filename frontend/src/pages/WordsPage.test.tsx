@@ -45,6 +45,16 @@ const word = (id: string, headword: string): Word => ({
   tags: [],
 })
 
+const lookupSource = {
+  id: 'freedict-wikdict-eng-rus-2025.11.23' as const,
+  title: 'Dictionary',
+  edition: '',
+  license: '',
+  license_url: '',
+  source_url: '',
+  credits: '',
+}
+
 function Navigation() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -1417,6 +1427,73 @@ describe('сортировка словаря', () => {
     expect(window.confirm).toHaveBeenCalledWith(
       'Сбросить прогресс слова «cat» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
     )
+  })
+
+  it('показывает существующий дубль в общем списке словаря', async () => {
+    const existing = word('1', 'cat')
+    vi.mocked(api.listTags).mockResolvedValue([{ id: 'home', name: 'Дом' }])
+    vi.mocked(api.listWords).mockResolvedValue([existing])
+    vi.mocked(api.lookupDictionary).mockResolvedValue({ source: lookupSource, matches: [] })
+    vi.mocked(api.lookupVerbForms).mockResolvedValue({ verb_forms: null, verb_base: null })
+    const user = userEvent.setup()
+    renderPage('/?tag_id=home&training=learned')
+    await screen.findByText('cat')
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
+    await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+    await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Показать в словаре' }))
+    expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
+    expect(screen.getByRole('combobox', { name: 'Обучение' })).toHaveValue('all')
+    expect(params().get('q')).toBe('cat')
+    expect(params().get('training')).toBe('all')
+    expect(params().has('tag_id')).toBe(false)
+  })
+
+  it('меняет отметки и удаляет существующий дубль из предупреждения', async () => {
+    const existing = {
+      ...word('1', 'cat'),
+      progress: 70,
+      is_learned: true,
+      is_excluded: true,
+    }
+    vi.mocked(api.listWords).mockResolvedValue([existing])
+    vi.mocked(api.lookupDictionary).mockResolvedValue({ source: lookupSource, matches: [] })
+    vi.mocked(api.lookupVerbForms).mockResolvedValue({ verb_forms: null, verb_base: null })
+    vi.mocked(api.setWordLearned).mockResolvedValue({ ...existing, is_learned: false })
+    vi.mocked(api.setWordTraining).mockResolvedValue({
+      ...existing,
+      is_learned: false,
+      is_excluded: false,
+    })
+    vi.mocked(api.deleteWord).mockResolvedValue()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('cat')
+    await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
+    await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
+    await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+    await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Снять отметку «выучено»' }))
+    expect(api.setWordLearned).toHaveBeenCalledWith('1', false)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Снять отметку «выучено»' }),
+      ).not.toBeInTheDocument(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Вернуть в обучение' }))
+    expect(api.setWordTraining).toHaveBeenCalledWith('1', false)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Вернуть в обучение' })).not.toBeInTheDocument(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Удалить слово' }))
+    expect(api.deleteWord).toHaveBeenCalledWith('1')
+    expect(await screen.findByText('Слово удалено.')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Такое слово или выражение уже есть в словаре.'),
+    ).not.toBeInTheDocument()
   })
 
   it('сохраняет черновик при ошибке создания и возвращает обновлённый список при успехе', async () => {
