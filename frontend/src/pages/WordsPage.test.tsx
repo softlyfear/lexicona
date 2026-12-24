@@ -1396,7 +1396,7 @@ describe('сортировка словаря', () => {
     expect(screen.getByLabelText('Переводы — по одному в строке')).toHaveValue('перевод')
   })
 
-  it('сбрасывает прогресс существующего дубля до 50% из предупреждения', async () => {
+  it('сбрасывает прогресс существующего дубля до 50% из редактора', async () => {
     const existing = { ...word('1', 'cat'), progress: 90 }
     vi.mocked(api.listWords).mockResolvedValue([existing])
     vi.mocked(api.lookupDictionary).mockResolvedValue({
@@ -1421,6 +1421,8 @@ describe('сортировка словаря', () => {
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
     await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
     await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
+    await user.click(screen.getByText('Прогресс и действия · 90%'))
     await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
     expect(api.resetWordProgress).toHaveBeenCalledWith('1', 50)
     expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
@@ -1442,6 +1444,8 @@ describe('сортировка словаря', () => {
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
     await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
     await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
+    await user.click(screen.getByText('Прогресс и действия · 10%'))
     await user.click(screen.getByRole('button', { name: 'Показать в словаре' }))
     expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
@@ -1451,7 +1455,7 @@ describe('сортировка словаря', () => {
     expect(params().has('tag_id')).toBe(false)
   })
 
-  it('меняет отметки и удаляет существующий дубль из предупреждения', async () => {
+  it('меняет отметки и удаляет существующий дубль из редактора', async () => {
     const existing = {
       ...word('1', 'cat'),
       progress: 70,
@@ -1476,24 +1480,17 @@ describe('сортировка словаря', () => {
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
     await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
     await screen.findByText('Такое слово или выражение уже есть в словаре.')
+    await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
+    await user.click(screen.getByText('Прогресс и действия · 70%'))
     await user.click(screen.getByRole('button', { name: 'Снять отметку «выучено»' }))
     expect(api.setWordLearned).toHaveBeenCalledWith('1', false)
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', { name: 'Снять отметку «выучено»' }),
-      ).not.toBeInTheDocument(),
-    )
+    expect(await screen.findByRole('button', { name: 'Отметить выученным' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Вернуть в обучение' }))
     expect(api.setWordTraining).toHaveBeenCalledWith('1', false)
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Вернуть в обучение' })).not.toBeInTheDocument(),
-    )
+    expect(await screen.findByRole('button', { name: 'Исключить из обучения' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Удалить слово' }))
     expect(api.deleteWord).toHaveBeenCalledWith('1')
-    expect(await screen.findByText('Слово удалено.')).toBeInTheDocument()
-    expect(
-      screen.queryByText('Такое слово или выражение уже есть в словаре.'),
-    ).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
   })
 
   it('сохраняет черновик при ошибке создания и возвращает обновлённый список при успехе', async () => {

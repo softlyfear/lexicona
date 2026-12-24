@@ -755,12 +755,17 @@ it.each([
   },
 )
 
-it('shows duplicate actions and resets the existing word progress to 50%', async () => {
-  const existing: Word = { ...word, id: 'existing', headword: 'book', progress: 80 }
+it('shows a single edit action and status when the word already exists', async () => {
+  const existing: Word = {
+    ...word,
+    id: 'existing',
+    headword: 'book',
+    progress: 80,
+    is_learned: true,
+  }
   vi.spyOn(api, 'listWords').mockResolvedValue([existing])
   vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
   const onEdit = vi.fn()
-  const onReset = vi.fn().mockResolvedValue({ ...existing, progress: 50 })
   const user = userEvent.setup()
   render(
     <AiTranslationAccess.Provider value={{ enabled: true }}>
@@ -770,7 +775,6 @@ it('shows duplicate actions and resets the existing word progress to 50%', async
         onSubmit={vi.fn()}
         onCancel={() => {}}
         onEditDuplicate={onEdit}
-        onResetDuplicateProgress={onReset}
         availableTags={[]}
         tagsLoading={false}
         tagsError={null}
@@ -780,18 +784,16 @@ it('shows duplicate actions and resets the existing word progress to 50%', async
   await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
   await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
   expect(await screen.findByText(duplicateMessage)).toBeInTheDocument()
+  expect(screen.getByText(/Прогресс:/)).toHaveTextContent('80%')
+  expect(screen.getByText(/Прогресс:/)).toHaveTextContent('Выучено')
+  expect(screen.queryByRole('button', { name: /Сбросить прогресс/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Удалить слово' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Показать в словаре' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
   expect(onEdit).toHaveBeenCalledWith(existing)
-  await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
-  expect(window.confirm).toHaveBeenCalledWith(
-    'Сбросить прогресс слова «book» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
-  )
-  await waitFor(() => expect(onReset).toHaveBeenCalledWith(existing, 50))
-  expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' })).toBeEnabled()
 })
 
-it('offers full reset, restore, pronunciation, dictionary navigation and deletion for a duplicate', async () => {
+it('offers full reset, restore, pronunciation, dictionary navigation and deletion in the word editor', async () => {
   const existing: Word = {
     ...word,
     id: 'existing',
@@ -801,11 +803,12 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
     is_learned: true,
     is_excluded: true,
   }
-  vi.spyOn(api, 'listWords').mockResolvedValue([existing])
-  vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
   const speak = vi.spyOn(speech, 'speak').mockImplementation(() => {})
   const onShow = vi.fn()
-  const onReset = vi.fn().mockResolvedValue({ ...existing, progress: 0 })
+  const onReset = vi
+    .fn()
+    .mockResolvedValueOnce({ ...existing, progress: 50 })
+    .mockResolvedValueOnce({ ...existing, progress: 0 })
   const onLearned = vi.fn().mockResolvedValue({ ...existing, progress: 0, is_learned: false })
   const onExcluded = vi
     .fn()
@@ -815,38 +818,49 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
   render(
     <AiTranslationAccess.Provider value={{ enabled: true }}>
       <WordForm
+        word={existing}
+        compact
         pending={false}
         error={null}
         onSubmit={vi.fn()}
         onCancel={() => {}}
-        onEditDuplicate={vi.fn()}
-        onShowDuplicate={onShow}
-        onResetDuplicateProgress={onReset}
-        onSetDuplicateLearned={onLearned}
-        onSetDuplicateExcluded={onExcluded}
-        onDeleteDuplicate={onDelete}
+        onShowWord={onShow}
+        onResetWordProgress={onReset}
+        onSetWordLearned={onLearned}
+        onSetWordExcluded={onExcluded}
+        onDeleteWord={onDelete}
         availableTags={[]}
         tagsLoading={false}
         tagsError={null}
       />
     </AiTranslationAccess.Provider>,
   )
-  await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
-  await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
-  await screen.findByText(duplicateMessage)
+  await user.click(screen.getByText('Прогресс и действия · 60%'))
   const summary = screen.getByText(/Прогресс:/)
   expect(summary).toHaveTextContent('60%')
   expect(summary).toHaveTextContent('Выучено')
   expect(summary).toHaveTextContent('Исключено из обучения')
 
-  await user.click(screen.getByRole('button', { name: 'Произнести слово из словаря «book»' }))
-  expect(speak).toHaveBeenCalledWith('book', 'en', expect.objectContaining({ locale: 'en-US' }))
+  await user.click(screen.getByRole('button', { name: 'Произнести EN «book»' }))
+  expect(speak).toHaveBeenCalledWith('book', 'en')
+
+  await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
+  expect(window.confirm).toHaveBeenCalledWith(
+    'Сбросить прогресс слова «book» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
+  )
+  await waitFor(() =>
+    expect(onReset).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing' }), 50),
+  )
+  expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
+  expect(screen.getByText(/Прогресс:/)).toHaveTextContent('50%')
 
   await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 0%' }))
-  expect(window.confirm).toHaveBeenCalledWith(
-    'Сбросить прогресс слова «book» до 0%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
+  await waitFor(() =>
+    expect(onReset).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'existing', progress: 50 }),
+      0,
+    ),
   )
-  await waitFor(() => expect(onReset).toHaveBeenCalledWith(existing, 0))
   expect(await screen.findByText('Прогресс сброшен до 0%.')).toBeInTheDocument()
   expect(screen.getByText(/Прогресс:/)).toHaveTextContent('0%')
 
@@ -857,11 +871,7 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
       false,
     ),
   )
-  await waitFor(() =>
-    expect(
-      screen.queryByRole('button', { name: 'Снять отметку «выучено»' }),
-    ).not.toBeInTheDocument(),
-  )
+  expect(await screen.findByRole('button', { name: 'Отметить выученным' })).toBeInTheDocument()
   expect(screen.getByText(/Прогресс:/)).not.toHaveTextContent('Выучено')
 
   await user.click(screen.getByRole('button', { name: 'Вернуть в обучение' }))
@@ -871,15 +881,12 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
       false,
     ),
   )
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Вернуть в обучение' })).not.toBeInTheDocument(),
-  )
+  expect(await screen.findByRole('button', { name: 'Исключить из обучения' })).toBeInTheDocument()
   expect(screen.getByText(/Прогресс:/)).not.toHaveTextContent('Исключено из обучения')
+  expect(screen.getByText(/Прогресс:/)).toHaveTextContent('В обучении')
 
   await user.click(screen.getByRole('button', { name: 'Показать в словаре' }))
-  expect(onShow).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'existing', is_learned: false, is_excluded: false }),
-  )
+  expect(onShow).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing', headword: 'book' }))
 
   await user.click(screen.getByRole('button', { name: 'Удалить слово' }))
   expect(window.confirm).toHaveBeenCalledWith('Удалить «book»? Прогресс по слову тоже удалится.')
@@ -887,33 +894,29 @@ it('offers full reset, restore, pronunciation, dictionary navigation and deletio
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing' })),
   )
   expect(await screen.findByText('Слово удалено.')).toBeInTheDocument()
-  expect(screen.queryByText(duplicateMessage)).not.toBeInTheDocument()
 })
 
-it('keeps duplicate actions available when the progress reset fails', async () => {
+it('keeps the word actions available when the progress reset fails', async () => {
   const existing: Word = { ...word, id: 'existing', headword: 'book', progress: 80 }
-  vi.spyOn(api, 'listWords').mockResolvedValue([existing])
-  vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
   const onReset = vi.fn().mockRejectedValue(new ApiError(404, 'word_not_found'))
   const user = userEvent.setup()
   render(
     <AiTranslationAccess.Provider value={{ enabled: true }}>
       <WordForm
+        word={existing}
+        compact
         pending={false}
         error={null}
         onSubmit={vi.fn()}
         onCancel={() => {}}
-        onEditDuplicate={vi.fn()}
-        onResetDuplicateProgress={onReset}
+        onResetWordProgress={onReset}
         availableTags={[]}
         tagsLoading={false}
         tagsError={null}
       />
     </AiTranslationAccess.Provider>,
   )
-  await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
-  await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
-  await screen.findByText(duplicateMessage)
+  await user.click(screen.getByText('Прогресс и действия · 80%'))
   await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Слово уже удалено.')
   expect(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' })).toBeEnabled()

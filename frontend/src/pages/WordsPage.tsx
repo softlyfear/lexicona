@@ -503,7 +503,7 @@ export function WordsPage({
           onCancel={() => setEditing(null)}
           onDirtyChange={setDraftDirtyState}
           onEditDuplicate={(word) => startEditing({ kind: 'edit', word })}
-          onShowDuplicate={(word) => {
+          onShowWord={(word) => {
             setEditing(null)
             setSearchParams((current) => {
               const next = new URLSearchParams(current)
@@ -513,23 +513,24 @@ export function WordsPage({
               return next
             })
           }}
-          onResetDuplicateProgress={async (word, progress) => {
+          onResetWordProgress={async (word, progress) => {
             const updated = await api.resetWordProgress(word.id, progress)
             invalidateWordQueries(word.id)
             return updated
           }}
-          onSetDuplicateLearned={async (word, isLearned) => {
+          onSetWordLearned={async (word, isLearned) => {
             const updated = await api.setWordLearned(word.id, isLearned)
             invalidateWordQueries(word.id)
             return updated
           }}
-          onSetDuplicateExcluded={async (word, isExcluded) => {
+          onSetWordExcluded={async (word, isExcluded) => {
             const updated = await api.setWordTraining(word.id, isExcluded)
             invalidateWordQueries(word.id)
             return updated
           }}
-          onDeleteDuplicate={async (word) => {
+          onDeleteWord={async (word) => {
             await api.deleteWord(word.id)
+            setEditing(null)
             invalidateWordQueries(word.id)
           }}
         />
