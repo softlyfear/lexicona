@@ -182,11 +182,11 @@ interface Props {
   onCancel: () => void
   onDirtyChange?: (dirty: boolean) => void
   onEditDuplicate?: (word: Word) => void
-  onShowDuplicate?: (word: Word) => void
-  onResetDuplicateProgress?: (word: Word, progress: number) => Promise<Word>
-  onSetDuplicateLearned?: (word: Word, isLearned: boolean) => Promise<Word>
-  onSetDuplicateExcluded?: (word: Word, isExcluded: boolean) => Promise<Word>
-  onDeleteDuplicate?: (word: Word) => Promise<void>
+  onShowWord?: (word: { headword: string }) => void
+  onResetWordProgress?: (word: Omit<Word, 'edit_revision'>, progress: number) => Promise<Word>
+  onSetWordLearned?: (word: Omit<Word, 'edit_revision'>, isLearned: boolean) => Promise<Word>
+  onSetWordExcluded?: (word: Omit<Word, 'edit_revision'>, isExcluded: boolean) => Promise<Word>
+  onDeleteWord?: (word: Omit<Word, 'edit_revision'>) => Promise<void>
   availableTags: Tag[]
   tagsLoading: boolean
   tagsError: string | null
@@ -240,11 +240,11 @@ function WordFields({
   onCancel,
   onDirtyChange,
   onEditDuplicate,
-  onShowDuplicate,
-  onResetDuplicateProgress,
-  onSetDuplicateLearned,
-  onSetDuplicateExcluded,
-  onDeleteDuplicate,
+  onShowWord,
+  onResetWordProgress,
+  onSetWordLearned,
+  onSetWordExcluded,
+  onDeleteWord,
   availableTags,
   tagsLoading,
   tagsError,
@@ -312,13 +312,16 @@ function WordFields({
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [checkingDuplicate, setCheckingDuplicate] = useState(false)
   const [duplicate, setDuplicate] = useState<{ word: Word; alert: boolean } | null>(null)
-  const [duplicateAction, setDuplicateAction] = useState<{
+  const [managedWord, setManagedWord] = useState<Omit<Word, 'edit_revision'> | null>(() =>
+    word ? { ...word } : null,
+  )
+  const [managementAction, setManagementAction] = useState<{
     state: 'idle' | 'pending' | 'done' | 'error'
     message?: string
   }>({ state: 'idle' })
   const duplicateWarningId = useId()
   const duplicateRequestId = useRef(0)
-  const duplicateActionRequestId = useRef(0)
+  const managementActionRequestId = useRef(0)
   const submitLock = useRef(false)
   const submitGeneration = useRef(0)
   const [choiceError, setChoiceError] = useState<string | null>(null)
@@ -385,7 +388,7 @@ function WordFields({
       exampleRequestId.current++
       submitGeneration.current++
       duplicateRequestId.current++
-      duplicateActionRequestId.current++
+      managementActionRequestId.current++
       transcriptionRequestId.current++
       transcriptionLocked.current = false
       translationsRequestId.current++
@@ -449,9 +452,7 @@ function WordFields({
 
   function clearDuplicate() {
     duplicateRequestId.current++
-    duplicateActionRequestId.current++
     setDuplicate(null)
-    setDuplicateAction({ state: 'idle' })
   }
 
   function changeHeadword(value: string) {
@@ -482,9 +483,7 @@ function WordFields({
     const id = ++duplicateRequestId.current
     const currentRevision = getSessionRevision()
     const key = normalizedAnswer(value)
-    duplicateActionRequestId.current++
     setDuplicate(null)
-    setDuplicateAction({ state: 'idle' })
     if (!key || (word && normalizedAnswer(word.headword) === key)) return
     try {
       const existing = await api.listWords(value.trim(), 'created_desc', 'all')
@@ -498,86 +497,75 @@ function WordFields({
     }
   }
 
-  async function performDuplicateAction(
-    target: Word,
+  async function performManagementAction(
     request: () => Promise<Word | null>,
     successMessage: string,
   ) {
-    if (duplicateAction.state === 'pending') return
-    const id = ++duplicateActionRequestId.current
+    if (!managedWord || pending || managementAction.state === 'pending') return
+    const id = ++managementActionRequestId.current
     const currentRevision = getSessionRevision()
     const generation = getApiSessionGeneration()
     const isCurrent = () =>
-      id === duplicateActionRequestId.current &&
+      id === managementActionRequestId.current &&
       currentRevision === getSessionRevision() &&
       generation === getApiSessionGeneration()
-    setDuplicateAction({ state: 'pending' })
+    setManagementAction({ state: 'pending' })
     try {
       const updated = await request()
       if (!isCurrent()) return
-      setDuplicate((current) => {
-        if (!current || current.word.id !== target.id) return current
-        return updated ? { ...current, word: updated } : null
-      })
-      setDuplicateAction({ state: 'done', message: successMessage })
+      if (updated) setManagedWord(updated)
+      setManagementAction({ state: 'done', message: successMessage })
     } catch (error) {
       if (!isCurrent()) return
       if (error instanceof ApiError && error.status === 401) {
         forgetSession()
         return
       }
-      setDuplicateAction({ state: 'error', message: errorMessage(error) })
+      setManagementAction({ state: 'error', message: errorMessage(error) })
     }
   }
 
-  function resetDuplicateProgress(progress: number) {
-    if (!duplicate || !onResetDuplicateProgress) return
-    const target = duplicate.word
+  function resetWordProgress(progress: number) {
+    if (!managedWord || !onResetWordProgress) return
+    const target = managedWord
     if (
       !window.confirm(
         `Сбросить прогресс слова «${target.headword}» до ${progress}%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
       )
     )
       return
-    void performDuplicateAction(
-      target,
-      () => onResetDuplicateProgress(target, progress),
+    void performManagementAction(
+      () => onResetWordProgress(target, progress),
       `Прогресс сброшен до ${progress}%.`,
     )
   }
 
-  function setDuplicateLearned(isLearned: boolean) {
-    if (!duplicate || !onSetDuplicateLearned) return
-    const target = duplicate.word
-    void performDuplicateAction(
-      target,
-      () => onSetDuplicateLearned(target, isLearned),
+  function setWordLearned(isLearned: boolean) {
+    if (!managedWord || !onSetWordLearned) return
+    const target = managedWord
+    void performManagementAction(
+      () => onSetWordLearned(target, isLearned),
       isLearned ? 'Слово отмечено выученным.' : 'Отметка «выучено» снята.',
     )
   }
 
-  function setDuplicateExcluded(isExcluded: boolean) {
-    if (!duplicate || !onSetDuplicateExcluded) return
-    const target = duplicate.word
-    void performDuplicateAction(
-      target,
-      () => onSetDuplicateExcluded(target, isExcluded),
+  function setWordExcluded(isExcluded: boolean) {
+    if (!managedWord || !onSetWordExcluded) return
+    const target = managedWord
+    void performManagementAction(
+      () => onSetWordExcluded(target, isExcluded),
       isExcluded ? 'Слово исключено из обучения.' : 'Слово возвращено в обучение.',
     )
   }
 
-  function deleteDuplicate() {
-    if (!duplicate || !onDeleteDuplicate) return
-    const target = duplicate.word
+  function deleteWord() {
+    if (!managedWord || !onDeleteWord) return
+    const target = managedWord
     if (!window.confirm(`Удалить «${target.headword}»? Прогресс по слову тоже удалится.`)) return
-    void performDuplicateAction(
-      target,
-      async () => {
-        await onDeleteDuplicate(target)
-        return null
-      },
-      'Слово удалено.',
-    )
+    void performManagementAction(async () => {
+      await onDeleteWord(target)
+      return null
+    }, 'Слово удалено.')
   }
 
   async function findSuggestions(value = headword) {
@@ -999,15 +987,11 @@ function WordFields({
         )
         if (match) {
           setLocalError(null)
-          duplicateActionRequestId.current++
-          setDuplicateAction({ state: 'idle' })
           setDuplicate({ word: match, alert: true })
           submitLock.current = false
           return
         }
         setDuplicate(null)
-        duplicateActionRequestId.current++
-        setDuplicateAction({ state: 'idle' })
       } catch {
         // The server still rejects a duplicate when this lookup fails.
         if (requestId !== submitGeneration.current) return
@@ -1313,121 +1297,22 @@ function WordFields({
                 >
                   {errorMessage(new ApiError(409, 'word_exists'))}
                 </p>
-                <div className={formCss.duplicateSummary}>
-                  <p className={ui.muted}>
-                    Прогресс: <strong>{Math.min(100, duplicate.word.progress)}%</strong>
-                    {duplicate.word.is_learned && ' · Выучено'}
-                    {duplicate.word.is_excluded && ' · Исключено из обучения'}
-                    {!duplicate.word.is_learned && !duplicate.word.is_excluded && ' · В обучении'}
-                  </p>
-                  <SpeakButton
-                    text={
-                      duplicate.word.verb_forms
-                        ? verbFormsSpeech(
-                            duplicate.word.verb_base ?? duplicate.word.headword,
-                            duplicate.word.verb_forms,
-                          )
-                        : duplicate.word.headword
-                    }
-                    lang="en-US"
-                    locale={
-                      duplicate.word.transcription_dialect === 'UK'
-                        ? 'en-GB'
-                        : duplicate.word.transcription_dialect === 'US'
-                          ? 'en-US'
-                          : undefined
-                    }
-                    aria-label={`Произнести слово из словаря «${duplicate.word.headword}»`}
-                  />
-                </div>
-                <div className={css.actions}>
-                  {onEditDuplicate && (
-                    <button
-                      type="button"
-                      className={ui.button}
-                      disabled={duplicateAction.state === 'pending'}
-                      onClick={() => onEditDuplicate(duplicate.word)}
-                    >
-                      Редактировать слово
-                    </button>
-                  )}
-                  {onShowDuplicate && (
-                    <button
-                      type="button"
-                      className={ui.button}
-                      disabled={duplicateAction.state === 'pending'}
-                      onClick={() => onShowDuplicate(duplicate.word)}
-                    >
-                      Показать в словаре
-                    </button>
-                  )}
-                  {onResetDuplicateProgress && (
-                    <>
-                      <button
-                        type="button"
-                        className={ui.button}
-                        disabled={duplicateAction.state === 'pending'}
-                        onClick={() => resetDuplicateProgress(duplicateResetProgress)}
-                      >
-                        Сбросить прогресс до {duplicateResetProgress}%
-                      </button>
-                      <button
-                        type="button"
-                        className={ui.button}
-                        disabled={duplicateAction.state === 'pending'}
-                        onClick={() => resetDuplicateProgress(0)}
-                      >
-                        Сбросить прогресс до 0%
-                      </button>
-                    </>
-                  )}
-                  {duplicate.word.is_learned && onSetDuplicateLearned && (
-                    <button
-                      type="button"
-                      className={ui.button}
-                      disabled={duplicateAction.state === 'pending'}
-                      onClick={() => setDuplicateLearned(false)}
-                    >
-                      Снять отметку «выучено»
-                    </button>
-                  )}
-                  {duplicate.word.is_excluded && onSetDuplicateExcluded && (
-                    <button
-                      type="button"
-                      className={ui.button}
-                      disabled={duplicateAction.state === 'pending'}
-                      onClick={() => setDuplicateExcluded(false)}
-                    >
-                      Вернуть в обучение
-                    </button>
-                  )}
-                  {onDeleteDuplicate && (
-                    <button
-                      type="button"
-                      className={`${ui.button} ${ui.danger}`}
-                      disabled={duplicateAction.state === 'pending'}
-                      onClick={deleteDuplicate}
-                    >
-                      Удалить слово
-                    </button>
-                  )}
-                </div>
+                <p className={ui.muted}>
+                  Прогресс: <strong>{Math.min(100, duplicate.word.progress)}%</strong>
+                  {duplicate.word.is_learned && ' · Выучено'}
+                  {duplicate.word.is_excluded && ' · Исключено из обучения'}
+                  {!duplicate.word.is_learned && !duplicate.word.is_excluded && ' · В обучении'}
+                </p>
+                {onEditDuplicate && (
+                  <button
+                    type="button"
+                    className={ui.primary}
+                    onClick={() => onEditDuplicate(duplicate.word)}
+                  >
+                    Редактировать слово
+                  </button>
+                )}
               </div>
-            )}
-            {duplicateAction.state === 'pending' && (
-              <p role="status" className={ui.muted}>
-                Выполняем действие…
-              </p>
-            )}
-            {duplicateAction.state === 'done' && (
-              <p role="status" className={ui.muted}>
-                {duplicateAction.message}
-              </p>
-            )}
-            {duplicateAction.state === 'error' && (
-              <p role="alert" className={ui.error}>
-                {duplicateAction.message}
-              </p>
             )}
             {lookupState === 'loading' && <p role="status">Ищем в словаре…</p>}
             {lookupState === 'error' && (
@@ -1814,6 +1699,101 @@ function WordFields({
               />
             </label>
           </OptionalWordSection>
+          {managedWord &&
+            (onResetWordProgress ||
+              onSetWordLearned ||
+              onSetWordExcluded ||
+              onShowWord ||
+              onDeleteWord) && (
+              <OptionalWordSection
+                compact={compact}
+                label={`Прогресс и действия · ${Math.min(100, managedWord.progress)}%`}
+              >
+                <p className={`${ui.muted} ${formCss.managementStatus}`}>
+                  Прогресс: <strong>{Math.min(100, managedWord.progress)}%</strong>
+                  {managedWord.is_learned && ' · Выучено'}
+                  {managedWord.is_excluded && ' · Исключено из обучения'}
+                  {!managedWord.is_learned && !managedWord.is_excluded && ' · В обучении'}
+                </p>
+                <div className={css.actions}>
+                  {onResetWordProgress && (
+                    <>
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={pending || managementAction.state === 'pending'}
+                        onClick={() => resetWordProgress(duplicateResetProgress)}
+                      >
+                        Сбросить прогресс до {duplicateResetProgress}%
+                      </button>
+                      <button
+                        type="button"
+                        className={ui.button}
+                        disabled={pending || managementAction.state === 'pending'}
+                        onClick={() => resetWordProgress(0)}
+                      >
+                        Сбросить прогресс до 0%
+                      </button>
+                    </>
+                  )}
+                  {onSetWordLearned && (
+                    <button
+                      type="button"
+                      className={ui.button}
+                      disabled={pending || managementAction.state === 'pending'}
+                      onClick={() => setWordLearned(!managedWord.is_learned)}
+                    >
+                      {managedWord.is_learned ? 'Снять отметку «выучено»' : 'Отметить выученным'}
+                    </button>
+                  )}
+                  {onSetWordExcluded && (
+                    <button
+                      type="button"
+                      className={ui.button}
+                      disabled={pending || managementAction.state === 'pending'}
+                      onClick={() => setWordExcluded(!managedWord.is_excluded)}
+                    >
+                      {managedWord.is_excluded ? 'Вернуть в обучение' : 'Исключить из обучения'}
+                    </button>
+                  )}
+                  {onShowWord && (
+                    <button
+                      type="button"
+                      className={ui.button}
+                      disabled={pending || managementAction.state === 'pending'}
+                      onClick={() => onShowWord(managedWord)}
+                    >
+                      Показать в словаре
+                    </button>
+                  )}
+                  {onDeleteWord && (
+                    <button
+                      type="button"
+                      className={`${ui.button} ${ui.danger}`}
+                      disabled={pending || managementAction.state === 'pending'}
+                      onClick={deleteWord}
+                    >
+                      Удалить слово
+                    </button>
+                  )}
+                </div>
+                {managementAction.state === 'pending' && (
+                  <p role="status" className={ui.muted}>
+                    Выполняем действие…
+                  </p>
+                )}
+                {managementAction.state === 'done' && (
+                  <p role="status" className={ui.muted}>
+                    {managementAction.message}
+                  </p>
+                )}
+                {managementAction.state === 'error' && (
+                  <p role="alert" className={ui.error}>
+                    {managementAction.message}
+                  </p>
+                )}
+              </OptionalWordSection>
+            )}
         </fieldset>
       </div>
       <div className={formCss.saveBar}>
