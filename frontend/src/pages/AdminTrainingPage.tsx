@@ -2,6 +2,7 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, errorMessage, type AdminTrainingSession, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import { AdminAccountSelection } from './AdminAccountSelection'
 import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
@@ -136,6 +137,9 @@ function AccountTraining({ account }: { account: AdminUser }) {
   const [confirming, setConfirming] = useState(false)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<{ success: boolean; message: string }>()
+  useAutoDismiss(notice?.success ? notice : null, () =>
+    setNotice((current) => (current?.success ? undefined : current)),
+  )
   const locked = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)

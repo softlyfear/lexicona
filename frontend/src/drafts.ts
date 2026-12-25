@@ -1,4 +1,6 @@
-import type { MouseEvent } from 'react'
+import { useCallback, type MouseEvent } from 'react'
+import { useNavigate } from 'react-router'
+import { confirmAction } from './components/confirmDialogStore'
 
 let dirty = false
 
@@ -10,19 +12,36 @@ export function isDraftDirty() {
   return dirty
 }
 
-export function confirmDraftLeave(): boolean {
+export async function confirmDraftLeave(): Promise<boolean> {
   if (!dirty) return true
-  return window.confirm('Несохранённые изменения будут потеряны. Продолжить?')
+  return confirmAction({
+    title: 'Несохранённые изменения',
+    message: 'Несохранённые изменения будут потеряны. Продолжить?',
+    confirmLabel: 'Продолжить',
+    tone: 'danger',
+  })
 }
 
-export function guardDraftNavigation(event: MouseEvent<HTMLAnchorElement>) {
-  if (
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey &&
-    !confirmDraftLeave()
+export function useDraftNavigationGuard() {
+  const navigate = useNavigate()
+  return useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !dirty
+      )
+        return
+      event.preventDefault()
+      const to = event.currentTarget.getAttribute('href')
+      if (!to) return
+      void confirmDraftLeave().then((leave) => {
+        if (leave) navigate(to)
+      })
+    },
+    [navigate],
   )
-    event.preventDefault()
 }

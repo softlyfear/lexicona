@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type Tag } from '../api'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import { normalizeTagName } from '../words'
 import { AdminAccountSelection, AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
@@ -41,6 +42,7 @@ function AccountTags({ account }: { account: AdminUser }) {
   const [pending, setPending] = useState(false)
   const [errorText, setErrorText] = useState('')
   const [notice, setNotice] = useState('')
+  useAutoDismiss(notice, () => setNotice(''))
   const dirty = Boolean(
     editor &&
     editor.kind !== 'delete' &&

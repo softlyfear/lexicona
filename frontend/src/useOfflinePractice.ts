@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_TRAINING, listenTrainingSaved } from './accountPreferences'
 import { ApiError, type TrainingSize } from './api'
+import { confirmAction } from './components/confirmDialogStore'
 import {
   getSessionRevision,
   forgetSession,
@@ -332,7 +333,12 @@ export function useOfflinePractice(
       expectedOwner,
       () => revision === getSessionRevision() && couldBeCurrent(),
       (count) =>
-        window.confirm(`Неотправленных действий: ${count}. При выходе они будут удалены. Выйти?`),
+        confirmAction({
+          title: 'Неотправленные действия',
+          message: `Неотправленных действий: ${count}. При выходе они будут удалены. Выйти?`,
+          confirmLabel: 'Выйти',
+          tone: 'danger',
+        }),
     )
     if (revision !== getSessionRevision()) return
     if (result === 'stale') {

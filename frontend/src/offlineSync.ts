@@ -35,7 +35,7 @@ export function pendingOffline(record: OfflineRecord | undefined) {
 export async function discardOfflineForSignOut(
   ownerId: string | null | undefined,
   allowed: () => boolean,
-  confirmRemoval: (count: number) => boolean,
+  confirmRemoval: (count: number) => boolean | Promise<boolean>,
 ): Promise<'removed' | 'declined' | 'stale' | 'failed' | 'logout'> {
   if (!allowed()) return 'stale'
   if (!ownerId) return 'logout'
@@ -52,9 +52,8 @@ export async function discardOfflineForSignOut(
     stored?.attempts.filter(({ result }) => result === 'pending').map(({ itemId }) => itemId),
   )
   const pendingCount = pendingIds.size
-  // confirm() runs a nested event loop and makes an open IndexedDB transaction
-  // inactive, so the deletion must happen only after the dialog returns.
-  if (pendingCount > 0 && !confirmRemoval(pendingCount)) return 'declined'
+  // Wait for confirmation before touching IndexedDB again.
+  if (pendingCount > 0 && !(await confirmRemoval(pendingCount))) return 'declined'
   if (!allowed()) return 'stale'
   let removed = false
   let stale = false

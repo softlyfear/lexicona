@@ -3,8 +3,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, type Word } from '../api'
+import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import ui from '../components/ui.module.css'
 import * as speech from '../speech'
+import { acceptDialog } from '../testDialogs'
 import { parseTranslations } from '../words'
 import { Run, TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
@@ -72,6 +74,7 @@ function renderPage() {
   const view = render(
     <QueryClientProvider client={client}>
       <TrainingPage />
+      <ConfirmDialogHost />
     </QueryClientProvider>,
   )
   return { ...view, client }
@@ -79,7 +82,6 @@ function renderPage() {
 
 describe('TrainingPage', () => {
   beforeEach(() => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(api.answer).mockReset()
     vi.mocked(api.startTraining).mockResolvedValue({
       id: 's',
@@ -111,6 +113,7 @@ describe('TrainingPage', () => {
     const view = render(
       <QueryClientProvider client={client}>
         <TrainingPage />
+        <ConfirmDialogHost />
       </QueryClientProvider>,
     )
     try {
@@ -457,6 +460,7 @@ describe('TrainingPage', () => {
     await user.clear(translations)
     await user.type(translations, 'актуальный')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await acceptDialog('Сохранить')
     expect(await screen.findByText(/Это задание остаётся с прежним вопросом/)).toBeInTheDocument()
     expect(screen.getByText('relevant')).toBeInTheDocument()
     expect(screen.getByText('ˈrɛlɪvənt')).toBeInTheDocument()

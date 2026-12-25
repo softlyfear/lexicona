@@ -521,8 +521,9 @@ does not automatically retry or queue bulk writes offline.
 выдачу/фильтры; отмена или успешное сохранение возвращают прежние q/sort/training/tag_id из URL.
 Optional fields in the dictionary editor are disclosures. Its mobile action bar
 sits outside the scrolling fields. The save notice can open the returned word
-snapshot even when it does not match the current filters. The creation notice
-expires after 2.5 seconds.
+snapshot even when it does not match the current filters. Action success notices
+auto-dismiss after 3 seconds; destructive confirmations use the themed in-app
+modal dialog instead of browser prompts.
 Личный редактор (в словаре и тренировке) отправляет `If-Match` исходной ревизии
 `edit_revision`. Несовпадение даёт `412 word_changed` и не стирает черновик.
 Начисление прогресса не меняет эту ревизию. Старые API-клиенты могут опустить заголовок.

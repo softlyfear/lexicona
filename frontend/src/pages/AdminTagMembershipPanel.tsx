@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser, type AdminWord, type Tag } from '../api'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
 import rows from './AdminUsersPage.module.css'
@@ -40,6 +41,9 @@ export function AdminTagMembershipPanel({
   const [offsets, setOffsets] = useState([0])
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<{ error: boolean; message: string }>()
+  useAutoDismiss(notice?.error === false ? notice : null, () =>
+    setNotice((current) => (current?.error === false ? undefined : current)),
+  )
   const offset = offsets.at(-1) ?? 0
   useLayoutEffect(() => {
     heading.current?.focus()

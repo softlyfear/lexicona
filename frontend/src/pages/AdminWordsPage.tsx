@@ -9,9 +9,11 @@ import {
   type AdminWordState,
   type WordInput,
 } from '../api'
+import { confirmAction } from '../components/confirmDialogStore'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { confirmDraftLeave } from '../drafts'
+import { useAutoDismiss } from '../notices'
 import { AdminAccountSelection, AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { AdminWordProgressPanel } from './AdminWordProgressPanel'
@@ -55,6 +57,9 @@ function AccountWords({ account }: { account: AdminUser }) {
   const [view, setView] = useState<EditorView | { kind: 'progress'; wordId: string }>()
   const [notice, setNotice] = useState<WriteOutcome>()
   const offset = offsets.at(-1) ?? 0
+  useAutoDismiss(notice === 'saved' || notice === 'deleted' ? notice : null, () =>
+    setNotice(undefined),
+  )
 
   if (view?.kind === 'progress')
     return (
@@ -291,6 +296,9 @@ function EditorSnapshot({
   const [contentDirty, setContentDirty] = useState(false)
   const [stateDraft, setStateDraft] = useState<AdminWordState>()
   const [stateNotice, setStateNotice] = useState<{ message: string; error: boolean }>()
+  useAutoDismiss(stateNotice?.error === false ? stateNotice : null, () =>
+    setStateNotice((current) => (current?.error === false ? undefined : current)),
+  )
   const detailKey = [...scope.key, 'detail', account.id, wordId]
   const detail = useQuery({
     ...adminReadOptions,
@@ -453,13 +461,14 @@ function EditorSnapshot({
         error.message === 'confirm_word_reset'
       ))
         throw error
-      if (
-        !scope.current() ||
-        !window.confirm(
-          `Сохранить правку «${snapshot.headword}» в аккаунте «${account.login}»? Прогресс и расписание повторений этого слова будут сброшены.`,
-        )
-      )
-        return false
+      if (!scope.current()) return false
+      const confirmed = await confirmAction({
+        title: `Сохранить правку «${snapshot.headword}»?`,
+        message: `В аккаунте «${account.login}» прогресс и расписание повторений этого слова будут сброшены.`,
+        confirmLabel: 'Сохранить',
+        tone: 'danger',
+      })
+      if (!confirmed || !scope.current()) return false
       await scope.run(() => api.updateAdminWord(account.id, snapshot, word, true))
     }
     return true
@@ -520,7 +529,13 @@ function EditorSnapshot({
             onDirtyChange={setContentDirty}
             onSubmit={(word) => void write(word)}
             onCancel={() => {
-              if (!stateChanged || confirmDraftLeave()) close()
+              if (!stateChanged) {
+                close()
+                return
+              }
+              void confirmDraftLeave().then((leave) => {
+                if (leave) close()
+              })
             }}
           />
           {stateChanged && !pending && !failure?.review && (

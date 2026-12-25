@@ -10,6 +10,7 @@ import {
   type Tag,
 } from '../api'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import { AdminDraftGuard } from './AdminAccountSelection'
 import { useAdminScope } from './adminAccess'
 import {
@@ -101,6 +102,9 @@ export function AdminPreferencesEditor({
   const locked = useRef(false)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<Notice>()
+  useAutoDismiss(notice?.kind === 'success' ? notice : null, () =>
+    setNotice((current) => (current?.kind === 'success' ? undefined : current)),
+  )
   const settings = useQuery({
     queryKey: key,
     queryFn: ({ signal }) =>

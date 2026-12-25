@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
 import { ApiError, errorMessage, type User } from '../api'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import {
   changePasswordSession,
   forgetSession,
@@ -17,6 +18,7 @@ export function AccountPage({ user }: { user: User }) {
   const [validation, setValidation] = useState('')
   const [passwordError, setPasswordError] = useState('')
   const [success, setSuccess] = useState('')
+  useAutoDismiss(success, () => setSuccess(''))
   const locked = useRef(false)
 
   const change = useMutation({

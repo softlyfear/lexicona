@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from '
 import { useLocation, useSearchParams } from 'react-router'
 import { api, errorMessage, type AdminUser } from '../api'
 import ui from '../components/ui.module.css'
-import { confirmDraftLeave, setDraftDirty } from '../drafts'
+import { confirmDraftLeave, isDraftDirty, setDraftDirty } from '../drafts'
 import admin from './AdminUsersPage.module.css'
 import { ADMIN_REVALIDATE_MS, adminReadOptions, useAdminScope } from './adminAccess'
 
@@ -112,8 +112,10 @@ export function AdminAccountSelection({
             value={account?.id ?? ''}
             onChange={(event) => {
               const next = event.target.value
-              if (next !== accountId && scope.current() && confirmDraftLeave()) {
-                setSelection({ ...selection, accountId: next })
+              if (next === accountId || !scope.current()) return
+              const select = event.currentTarget
+              const apply = () => {
+                setSelection((current) => ({ ...current, accountId: next }))
                 if (searchParams.has('account'))
                   setSearchParams(
                     (current) => {
@@ -124,6 +126,14 @@ export function AdminAccountSelection({
                     { replace: true, state: { adminAccountVisit: visit } },
                   )
               }
+              if (!isDraftDirty()) {
+                apply()
+                return
+              }
+              select.value = account?.id ?? ''
+              void confirmDraftLeave().then((leave) => {
+                if (leave && scope.current()) apply()
+              })
             }}
           >
             <option value="">Выберите аккаунт</option>

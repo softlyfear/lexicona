@@ -24,10 +24,12 @@ import {
   type WordInput,
 } from '../api'
 import { forgetSession, getSessionRevision } from '../session'
+import { useAutoDismiss } from '../notices'
 import { useSpeech } from '../speech'
 import { verbFormsKey, verbFormsSpeech } from '../wordEdit'
 import { normalizeTagName, normalizedAnswer, parseTranslations, tagKey } from '../words'
 import css from '../pages/pages.module.css'
+import { confirmAction } from './confirmDialogStore'
 import { SpeakButton } from './ui'
 import ui from './ui.module.css'
 import formCss from './WordForm.module.css'
@@ -319,6 +321,9 @@ function WordFields({
     state: 'idle' | 'pending' | 'done' | 'error'
     message?: string
   }>({ state: 'idle' })
+  useAutoDismiss(managementAction.state === 'done' ? managementAction : null, () =>
+    setManagementAction((current) => (current.state === 'done' ? { state: 'idle' } : current)),
+  )
   const duplicateWarningId = useId()
   const duplicateRequestId = useRef(0)
   const managementActionRequestId = useRef(0)
@@ -528,16 +533,18 @@ function WordFields({
   function resetWordProgress(progress: number) {
     if (!managedWord || !onResetWordProgress) return
     const target = managedWord
-    if (
-      !window.confirm(
-        `Сбросить прогресс слова «${target.headword}» до ${progress}%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
+    void confirmAction({
+      title: `Сбросить прогресс слова «${target.headword}»?`,
+      message: `Прогресс станет ${progress}%. Расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
+      confirmLabel: 'Сбросить',
+      tone: 'danger',
+    }).then((confirmed) => {
+      if (!confirmed) return
+      void performManagementAction(
+        () => onResetWordProgress(target, progress),
+        `Прогресс сброшен до ${progress}%.`,
       )
-    )
-      return
-    void performManagementAction(
-      () => onResetWordProgress(target, progress),
-      `Прогресс сброшен до ${progress}%.`,
-    )
+    })
   }
 
   function setWordLearned(isLearned: boolean) {
@@ -561,11 +568,18 @@ function WordFields({
   function deleteWord() {
     if (!managedWord || !onDeleteWord) return
     const target = managedWord
-    if (!window.confirm(`Удалить «${target.headword}»? Прогресс по слову тоже удалится.`)) return
-    void performManagementAction(async () => {
-      await onDeleteWord(target)
-      return null
-    }, 'Слово удалено.')
+    void confirmAction({
+      title: `Удалить «${target.headword}»?`,
+      message: 'Прогресс по слову тоже удалится.',
+      confirmLabel: 'Удалить',
+      tone: 'danger',
+    }).then((confirmed) => {
+      if (!confirmed) return
+      void performManagementAction(async () => {
+        await onDeleteWord(target)
+        return null
+      }, 'Слово удалено.')
+    })
   }
 
   async function findSuggestions(value = headword) {
@@ -1003,15 +1017,21 @@ function WordFields({
     if (
       !manualOnly &&
       initialMeaning.current !== null &&
-      (meaningKey(head, parsed) !== initialMeaning.current || verbFormsChanged) &&
-      !window.confirm(
-        verbFormsChanged
-          ? 'Изменение форм глагола сбросит прогресс. Сохранить?'
-          : 'Изменение слова или набора переводов сбросит прогресс. Сохранить?',
-      )
+      (meaningKey(head, parsed) !== initialMeaning.current || verbFormsChanged)
     ) {
-      submitLock.current = false
-      return
+      const confirmed = await confirmAction({
+        title: verbFormsChanged ? 'Изменить формы глагола?' : 'Изменить слово или переводы?',
+        message: verbFormsChanged
+          ? 'Изменение форм глагола сбросит прогресс.'
+          : 'Изменение слова или набора переводов сбросит прогресс.',
+        confirmLabel: 'Сохранить',
+        tone: 'danger',
+      })
+      if (!confirmed) {
+        submitLock.current = false
+        return
+      }
+      if (requestId !== submitGeneration.current) return
     }
     const ipa = optional(transcription)
     const dialect = (ipa && savedDialect) || (word?.transcription_dialect ? null : undefined)

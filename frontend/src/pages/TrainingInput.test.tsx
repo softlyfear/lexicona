@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api } from '../api'
+import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import ui from '../components/ui.module.css'
+import { acceptDialog } from '../testDialogs'
 import { TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -41,6 +43,7 @@ function renderPage(autoCheck = false, autoCheckSeconds?: number) {
   const tree = (paused = false) => (
     <QueryClientProvider client={client}>
       <TrainingPage autoCheck={autoCheck} autoCheckSeconds={autoCheckSeconds} paused={paused} />
+      <ConfirmDialogHost />
     </QueryClientProvider>
   )
   const view = render(tree())
@@ -183,7 +186,6 @@ describe('письменная тренировка', () => {
     'explains a saved form edit using the question snapshot (%s, %j)',
     async (asksVerbForms, variants, note) => {
       const user = userEvent.setup()
-      vi.spyOn(window, 'confirm').mockReturnValue(true)
       const word = {
         id: 'w',
         edit_revision: 1,
@@ -226,6 +228,7 @@ describe('письменная тренировка', () => {
       const participle = await screen.findByRole('textbox', { name: 'Past Participle' })
       fireEvent.change(participle, { target: { value: variants.join('\n') } })
       await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+      if (screen.queryByRole('dialog')) await acceptDialog('Сохранить')
       expect(await screen.findByText(note)).toBeInTheDocument()
       expect(api.answerVerbForms).not.toHaveBeenCalled()
       expect(api.answerText).not.toHaveBeenCalled()

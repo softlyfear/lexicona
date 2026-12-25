@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser } from '../api'
+import { confirmAction } from '../components/confirmDialogStore'
 import ui from '../components/ui.module.css'
+import { useAutoDismiss } from '../notices'
 import { AdminDraftGuard } from './AdminAccountSelection'
 import dictionary from './AdminDictionary.module.css'
 import { adminReadOptions, useAdminScope } from './adminAccess'
@@ -51,6 +53,9 @@ export function AdminWordProgressPanel({
   const [outcome, setOutcome] = useState<
     { kind: 'reset' | 'saved' } | { kind: 'error'; message: string }
   >()
+  const [hiddenOutcome, setHiddenOutcome] = useState<typeof outcome>()
+  const successNoticeVisible = outcome !== hiddenOutcome
+  useAutoDismiss(outcome?.kind === 'error' ? null : outcome, () => setHiddenOutcome(outcome))
   const [draft, setDraft] = useState<{ token: string; value: string }>()
   useLayoutEffect(() => heading.current?.focus(), [])
 
@@ -98,12 +103,15 @@ export function AdminWordProgressPanel({
         return
       }
       if (score === snapshot.state.progress) return
-    } else if (
-      !window.confirm(
-        `Сбросить прогресс слова «${snapshot.headword}» в аккаунте «${account.login}»? Балл, расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
-      )
-    )
-      return
+    } else {
+      const confirmed = await confirmAction({
+        title: `Сбросить прогресс слова «${snapshot.headword}»?`,
+        message: `В аккаунте «${account.login}» балл, расписание и счётчики повторений будут сброшены. История ответов сохранится.`,
+        confirmLabel: 'Сбросить',
+        tone: 'danger',
+      })
+      if (!confirmed || locked.current || !scope.current()) return
+    }
 
     locked.current = true
     setPending(kind)
@@ -152,12 +160,12 @@ export function AdminWordProgressPanel({
       <h2 ref={heading} tabIndex={-1}>
         Прогресс · {account.login}
       </h2>
-      {outcome?.kind === 'reset' && (
+      {outcome?.kind === 'reset' && successNoticeVisible && (
         <p role="status" className={rows.notice}>
           Прогресс сброшен.
         </p>
       )}
-      {outcome?.kind === 'saved' && (
+      {outcome?.kind === 'saved' && successNoticeVisible && (
         <p role="status" className={rows.notice}>
           Прогресс сохранён.
         </p>

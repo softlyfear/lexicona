@@ -17,6 +17,7 @@ import {
 import { App } from './App'
 import { DEFAULT_TRAINING, scheduleTrainingSave } from './accountPreferences'
 import { getSessionRevision, queryClient, rememberSession, verifyOfflineSession } from './session'
+import { acceptDialog, cancelDialog, dialog } from './testDialogs'
 
 vi.mock('./pages/WordsPage', () => ({ WordsPage: () => <h1>Словарь</h1> }))
 
@@ -150,7 +151,6 @@ beforeEach(() => {
   vi.spyOn(api, 'listAdminUsers').mockResolvedValue(accounts)
   vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
   vi.spyOn(api, 'listAdminTags').mockResolvedValue([tag])
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
 afterEach(() => {
@@ -293,7 +293,6 @@ it.each(['new', 'edit', 'status', 'tag'])(
     vi.spyOn(api, 'getAdminWord').mockResolvedValue(
       kind === 'tag' ? { ...first, tags: [tag] } : first,
     )
-    const confirm = vi.mocked(window.confirm)
     mountApp(true)
     await selectTarget()
     if (kind === 'new') {
@@ -308,9 +307,9 @@ it.each(['new', 'edit', 'status', 'tag'])(
     else fireEvent.change(field, { target: { value: 'private draft' } })
 
     const selector = screen.getByRole('combobox', { name: 'Аккаунт' })
-    confirm.mockReturnValueOnce(false)
     await user.selectOptions(selector, '')
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Несохранённые'))
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await cancelDialog()
     expect(selector).toHaveValue('one')
     if (kind === 'status') expect(stateForm().learned).not.toBeChecked()
     else if (kind === 'tag')
@@ -324,21 +323,20 @@ it.each(['new', 'edit', 'status', 'tag'])(
     expect(search).not.toHaveBeenCalledWith('two', expect.anything(), expect.anything())
 
     await user.selectOptions(selector, 'two')
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await acceptDialog('Продолжить')
     expect(selector).toHaveValue('two')
     expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
     expect(field).not.toBeInTheDocument()
     await user.selectOptions(selector, 'one')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
-    expect(confirm).toHaveBeenCalledTimes(2)
   },
 )
 
 it('keeps the admin word draft when cancelling tab or brand navigation', async () => {
   rememberSession(actor)
   vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
-  const confirm = vi.mocked(window.confirm)
-  confirm.mockReturnValueOnce(false).mockReturnValueOnce(false)
   const user = userEvent.setup()
   mountApp(true)
   await selectTarget()
@@ -348,11 +346,15 @@ it('keeps the admin word draft when cancelling tab or brand navigation', async (
   const tabs = screen.getByRole('navigation', { name: 'Администрирование' })
   const tags = within(tabs).getByRole('link', { name: 'Теги' })
   await user.click(tags)
+  expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+  await cancelDialog()
   await user.click(screen.getByRole('link', { name: 'Lexicona' }))
-  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+  await cancelDialog()
   expect(field).toHaveValue('unsaved')
 
   await user.click(tags)
+  await acceptDialog('Продолжить')
   expect(await screen.findByRole('heading', { name: 'Теги аккаунтов' })).toBeVisible()
   expect(field).not.toBeInTheDocument()
 })
@@ -527,16 +529,16 @@ it('edits a phrase and IPA manually, confirming the server-detected reset with t
   fireEvent.change(screen.getByRole('textbox', { name: /Переводы/ }), {
     target: { value: 'журнал' },
   })
-  vi.mocked(window.confirm).mockReturnValueOnce(false)
   const save = screen.getByRole('button', { name: 'Сохранить' })
   fireEvent.click(save)
-  await waitFor(() =>
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringMatching(/ledger.*owner-one.*сброшены/),
-    ),
-  )
+  expect(await screen.findByRole('heading', { name: 'Сохранить правку «ledger»?' })).toBeVisible()
+  expect(dialog()).toHaveTextContent('owner-one')
+  expect(dialog()).toHaveTextContent('сброшены')
+  await cancelDialog()
   expect(update).toHaveBeenCalledOnce()
   fireEvent.click(save)
+  expect(await screen.findByRole('heading', { name: 'Сохранить правку «ledger»?' })).toBeVisible()
+  await acceptDialog('Сохранить')
   await waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   const draft = expect.objectContaining({
     headword,
@@ -574,12 +576,12 @@ it('confirms a server-detected reset when only verb forms changed', async () => 
   expect(await screen.findByRole('textbox', { name: 'Past Simple' })).toHaveValue('wrote')
   fireEvent.click(screen.getByRole('button', { name: 'Удалить формы' }))
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByRole('heading', { name: 'Сохранить правку «write»?' })).toBeVisible()
+  expect(dialog()).toHaveTextContent('owner-one')
+  await acceptDialog('Сохранить')
   expect(await screen.findByText('Слово сохранено.')).toBeVisible()
 
   const draft = expect.objectContaining({ headword: 'write', verb_forms: null })
-  expect(window.confirm).toHaveBeenCalledExactlyOnceWith(
-    expect.stringMatching(/write.*owner-one.*сброшены/),
-  )
   expect(update).toHaveBeenNthCalledWith(1, 'one', snapshot, draft)
   expect(update).toHaveBeenNthCalledWith(2, 'one', snapshot, draft, true)
 })
@@ -616,7 +618,7 @@ it('requires a new review after 412 rather than replaying a draft with the refre
     fresh,
     expect.objectContaining({ translations: fresh.translations, note: 'проверено' }),
   )
-  expect(window.confirm).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 it('confirms the displayed target and fresh snapshot before deleting; a stale delete must be confirmed again', async () => {
@@ -782,7 +784,7 @@ it('probes for role loss while an editor is open and aborts in-flight target rea
   await act(async () => vi.advanceTimersByTimeAsync(30_001))
   expect(screen.getByRole('heading', { name: 'Словарь' })).toBeVisible()
   expect(screen.queryByDisplayValue('private draft')).not.toBeInTheDocument()
-  expect(window.confirm).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(vi.mocked(api.listAdminTags).mock.calls[0]?.[1].aborted).toBe(true)
   await act(async () => tags.resolve([tag]))
   expect(screen.queryByText(tag.name)).not.toBeInTheDocument()
@@ -803,17 +805,17 @@ it('does not silently discard a separate status draft on cancelling the word for
   rememberSession(actor)
   vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
   vi.spyOn(api, 'getAdminWord').mockResolvedValue(first)
-  const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
   mountApp()
   await selectTarget()
   await edit()
   fireEvent.click(stateForm().learned)
   const cancel = screen.getByRole('button', { name: 'Отмена' })
   fireEvent.click(cancel)
-  expect(confirm).toHaveBeenCalledOnce()
+  expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+  await cancelDialog()
   expect(stateForm().learned).not.toBeChecked()
   fireEvent.click(cancel)
-  expect(confirm).toHaveBeenCalledTimes(2)
+  await acceptDialog('Продолжить')
   expect(await screen.findByRole('heading', { name: 'ledger' })).toBeVisible()
 })
 
@@ -856,7 +858,7 @@ it('saves reviewed flags separately by keyboard, without submitting or discardin
   expect(save).toBeDisabled()
   expect(screen.getByText('Сохраняем изменение…')).toBeVisible()
   expect(put).not.toHaveBeenCalled()
-  expect(window.confirm).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   detail.mockResolvedValueOnce({ ...first, ...state })
   await act(async () => pending.resolve(state))
   expect(await screen.findByText('Статус обучения сохранён.')).toBeVisible()
@@ -1034,6 +1036,7 @@ it.each(['target', 'session', 'offline', 'denial'])(
     if (boundary === 'target') {
       list.mockResolvedValue(page(second))
       await selectTarget('two')
+      await acceptDialog('Продолжить')
       expect(await screen.findByRole('heading', { name: 'harbor' })).toBeVisible()
     } else if (boundary === 'session') {
       act(() => rememberSession({ ...actor, csrf_token: 'replaced-csrf' }))
@@ -1066,17 +1069,17 @@ it('preserves an unsaved score when the target switch is cancelled', async () =>
   rememberSession(actor)
   mockProgress()
   const save = vi.spyOn(api, 'updateAdminWordProgress')
-  const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
   mountApp()
   await selectTarget()
   await openProgress()
   fireEvent.change(scoreField(), { target: { value: '41' } })
   await selectTarget('two')
-  expect(confirm).toHaveBeenCalledOnce()
+  expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+  await cancelDialog()
   expect(screen.getByRole('heading', { name: 'Прогресс · owner-one' })).toBeVisible()
   expect(scoreField()).toHaveValue(41)
   await selectTarget('two')
-  expect(confirm).toHaveBeenCalledTimes(2)
+  await acceptDialog('Продолжить')
   expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
   expect(save).not.toHaveBeenCalled()
 })
@@ -1113,7 +1116,7 @@ it('validates the integer bound and changes only the visible score on explicit s
   expect(scoreField()).toHaveValue(100)
   expect(scoreSave()).toBeDisabled()
   expect(screen.getByText('Число повторений').nextElementSibling).toHaveTextContent('7')
-  expect(window.confirm).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(reset).not.toHaveBeenCalled()
   expect(read).toHaveBeenCalledTimes(2)
 })
@@ -1209,6 +1212,7 @@ it('does not apply the completed score response after an account switch', async 
   fireEvent.click(scoreSave())
   vi.mocked(api.searchAdminWords).mockResolvedValue(page(second))
   await selectTarget('two')
+  await acceptDialog('Продолжить')
   await screen.findByRole('heading', { name: 'harbor' })
   await act(async () => write.resolve(withNewScore))
   expect(screen.queryByText('Прогресс сохранён.')).not.toBeInTheDocument()
@@ -1281,17 +1285,25 @@ it('opens progress by keyboard and sends one reset only after confirming the acc
   expect(screen.getByText('Серия успехов').nextElementSibling).toHaveTextContent('2')
   expect(read).toHaveBeenCalledExactlyOnceWith('one', first.id, expect.any(AbortSignal))
 
-  vi.mocked(window.confirm).mockReturnValueOnce(false)
   button.focus()
   await user.keyboard('{Enter}')
-  expect(window.confirm).toHaveBeenCalledWith(
-    expect.stringMatching(/ledger.*owner-one.*расписание.*История ответов сохранится/),
-  )
+  expect(
+    await screen.findByRole('heading', { name: 'Сбросить прогресс слова «ledger»?' }),
+  ).toBeVisible()
+  expect(dialog()).toHaveTextContent('owner-one')
+  expect(dialog()).toHaveTextContent('расписание')
+  expect(dialog()).toHaveTextContent('История ответов сохранится')
   expect(reset).not.toHaveBeenCalled()
+  await cancelDialog()
+  button.focus()
   await user.keyboard('{Enter}')
+  await acceptDialog('Сбросить')
+  await waitFor(() =>
+    expect(reset).toHaveBeenCalledExactlyOnceWith('one', first.id, initialProgress.reset_token),
+  )
   expect(button).toBeDisabled()
   fireEvent.click(button)
-  expect(reset).toHaveBeenCalledExactlyOnceWith('one', first.id, initialProgress.reset_token)
+  expect(reset).toHaveBeenCalledOnce()
   expect(screen.getByText('13%')).toBeVisible()
   expect(screen.queryByText('0%')).not.toBeInTheDocument()
   expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
@@ -1325,6 +1337,7 @@ it('reads fresh progress after a 412; a second reset requires the new word, toke
   mountApp()
   await selectTarget()
   fireEvent.click(await openProgress())
+  await acceptDialog('Сбросить')
   expect(await screen.findByRole('alert')).toHaveTextContent('Прогресс изменился')
   expect(screen.queryByRole('button', { name: 'Сбросить прогресс' })).not.toBeInTheDocument()
   expect(screen.queryByText('13%')).not.toBeInTheDocument()
@@ -1335,7 +1348,11 @@ it('reads fresh progress after a 412; a second reset requires the new word, toke
   expect(reset).toHaveBeenCalledOnce()
 
   fireEvent.click(screen.getByRole('button', { name: 'Сбросить прогресс' }))
-  expect(window.confirm).toHaveBeenLastCalledWith(expect.stringMatching(/amended.*owner-one/))
+  expect(
+    await screen.findByRole('heading', { name: 'Сбросить прогресс слова «amended»?' }),
+  ).toBeVisible()
+  expect(dialog()).toHaveTextContent('owner-one')
+  await acceptDialog('Сбросить')
   expect(reset).toHaveBeenNthCalledWith(2, 'one', first.id, 'fresh')
   expect(await screen.findByText('Прогресс сброшен.')).toBeVisible()
 })
@@ -1354,6 +1371,7 @@ it.each([
     mountApp()
     await selectTarget()
     fireEvent.click(await openProgress())
+    await acceptDialog('Сбросить')
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить сброс')
     expect(await screen.findByText('0%')).toBeVisible()
     expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
@@ -1369,6 +1387,7 @@ it('re-reads after HTTP 200 returns the old progress and never confirms or repea
   mountApp()
   await selectTarget()
   fireEvent.click(await openProgress())
+  await acceptDialog('Сбросить')
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить сброс')
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   expect(screen.queryByText('Прогресс сброшен.')).not.toBeInTheDocument()
@@ -1389,7 +1408,8 @@ it.each(['target', 'session', 'offline', 'denial'])(
     mountApp()
     await selectTarget()
     fireEvent.click(await openProgress())
-    expect(reset).toHaveBeenCalledOnce()
+    await acceptDialog('Сбросить')
+    await waitFor(() => expect(reset).toHaveBeenCalledOnce())
     if (boundary === 'target') {
       vi.mocked(api.searchAdminWords).mockResolvedValue(page(second))
       await selectTarget('two')

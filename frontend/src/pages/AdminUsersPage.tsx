@@ -2,9 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
+import { confirmAction } from '../components/confirmDialogStore'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
-import { confirmDraftLeave, guardDraftNavigation } from '../drafts'
+import { confirmDraftLeave, isDraftDirty, useDraftNavigationGuard } from '../drafts'
+import { useAutoDismiss } from '../notices'
 import { updateSessionAiAccess } from '../session'
 import { ADMIN_REVALIDATE_MS, useAdminActor, useAdminScope } from './adminAccess'
 import { AdminPreferencesEditor } from './AdminPreferencesEditor'
@@ -61,10 +63,14 @@ export function AdminUsersPage() {
   const actor = useAdminActor()
   const scope = useAdminScope('admin-users')
   const queryClient = useQueryClient()
+  const guardNavigation = useDraftNavigationGuard()
   const locked = useRef(false)
   const [pending, setPending] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [notice, setNotice] = useState<Notice>()
+  useAutoDismiss(notice?.kind === 'success' ? notice : null, () =>
+    setNotice((current) => (current?.kind === 'success' ? undefined : current)),
+  )
   const [userSearch, setUserSearch] = useState('')
   const [userScope, setUserScope] = useState<UserScope>('all')
   const users = useQuery({
@@ -112,12 +118,22 @@ export function AdminUsersPage() {
     setEditor(undefined)
   }
 
+  function applySelection(kind: EditorKind, user: AdminUser, trigger: HTMLButtonElement) {
+    if (editor?.kind === kind && editor.id === user.id) closeEditor()
+    else setEditor({ kind, id: user.id, trigger })
+    setNotice(undefined)
+  }
+
   function select(kind: EditorKind, user: AdminUser, event: MouseEvent<HTMLButtonElement>) {
     if (busy || locked.current || !scope.current()) return
-    if (editor && !confirmDraftLeave()) return
-    if (editor?.kind === kind && editor.id === user.id) closeEditor()
-    else setEditor({ kind, id: user.id, trigger: event.currentTarget })
-    setNotice(undefined)
+    const trigger = event.currentTarget
+    if (editor && isDraftDirty()) {
+      void confirmDraftLeave().then((leave) => {
+        if (leave && !locked.current && scope.current()) applySelection(kind, user, trigger)
+      })
+      return
+    }
+    applySelection(kind, user, trigger)
   }
 
   function updateActorGrant(enabled: boolean) {
@@ -381,7 +397,7 @@ export function AdminUsersPage() {
                         key={area}
                         to={to}
                         aria-label={`${label}: ${user.login}`}
-                        onClick={guardDraftNavigation}
+                        onClick={guardNavigation}
                       >
                         {label}
                       </Link>
@@ -468,14 +484,23 @@ export function AdminUsersPage() {
                         aria-disabled={busy}
                         onClick={() => {
                           if (busy || locked.current || !scope.current()) return
-                          if (
-                            !user.is_blocked &&
-                            !window.confirm(`Заблокировать «${user.login}» и завершить все сеансы?`)
-                          )
+                          if (user.is_blocked) {
+                            submit('block', user, () =>
+                              api.setAdminUserBlocked(user.id, !user.is_blocked),
+                            )
                             return
-                          submit('block', user, () =>
-                            api.setAdminUserBlocked(user.id, !user.is_blocked),
-                          )
+                          }
+                          void confirmAction({
+                            title: `Заблокировать «${user.login}»?`,
+                            message: 'Все сеансы пользователя будут завершены.',
+                            confirmLabel: 'Заблокировать',
+                            tone: 'danger',
+                          }).then((confirmed) => {
+                            if (!confirmed || locked.current || !scope.current()) return
+                            submit('block', user, () =>
+                              api.setAdminUserBlocked(user.id, !user.is_blocked),
+                            )
+                          })
                         }}
                       >
                         {action}

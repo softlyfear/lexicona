@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefOb
 import { type OfflineExercise as Exercise } from '../api'
 import { SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
-import { confirmDraftLeave } from '../drafts'
+import { confirmDraftLeave, isDraftDirty } from '../drafts'
+import { useAutoDismiss } from '../notices'
 import { type OfflineRecord } from '../offlineStorage'
 import { offlineExercises } from '../offlineSync'
 import { cancelSpeech, setSpeechOwner, speak, useSpeech } from '../speech'
@@ -54,7 +55,13 @@ export function OfflinePage({
           type="button"
           className={ui.ghost}
           onClick={() => {
-            if (confirmDraftLeave()) void onLogout()
+            if (!isDraftDirty()) {
+              void onLogout()
+              return
+            }
+            void confirmDraftLeave().then((leave) => {
+              if (leave) void onLogout()
+            })
           }}
         >
           Выйти
@@ -96,6 +103,7 @@ function OfflinePackage({
   const position = exercise?.items.findIndex(({ id }) => !attempted.has(id)) ?? -1
   const current = exercise?.items[position]
   const confirmedSave = saved && attempted.has(saved.itemId) ? saved : null
+  useAutoDismiss(saved, () => setSaved(null))
 
   useEffect(() => {
     if (confirmedSave) exerciseHeading.current?.focus()
