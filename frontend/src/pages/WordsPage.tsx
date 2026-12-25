@@ -11,8 +11,10 @@ import {
   type WordSort,
   type WordTrainingFilter,
 } from '../api'
+import { confirmAction } from '../components/confirmDialogStore'
 import { WordForm } from '../components/WordForm'
 import { setDraftDirty } from '../drafts'
+import { useAutoDismiss } from '../notices'
 import { ProgressBar, SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
@@ -161,14 +163,9 @@ export function WordsPage({
     created: boolean
     visit: { key: string }
   } | null>(null)
-  useEffect(() => {
-    if (!saveNotice?.created) return
-    const timer = window.setTimeout(
-      () => setSaveNotice((current) => (current === saveNotice ? null : current)),
-      2500,
-    )
-    return () => window.clearTimeout(timer)
-  }, [saveNotice])
+  useAutoDismiss(saveNotice, () =>
+    setSaveNotice((current) => (current === saveNotice ? null : current)),
+  )
   if (visit.key !== visitKey) {
     setVisit({ key: visitKey })
     setSelected(null)
@@ -297,6 +294,8 @@ export function WordsPage({
       })
     },
   })
+  const bulkNotice = bulk.isSuccess && bulk.variables?.visit === visit ? bulk.variables : null
+  useAutoDismiss(bulkNotice, () => bulk.reset())
   const canEnterSelection = countReady && words.data.length > 0 && !bulkPending && !singlePending
   const activeWords = useMemo(
     () => words.data?.filter((word) => !word.is_excluded && !word.is_learned) ?? [],
@@ -382,15 +381,25 @@ export function WordsPage({
     const ids = [...selected]
     if (!ids.every((id) => visibleIds.has(id))) return
     submittingBulk.current = true
-    try {
-      if (action === 'delete' && !window.confirm(`Удалить навсегда? Слов: ${ids.length}.`)) return
-      if (!currentRows()) return
-      bulk.mutate({ ids, action, generation: sessionGeneration, visit })
-      setSelected(new Set())
-      selectionToggle.current?.focus()
-    } finally {
-      submittingBulk.current = false
-    }
+    void (async () => {
+      try {
+        if (action === 'delete') {
+          const confirmed = await confirmAction({
+            title: 'Удалить навсегда?',
+            message: `Слов: ${ids.length}.`,
+            confirmLabel: 'Удалить',
+            tone: 'danger',
+          })
+          if (!confirmed) return
+        }
+        if (!currentRows()) return
+        bulk.mutate({ ids, action, generation: sessionGeneration, visit })
+        setSelected(new Set())
+        selectionToggle.current?.focus()
+      } finally {
+        submittingBulk.current = false
+      }
+    })()
   }
 
   function canUseSingleWord() {
@@ -437,12 +446,15 @@ export function WordsPage({
   }
 
   function confirmDelete(word: Word) {
-    if (
-      canUseSingleWord() &&
-      window.confirm(`Удалить «${word.headword}»? Прогресс по слову тоже удалится.`) &&
-      canUseSingleWord()
-    )
-      remove.mutate(word.id)
+    if (!canUseSingleWord()) return
+    void confirmAction({
+      title: `Удалить «${word.headword}»?`,
+      message: 'Прогресс по слову тоже удалится.',
+      confirmLabel: 'Удалить',
+      tone: 'danger',
+    }).then((confirmed) => {
+      if (confirmed && canUseSingleWord()) remove.mutate(word.id)
+    })
   }
 
   function updateTags(ids: string[]) {

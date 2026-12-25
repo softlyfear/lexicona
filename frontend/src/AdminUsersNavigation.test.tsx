@@ -6,6 +6,7 @@ import { ApiError, api, setCsrfToken, type AdminUser, type Session } from './api
 import { App } from './App'
 import { DEFAULT_SPEECH_DTO } from './pages/adminPreferenceDraft'
 import { getSessionRevision, queryClient, rememberSession, verifyOfflineSession } from './session'
+import { acceptDialog, cancelDialog, dialog } from './testDialogs'
 
 vi.mock('./pages/WordsPage', () => ({
   WordsPage: () => <h1>Словарь</h1>,
@@ -63,7 +64,6 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/admin/users')
   online = true
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
   vi.spyOn(api, 'getAdminAiTranslationDefault').mockResolvedValue({ ai_translation_enabled: false })
   vi.spyOn(api, 'getAdminUserPassword').mockResolvedValue('member-current-password')
 })
@@ -338,12 +338,15 @@ it('opens from navigation, preserves admin rows and changes access only after a 
   ])
   expect(within(memberCard).getByText('Участник')).toBeVisible()
   const block = within(memberCard).getByRole('button', { name: 'Заблокировать: member' })
-  vi.mocked(window.confirm).mockReturnValueOnce(false)
   block.focus()
   await user.keyboard('{Enter}')
+  expect(dialog()).toHaveTextContent('Заблокировать «member»?')
+  expect(dialog()).toHaveTextContent('Все сеансы пользователя будут завершены.')
+  await cancelDialog()
   expect(patch).not.toHaveBeenCalled()
 
   await user.keyboard('{Enter}')
+  await acceptDialog('Заблокировать')
   await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith(member.id, true))
   await waitFor(() => expect(block).toHaveAttribute('aria-disabled', 'true'))
   expect(block).toHaveFocus()
@@ -446,7 +449,6 @@ it.each(['profile', 'preferences', 'password'])(
       revision: 1,
       preferences: { speech: DEFAULT_SPEECH_DTO },
     })
-    const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false)
     const [label, field, value] =
       editor === 'profile'
         ? ['Изменить профиль', 'Отображаемое имя', 'Черновик профиля']
@@ -461,13 +463,14 @@ it.each(['profile', 'preferences', 'password'])(
     fireEvent.change(input, { target: { value } })
     const next = screen.getByRole('button', { name: 'Изменить профиль: manager' })
     await user.click(next)
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Несохранённые'))
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await cancelDialog()
     expect(current).toHaveAttribute('aria-expanded', 'true')
     expect(next).toHaveAttribute('aria-expanded', 'false')
     expect(input).toHaveValue(value)
     if (editor === 'password') expectNoStoredSecret(value)
     await user.click(next)
-    expect(confirm).toHaveBeenCalledTimes(2)
+    await acceptDialog('Продолжить')
     expect(next).toHaveAttribute('aria-expanded', 'true')
     expect(input).not.toBeInTheDocument()
   },
@@ -787,8 +790,10 @@ it('allows retrying a failed list and requires fresh state after a rejected stal
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
   const block = await screen.findByRole('button', { name: 'Заблокировать: member' })
   fireEvent.click(block)
+  await acceptDialog('Заблокировать')
   expect(await screen.findByRole('alert')).toHaveTextContent('Аккаунт администратора нельзя')
   fireEvent.click(block)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(patch).toHaveBeenCalledOnce()
 
   fireEvent.click(screen.getByRole('button', { name: 'Обновить список' }))
@@ -810,6 +815,7 @@ it('hides data on disconnect and refetches only online, without replaying a pend
   expect(list).not.toHaveBeenCalled()
   setOnline(true)
   fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+  await acceptDialog('Заблокировать')
   await waitFor(() => expect(patch).toHaveBeenCalledOnce())
 
   setOnline(false)
@@ -850,6 +856,7 @@ it('drops the list and link on a PATCH role denial without waiting for session r
   mountApp()
 
   fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+  await acceptDialog('Заблокировать')
   expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
   expect(screen.queryByText('Участник')).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
@@ -949,6 +956,7 @@ it.each([
       })
     mountApp()
     fireEvent.click(await screen.findByRole('button', { name: 'Заблокировать: member' }))
+    await acceptDialog('Заблокировать')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить изменение')
     expect(screen.queryByText('Вход разрешён')).not.toBeInTheDocument()

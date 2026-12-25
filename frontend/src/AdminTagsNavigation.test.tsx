@@ -14,6 +14,7 @@ import {
 } from './api'
 import { App } from './App'
 import { queryClient, rememberSession } from './session'
+import { acceptDialog, cancelDialog, dialog } from './testDialogs'
 
 vi.mock('./pages/WordsPage', () => ({ WordsPage: () => <h1>Словарь</h1> }))
 
@@ -178,7 +179,6 @@ it.each(['Добавить тег', `Переименовать: ${tag.name}`])(
   async (action) => {
     rememberSession(actor)
     vi.mocked(api.listAdminTags).mockImplementation(async (id) => [id === 'one' ? tag : second])
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
     const user = userEvent.setup()
     mountApp()
     await selectTarget()
@@ -186,11 +186,13 @@ it.each(['Добавить тег', `Переименовать: ${tag.name}`])(
     fireEvent.change(input(), { target: { value: 'Черновик тега' } })
     const selector = screen.getByRole('combobox', { name: 'Аккаунт' })
     await user.selectOptions(selector, 'two')
-    expect(confirm).toHaveBeenCalledOnce()
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await cancelDialog()
     expect(selector).toHaveValue('one')
     expect(input()).toHaveValue('Черновик тега')
     expect(api.listAdminTags).not.toHaveBeenCalledWith('two', expect.anything())
     await user.selectOptions(selector, 'two')
+    await acceptDialog('Продолжить')
     expect(await screen.findByText(second.name)).toBeVisible()
     expect(selector).toHaveValue('two')
     expect(screen.queryByRole('textbox', { name: 'Имя тега' })).not.toBeInTheDocument()
@@ -295,7 +297,6 @@ it.each(['target', 'session', 'offline', 'role loss'])(
   'discards the draft and ignores late writes when %s changes',
   async (boundary) => {
     rememberSession(actor)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const pending = deferred<Tag>()
     const rename = vi.spyOn(api, 'renameAdminTag').mockReturnValue(pending.promise)
     vi.mocked(api.listAdminTags).mockImplementation(async (id) => (id === 'one' ? [tag] : [second]))
@@ -308,6 +309,7 @@ it.each(['target', 'session', 'offline', 'role loss'])(
 
     if (boundary === 'target') {
       await selectTarget('two')
+      await acceptDialog('Продолжить')
       expect(await screen.findByText(second.name)).toBeVisible()
     } else if (boundary === 'session') {
       act(() => rememberSession({ ...actor, csrf_token: 'replacement-csrf' }))
@@ -322,7 +324,7 @@ it.each(['target', 'session', 'offline', 'role loss'])(
       fireEvent.focus(window)
       expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
     }
-    expect(confirm).toHaveBeenCalledTimes(boundary === 'target' ? 1 : 0)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     const reads = vi.mocked(api.listAdminTags).mock.calls.length
     await act(async () => pending.resolve(renamed))

@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { AiTranslationAccess } from './aiTranslationAccess'
 import { errorMessage, getApiSessionGeneration } from './api'
+import { ConfirmDialogHost } from './components/ConfirmDialog'
 import { Layout } from './components/Layout'
 import ui from './components/ui.module.css'
 import { AccountPage } from './pages/AccountPage'
@@ -27,6 +28,15 @@ import {
 import { useOfflinePractice } from './useOfflinePractice'
 
 export function App() {
+  return (
+    <>
+      <AppContent />
+      <ConfirmDialogHost />
+    </>
+  )
+}
+
+function AppContent() {
   const session = useSession()
   const offline = useOfflinePractice(session)
   const online = useAdminConnection()

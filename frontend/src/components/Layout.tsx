@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { bindSpeechSync, cancelTrainingSync, speechFromAccount } from '../accountPreferences'
-import { confirmDraftLeave, guardDraftNavigation } from '../drafts'
+import { confirmDraftLeave, isDraftDirty, useDraftNavigationGuard } from '../drafts'
 import {
   cancelSpeech,
   ensureServerVoices,
@@ -51,6 +51,7 @@ export function Layout({
   adminAvailable?: boolean
 }) {
   const location = useLocation()
+  const guardNavigation = useDraftNavigationGuard()
   const { pathname } = location
   const desktopNav = useSyncExternalStore(subscribeToDesktopNav, isDesktopNav)
   const manualAdmin = Boolean(useMatch('/admin/*'))
@@ -90,7 +91,7 @@ export function Layout({
     <div className={css.shell}>
       <header className={css.header}>
         <div className={css.bar}>
-          <NavLink to={dictionaryTo} className={css.brand} onClick={guardDraftNavigation}>
+          <NavLink to={dictionaryTo} className={css.brand} onClick={guardNavigation}>
             Lexicona
           </NavLink>
           <nav className={css.nav} aria-label="Разделы">
@@ -100,7 +101,7 @@ export function Layout({
                 to={link.to === '/' ? dictionaryTo : link.to}
                 end
                 className={({ isActive }) => (isActive ? css.active : css.link)}
-                onClick={guardDraftNavigation}
+                onClick={guardNavigation}
               >
                 <SectionIcon name={link.icon} />
                 <span className={css.navLabel}>
@@ -114,7 +115,7 @@ export function Layout({
               <NavLink
                 to="/admin/users"
                 className={({ isActive }) => `${isActive ? css.active : css.link} ${css.adminLink}`}
-                onClick={guardDraftNavigation}
+                onClick={guardNavigation}
               >
                 Пользователи
               </NavLink>
@@ -122,7 +123,7 @@ export function Layout({
             <NavLink
               to="/account"
               className={({ isActive }) => (isActive ? css.active : css.link)}
-              onClick={guardDraftNavigation}
+              onClick={guardNavigation}
             >
               {user.login}
             </NavLink>
@@ -130,7 +131,13 @@ export function Layout({
               type="button"
               className={`${ui.ghost} ${css.logout}`}
               onClick={() => {
-                if (confirmDraftLeave()) void onLogout()
+                if (!isDraftDirty()) {
+                  void onLogout()
+                  return
+                }
+                void confirmDraftLeave().then((leave) => {
+                  if (leave) void onLogout()
+                })
               }}
             >
               <SectionIcon name="logout" />

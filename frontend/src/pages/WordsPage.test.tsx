@@ -5,7 +5,9 @@ import { Profiler, type ProfilerProps } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, type Word } from '../api'
+import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import { Layout } from '../components/Layout'
+import { acceptDialog, cancelDialog, dialog } from '../testDialogs'
 import { WordsPage } from './WordsPage'
 
 vi.mock('../api', async (original) => {
@@ -79,6 +81,7 @@ function renderPage(url = '/', userId = 'alice', onRender: ProfilerProps['onRend
           </Profiler>
         </main>
       </MemoryRouter>
+      <ConfirmDialogHost />
     </QueryClientProvider>
   )
   const view = render(tree(userId))
@@ -120,6 +123,7 @@ function renderDictionary(url = '/') {
           </Route>
         </Routes>
       </MemoryRouter>
+      <ConfirmDialogHost />
     </QueryClientProvider>,
   )
 }
@@ -195,7 +199,6 @@ describe('массовые действия словаря', () => {
   })
 
   it('confirms deletion with the count, keeps canceled selections and blocks same-tick duplicates', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     let finish!: () => void
     vi.mocked(api.bulkWords).mockReturnValue(new Promise((resolve) => (finish = resolve)))
     renderPage()
@@ -204,19 +207,23 @@ describe('массовые действия словаря', () => {
     fireEvent.click(checkbox('dog'))
     const remove = bulkButton('Удалить')
     fireEvent.click(remove)
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('Удалить навсегда? Слов: 2.')
+    expect(within(dialog()).getByRole('heading', { name: 'Удалить навсегда?' })).toBeVisible()
+    expect(dialog()).toHaveTextContent('Слов: 2.')
     expect(api.bulkWords).not.toHaveBeenCalled()
     expect(checkbox('cat')).toBeChecked()
     expect(checkbox('dog')).toBeChecked()
+    await cancelDialog()
+    expect(checkbox('cat')).toBeChecked()
+    expect(checkbox('dog')).toBeChecked()
 
-    confirm.mockClear()
-    confirm.mockReturnValue(true)
     act(() => {
       fireEvent.click(remove)
       fireEvent.click(remove)
       fireEvent.click(bulkButton('В выученные'))
     })
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('Удалить навсегда? Слов: 2.')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(dialog()).toHaveTextContent('Слов: 2.')
+    await acceptDialog('Удалить')
     await waitFor(() => expect(api.bulkWords).toHaveBeenCalledExactlyOnceWith(['1', '2'], 'delete'))
     expect(mode()).toHaveFocus()
     expect(checkbox('cat')).toBeDisabled()
@@ -227,22 +234,19 @@ describe('массовые действия словаря', () => {
     expect(await screen.findByText('Обработано слов: 2.')).toBeInTheDocument()
     expect(screen.queryByText('cat')).not.toBeInTheDocument()
     expect(api.listWords).toHaveBeenCalledTimes(2)
-    confirm.mockRestore()
   })
 
   it.each([
     ['Исключить из обучения', 'exclude'],
     ['В выученные', 'learned'],
   ] as const)('sends only the selected ID for %s without confirmation', async (label, action) => {
-    const confirm = vi.spyOn(window, 'confirm')
     renderPage()
     await enterSelection()
     fireEvent.click(checkbox('dog'))
     fireEvent.click(bulkButton(label))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await screen.findByText('Обработано слов: 1.')).toBeInTheDocument()
     expect(api.bulkWords).toHaveBeenCalledExactlyOnceWith(['2'], action)
-    expect(confirm).not.toHaveBeenCalled()
-    confirm.mockRestore()
   })
 
   it('clears selection on search and cannot act on deferred or placeholder rows', async () => {
@@ -453,7 +457,6 @@ describe('сортировка словаря', () => {
     const reordered = { past_simple: ['were', 'was'], past_participle: ['been'] }
     vi.mocked(api.listWords).mockResolvedValue([saved])
     vi.mocked(api.updateWord).mockResolvedValue({ ...saved, verb_forms: reordered })
-    const confirm = vi.spyOn(window, 'confirm')
     const user = userEvent.setup()
     renderPage()
 
@@ -465,13 +468,12 @@ describe('сортировка словаря', () => {
     await user.clear(simple)
     await user.type(simple, 'were{Enter}was')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(api.updateWord).toHaveBeenCalledExactlyOnceWith(
       '1',
       expect.objectContaining({ verb_forms: reordered }),
       saved.edit_revision,
     )
-    confirm.mockRestore()
   })
 
   it('uses the original dictionary revision after a list refresh and preserves the rejected draft', async () => {
@@ -690,7 +692,6 @@ describe('сортировка словаря', () => {
       })
       vi.mocked(api.setWordLearned).mockImplementation(change)
       vi.mocked(api.setWordTraining).mockImplementation(change)
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       renderPage('/?training=active&tag_id=home')
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: 1'),
@@ -717,6 +718,7 @@ describe('сортировка словаря', () => {
           exclude: 'Исключить из обучения «cat»',
         }
         await user.click(screen.getByRole('button', { name: names[action] }))
+        if (action === 'delete') await acceptDialog('Удалить')
       }
       await waitFor(() =>
         expect(screen.getByLabelText('Количество слов')).toHaveTextContent('Слов: …'),
@@ -728,7 +730,6 @@ describe('сортировка словаря', () => {
           action === 'create' ? 'Слов: 2' : 'Слов: 0',
         ),
       )
-      confirm.mockRestore()
     },
   )
 
@@ -787,7 +788,6 @@ describe('сортировка словаря', () => {
       { id: 'work', name: 'Работа' },
     ])
     const user = userEvent.setup()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     renderDictionary(url)
     await screen.findByText('cat')
     if (kind === 'edit') {
@@ -802,7 +802,9 @@ describe('сортировка словаря', () => {
     const returnLink = screen.getByRole('link', { name: link })
     expect(returnLink).toHaveAttribute('href', url)
     await user.click(returnLink)
-    expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await acceptDialog('Продолжить')
+    expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: /Слово или выражение/ })).not.toBeInTheDocument()
     expect(params().toString()).toBe(url.split('?')[1] ?? '')
     expect(api.createWord).not.toHaveBeenCalled()
@@ -1413,7 +1415,6 @@ describe('сортировка словаря', () => {
     })
     vi.mocked(api.lookupVerbForms).mockResolvedValue({ verb_forms: null, verb_base: null })
     vi.mocked(api.resetWordProgress).mockResolvedValue({ ...existing, progress: 50 })
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     renderPage()
     await screen.findByText('cat')
@@ -1424,11 +1425,13 @@ describe('сортировка словаря', () => {
     await user.click(screen.getByRole('button', { name: 'Редактировать слово' }))
     await user.click(screen.getByText('Прогресс и действия'))
     await user.click(screen.getByRole('button', { name: 'Сбросить прогресс до 50%' }))
+    expect(
+      within(dialog()).getByRole('heading', { name: 'Сбросить прогресс слова «cat»?' }),
+    ).toBeVisible()
+    expect(dialog()).toHaveTextContent('Прогресс станет 50%.')
+    await acceptDialog('Сбросить')
     expect(api.resetWordProgress).toHaveBeenCalledWith('1', 50)
     expect(await screen.findByText('Прогресс сброшен до 50%.')).toBeInTheDocument()
-    expect(window.confirm).toHaveBeenCalledWith(
-      'Сбросить прогресс слова «cat» до 50%? Расписание и счётчики повторений будут сброшены. История ответов сохранится.',
-    )
   })
 
   it('показывает существующий дубль в общем списке словаря', async () => {
@@ -1472,7 +1475,6 @@ describe('сортировка словаря', () => {
       is_excluded: false,
     })
     vi.mocked(api.deleteWord).mockResolvedValue()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     renderPage()
     await screen.findByText('cat')
@@ -1489,6 +1491,7 @@ describe('сортировка словаря', () => {
     expect(api.setWordTraining).toHaveBeenCalledWith('1', false)
     expect(await screen.findByRole('button', { name: 'Исключить из обучения' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Удалить слово' }))
+    await acceptDialog('Удалить')
     expect(api.deleteWord).toHaveBeenCalledWith('1')
     expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
   })
@@ -1550,7 +1553,35 @@ describe('сортировка словаря', () => {
     expect(screen.getByText('Фильтры').closest('summary')).toHaveFocus()
   })
 
-  it('убирает уведомление о добавлении слова вместе с кнопкой через 2,5 секунды', async () => {
+  it('убирает уведомление о сохранённой правке вместе с кнопкой через 3 секунды', async () => {
+    vi.mocked(api.listWords).mockResolvedValue([word('1', 'cat')])
+    vi.mocked(api.updateWord).mockResolvedValue(word('1', 'cat'))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Изменить «cat»' }))
+    await user.click(optionalWordSection('Заметка'))
+    await user.type(screen.getByLabelText('Заметка'), 'Заметка к слову')
+
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(screen.getByText('Изменения сохранены.')).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Открыть' })).toBeVisible()
+
+      act(() => vi.advanceTimersByTime(2998))
+      expect(screen.getByText('Изменения сохранены.')).toBeVisible()
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.queryByText('Изменения сохранены.')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Открыть' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('убирает уведомление о добавлении слова вместе с кнопкой через 3 секунды', async () => {
     vi.mocked(api.createWord).mockResolvedValue(word('3', 'tension'))
     const user = userEvent.setup()
     renderPage()
@@ -1567,9 +1598,9 @@ describe('сортировка словаря', () => {
       expect(screen.getByText('Слово добавлено.')).toBeVisible()
       expect(screen.getByRole('button', { name: 'Открыть' })).toBeVisible()
 
-      act(() => vi.advanceTimersByTime(2000))
+      act(() => vi.advanceTimersByTime(2998))
       expect(screen.getByText('Слово добавлено.')).toBeVisible()
-      act(() => vi.advanceTimersByTime(500))
+      act(() => vi.advanceTimersByTime(1))
       expect(screen.queryByText('Слово добавлено.')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Открыть' })).not.toBeInTheDocument()
     } finally {
@@ -1719,16 +1750,17 @@ describe('сортировка словаря', () => {
 
   it('предупреждает о несохранённом черновике при уходе со страницы', async () => {
     vi.mocked(api.listWords).mockResolvedValue([])
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderDictionary('/')
     await user.click(screen.getByRole('button', { name: 'Добавить слово' }))
     await user.type(screen.getByLabelText('Слово или выражение (EN)'), 'cat')
     await user.click(screen.getByRole('link', { name: 'Lexicona' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await cancelDialog()
     expect(screen.getByLabelText('Слово или выражение (EN)')).toHaveValue('cat')
     await user.click(screen.getByRole('link', { name: 'Тренировка' }))
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(dialog()).toHaveTextContent('Несохранённые изменения будут потеряны.')
+    await cancelDialog()
     expect(screen.getByRole('heading', { name: 'Добавить слово' })).toBeInTheDocument()
   })
 })
