@@ -1,3 +1,5 @@
+import { useId, useLayoutEffect } from 'react'
+
 export type ConfirmTone = 'default' | 'danger'
 
 export type ConfirmOptions = {
@@ -10,6 +12,7 @@ export type ConfirmOptions = {
 
 export type PendingConfirm = ConfirmOptions & {
   id: number
+  owner?: string
   resolve: (confirmed: boolean) => void
 }
 
@@ -32,10 +35,22 @@ export function getConfirmDialog() {
   return activeConfirm
 }
 
-export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+// The portal outlives the initiating view. Never leave its data or action behind.
+export function useConfirmAction(scope?: string) {
+  const owner = useId()
+  useLayoutEffect(
+    () => () => {
+      if (activeConfirm?.owner === owner) declineActiveConfirm()
+    },
+    [owner, scope],
+  )
+  return (options: ConfirmOptions) => confirmAction(options, owner)
+}
+
+export function confirmAction(options: ConfirmOptions, owner?: string): Promise<boolean> {
   return new Promise((resolve) => {
     const previous = activeConfirm
-    activeConfirm = { ...options, id: ++confirmSequence, resolve }
+    activeConfirm = { ...options, owner, id: ++confirmSequence, resolve }
     if (previous) previous.resolve(false)
     emit()
   })

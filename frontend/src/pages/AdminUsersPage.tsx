@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import { ApiError, api, errorMessage, type AdminUser, type Session } from '../api'
-import { confirmAction } from '../components/confirmDialogStore'
+import { useConfirmAction } from '../components/confirmDialogStore'
 import ui from '../components/ui.module.css'
 import { difficultyLabels } from '../difficultyLabels'
 import { confirmDraftLeave, isDraftDirty, useDraftNavigationGuard } from '../drafts'
@@ -62,6 +62,7 @@ function failure(operation: Operation, error: unknown): FailedNotice {
 export function AdminUsersPage() {
   const actor = useAdminActor()
   const scope = useAdminScope('admin-users')
+  const confirmAction = useConfirmAction()
   const queryClient = useQueryClient()
   const guardNavigation = useDraftNavigationGuard()
   const locked = useRef(false)

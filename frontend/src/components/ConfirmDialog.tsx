@@ -64,9 +64,10 @@ export function ConfirmDialog({
   }, [])
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    // Keep dictionary review and training shortcuts out of modal interactions.
+    event.stopPropagation()
     if (event.key === 'Escape') {
       event.preventDefault()
-      event.stopPropagation()
       onCancel()
       return
     }

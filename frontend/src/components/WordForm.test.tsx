@@ -983,6 +983,24 @@ it('ошибка ранней проверки не мешает ручному 
   expect(api.listWords).toHaveBeenCalledTimes(2)
 })
 
+it('не снимает предупреждение при сохранении запоздалым ответом ранней проверки', async () => {
+  let finish!: (words: Word[]) => void
+  vi.spyOn(api, 'listWords')
+    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    .mockResolvedValueOnce([word])
+  vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
+  const user = userEvent.setup()
+  const { submit } = newForm()
+  await user.type(screen.getByLabelText(/Слово или выражение/), 'book')
+  await user.click(screen.getByRole('button', { name: /Подобрать перевод/ }))
+  await user.type(screen.getByLabelText(/Переводы/), 'книга')
+  await user.click(screen.getByRole('button', { name: 'Добавить' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(duplicateMessage)
+  await act(async () => finish([]))
+  expect(screen.getByRole('alert')).toHaveTextContent(duplicateMessage)
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it.each(['change', 'cancel', 'unmount', 'session', 'retry'] as const)(
   'игнорирует устаревший ранний ответ после %s',
   async (action) => {

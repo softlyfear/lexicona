@@ -29,7 +29,7 @@ import { useSpeech } from '../speech'
 import { verbFormsKey, verbFormsSpeech } from '../wordEdit'
 import { normalizeTagName, normalizedAnswer, parseTranslations, tagKey } from '../words'
 import css from '../pages/pages.module.css'
-import { confirmAction } from './confirmDialogStore'
+import { useConfirmAction } from './confirmDialogStore'
 import { SpeakButton } from './ui'
 import ui from './ui.module.css'
 import formCss from './WordForm.module.css'
@@ -252,6 +252,7 @@ function WordFields({
   tagsError,
 }: Props & { defaultDialect: TranscriptionDialect }) {
   const aiAccess = useContext(AiTranslationAccess)
+  const confirmAction = useConfirmAction()
   const [headword, setHeadword] = useState(word?.headword ?? '')
   // Undefined leaves the server default untouched; null explicitly opts out.
   const [verbFormsOverride, setVerbFormsOverride] = useState<VerbFormsDraft | null>()
@@ -915,6 +916,7 @@ function WordFields({
     if (
       submitLock.current ||
       pending ||
+      managementAction.state === 'pending' ||
       saveBlocked ||
       transcriptionLocked.current ||
       translationsLocked.current
@@ -991,6 +993,7 @@ function WordFields({
     // so a note on an already duplicated row can still be saved.
     const headwordUnchanged = word !== undefined && normalizedAnswer(word.headword) === key
     if (!manualOnly && !headwordUnchanged) {
+      duplicateRequestId.current++
       setCheckingDuplicate(true)
       try {
         // Learned and excluded rows stay in this list. The open dictionary view does not.
@@ -1327,6 +1330,7 @@ function WordFields({
                   <button
                     type="button"
                     className={ui.primary}
+                    disabled={pending || managementAction.state === 'pending'}
                     onClick={() => onEditDuplicate(duplicate.word)}
                   >
                     Редактировать слово
@@ -1824,6 +1828,7 @@ function WordFields({
             className={ui.primary}
             disabled={
               pending ||
+              managementAction.state === 'pending' ||
               saveBlocked ||
               checkingDuplicate ||
               transcriptionState === 'loading' ||

@@ -1260,6 +1260,20 @@ async function openProgress() {
   return await screen.findByRole('button', { name: 'Сбросить прогресс' })
 }
 
+it('removes the pending reset and account details when admin access is suspended', async () => {
+  rememberSession(actor)
+  mockProgress()
+  const reset = vi.spyOn(api, 'resetAdminWordProgress')
+  mountApp()
+  await selectTarget()
+  fireEvent.click(await openProgress())
+  expect(dialog()).toHaveTextContent('owner-one')
+  setOnline(false)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.queryByText(/owner-one/)).not.toBeInTheDocument()
+  expect(reset).not.toHaveBeenCalled()
+})
+
 it('opens progress by keyboard and sends one reset only after confirming the account, word and loss', async () => {
   rememberSession(actor)
   const read = mockProgress()

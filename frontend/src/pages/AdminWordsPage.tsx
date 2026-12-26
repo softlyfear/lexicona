@@ -9,7 +9,7 @@ import {
   type AdminWordState,
   type WordInput,
 } from '../api'
-import { confirmAction } from '../components/confirmDialogStore'
+import { useConfirmAction } from '../components/confirmDialogStore'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { confirmDraftLeave } from '../drafts'
@@ -284,6 +284,7 @@ function EditorSnapshot({
   reload,
 }: EditorProps & { reload: () => void }) {
   const scope = useAdminScope('admin-words')
+  const confirmAction = useConfirmAction()
   const wordId = view.kind === 'new' ? null : view.wordId
   const deleting = view.kind === 'delete'
   const heading = useRef<HTMLHeadingElement>(null)

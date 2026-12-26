@@ -11,9 +11,9 @@ import {
   type WordSort,
   type WordTrainingFilter,
 } from '../api'
-import { confirmAction } from '../components/confirmDialogStore'
+import { useConfirmAction } from '../components/confirmDialogStore'
 import { WordForm } from '../components/WordForm'
-import { setDraftDirty } from '../drafts'
+import { confirmDraftLeave, setDraftDirty } from '../drafts'
 import { useAutoDismiss } from '../notices'
 import { ProgressBar, SpeakButton } from '../components/ui'
 import ui from '../components/ui.module.css'
@@ -57,6 +57,7 @@ export function WordsPage({
 }) {
   const queryClient = useQueryClient()
   const location = useLocation()
+  const confirmAction = useConfirmAction(location.key)
   const [searchParams, setSearchParams] = useSearchParams()
   const [stored, setStored] = useState(() => readWordFilters(userId))
   const [settled, setSettled] = useState(false)
@@ -514,9 +515,11 @@ export function WordsPage({
           }
           onCancel={() => setEditing(null)}
           onDirtyChange={setDraftDirtyState}
-          onEditDuplicate={(word) => startEditing({ kind: 'edit', word })}
-          onShowWord={(word) => {
-            setEditing(null)
+          onEditDuplicate={async (word) => {
+            if (await confirmDraftLeave(confirmAction)) startEditing({ kind: 'edit', word })
+          }}
+          onShowWord={async (word) => {
+            if (!(await confirmDraftLeave(confirmAction))) return
             setSearchParams((current) => {
               const next = new URLSearchParams(current)
               next.set('q', word.headword)
@@ -542,7 +545,7 @@ export function WordsPage({
           }}
           onDeleteWord={async (word) => {
             await api.deleteWord(word.id)
-            setEditing(null)
+            setEditing((current) => (current === editing ? null : current))
             invalidateWordQueries(word.id)
           }}
         />

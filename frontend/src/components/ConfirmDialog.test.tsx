@@ -39,6 +39,15 @@ it('renders an accessible danger confirmation and keeps keyboard focus inside un
   const confirm = within(modal).getByRole('button', { name: 'Удалить' })
   expect(cancel).toHaveFocus()
 
+  const shortcut = vi.fn()
+  window.addEventListener('keydown', shortcut)
+  try {
+    await user.keyboard('1')
+    expect(shortcut).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('keydown', shortcut)
+  }
+
   await user.tab()
   expect(confirm).toHaveFocus()
   await user.tab()

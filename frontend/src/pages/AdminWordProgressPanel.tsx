@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, errorMessage, type AdminUser } from '../api'
-import { confirmAction } from '../components/confirmDialogStore'
+import { useConfirmAction } from '../components/confirmDialogStore'
 import ui from '../components/ui.module.css'
 import { useAutoDismiss } from '../notices'
 import { AdminDraftGuard } from './AdminAccountSelection'
@@ -46,6 +46,7 @@ export function AdminWordProgressPanel({
   close: () => void
 }) {
   const scope = useAdminScope('admin-words')
+  const confirmAction = useConfirmAction(wordId)
   const queryClient = useQueryClient()
   const heading = useRef<HTMLHeadingElement>(null)
   const locked = useRef(false)

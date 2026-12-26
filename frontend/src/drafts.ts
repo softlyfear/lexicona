@@ -12,9 +12,9 @@ export function isDraftDirty() {
   return dirty
 }
 
-export async function confirmDraftLeave(): Promise<boolean> {
+export async function confirmDraftLeave(confirm = confirmAction): Promise<boolean> {
   if (!dirty) return true
-  return confirmAction({
+  return confirm({
     title: 'Несохранённые изменения',
     message: 'Несохранённые изменения будут потеряны. Продолжить?',
     confirmLabel: 'Продолжить',
