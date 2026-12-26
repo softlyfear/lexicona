@@ -1,4 +1,5 @@
 import random
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Annotated, Any, Literal, Self, cast
@@ -42,7 +43,7 @@ from lexicona.infrastructure.models import (
     WordTag,
     new_id,
 )
-from lexicona.interfaces.http.deps import CurrentAuth, Db
+from lexicona.interfaces.http.deps import CurrentAuth, Db, WriteAuth
 from lexicona.interfaces.http.preferences import public_preferences
 
 router = APIRouter(prefix="/training", tags=["training"])
@@ -305,6 +306,7 @@ TerminalOut = (
 
 
 ChoiceCandidate = Word | dictionary.ChoiceEntry
+ChoiceOptions = tuple[str, list[str], int]
 
 
 def _choice_key(value: str) -> str:
@@ -425,9 +427,20 @@ def _prompt_transcription(word: Word | None, mode: str, direction: str) -> str |
     return text or None
 
 
-def _build_item(
-    target: Word, pool: list[ChoiceCandidate], direction: str
-) -> tuple[str, list[str], int] | None:
+def _random_candidates(pool: list[ChoiceCandidate]) -> Iterator[ChoiceCandidate]:
+    # Lazy Fisher-Yates: replace each draw with the last remaining entry,
+    # storing only changed indices so a short prefix needs no copy of the pool.
+    swaps: dict[int, int] = {}
+    for remaining in range(len(pool), 0, -1):
+        index = _rng.randrange(remaining)
+        candidate = swaps.pop(index, index)
+        last = remaining - 1
+        if index != last:
+            swaps[index] = swaps.pop(last, last)
+        yield pool[candidate]
+
+
+def _build_item(target: Word, pool: list[ChoiceCandidate], direction: str) -> ChoiceOptions | None:
     """Return (prompt, options, correct index), or None if no unambiguous distractors exist."""
 
     answer, answer_key = _answer_side(target, direction)
@@ -435,13 +448,14 @@ def _build_item(
     prompt_key = _choice_key(normalize(prompt))
     seen = {answer_key}
     distractors: list[str] = []
-    for other in _rng.sample(pool, len(pool)):
+    target_meanings = _meanings(target)
+    for other in _random_candidates(pool):
         # Skip anything that could also be a right answer for the target.
         if isinstance(other, Word) and other.id == target.id:
             continue
         if _choice_key(other.normalized_headword) == _choice_key(target.normalized_headword):
             continue
-        if _meanings(other) & _meanings(target):
+        if _meanings(other) & target_meanings:
             continue
         # A single comma-separated gloss can look identical to several translations.
         if direction == "ru_en" and _answer_side(other, "en_ru")[1] == prompt_key:
@@ -463,8 +477,8 @@ def _build_item(
 
 async def _select_targets(
     body: SessionIn, auth: CurrentAuth, db: Db, rng: random.Random
-) -> tuple[list[Word], dict[str, WordProgress], list[ChoiceCandidate], str | None]:
-    builtin_pool = distractors.choice_candidates() if body.mode == "choice" else []
+) -> tuple[list[Word], dict[str, WordProgress], dict[str, ChoiceOptions], str | None]:
+    choices: dict[str, ChoiceOptions] = {}
     tag_ids = set(body.tag_ids)
     if tag_ids:
         owned = (
@@ -502,7 +516,7 @@ async def _select_targets(
         and not filtered
         and (tag_ids or body.progress_min is not None or body.progress_max is not None)
     ):
-        return [], {}, [*pool, *builtin_pool], "no_matching_words"
+        return [], {}, choices, "no_matching_words"
 
     schedules = {
         schedule.word_id: schedule
@@ -546,7 +560,7 @@ async def _select_targets(
         if body.shuffle:
             targets = _shuffle_selected(targets, body.size, rng, due_count=len(due_targets))
         if not targets:
-            return [], schedules, [*pool, *builtin_pool], "no_scheduled_words"
+            return [], schedules, choices, "no_scheduled_words"
 
     if body.mode == "matching":
         matching_targets: list[Word] = []
@@ -579,18 +593,20 @@ async def _select_targets(
             else:
                 break
         targets = matching_targets
-    else:
+    elif body.mode == "choice":
+        candidates: list[ChoiceCandidate] = [*pool, *distractors.choice_candidates()]
         eligible: list[Word] = []
         for target in targets:
             if body.size != "all" and len(eligible) == body.size:
                 break
-            if (
-                body.mode != "choice"
-                or _build_item(target, [*pool, *builtin_pool], body.direction) is not None
-            ):
+            built = _build_item(target, candidates, body.direction)
+            if built is not None:
+                choices[target.id] = built
                 eligible.append(target)
         targets = eligible
-    return targets, schedules, [*pool, *builtin_pool], None if targets else "not_enough_words"
+    elif body.size != "all":
+        targets = targets[: body.size]
+    return targets, schedules, choices, None if targets else "not_enough_words"
 
 
 @router.post("/sessions/preview")
@@ -603,9 +619,9 @@ async def preview_session(body: SessionIn, auth: CurrentAuth, db: Db) -> Preview
 
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
-async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionOut:
+async def create_session(body: SessionIn, auth: WriteAuth, db: Db) -> SessionOut:
     rng = random.Random(int(body.selection_seed, 16)) if body.selection_seed is not None else _rng  # noqa: S311
-    targets, schedules, pool, reason = await _select_targets(body, auth, db, rng)
+    targets, schedules, choices, reason = await _select_targets(body, auth, db, rng)
     if reason is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, reason)
     for schedule in schedules.values():
@@ -647,14 +663,7 @@ async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionO
         )
         forms_word = rng.choice(forms_candidates) if forms_candidates else None
         for target in targets:
-            if body.size != "all" and len(session.items) == body.size:
-                break
-            if body.mode == "choice":
-                built = _build_item(target, pool, body.direction)
-                if built is None:
-                    continue
-                prompt, options, correct = built
-            else:
+            if body.mode == "input":
                 session.items.append(
                     _input_item(
                         target,
@@ -665,6 +674,7 @@ async def create_session(body: SessionIn, auth: CurrentAuth, db: Db) -> SessionO
                     )
                 )
                 continue
+            prompt, options, correct = choices[target.id]
             session.items.append(
                 TrainingItem(
                     word_id=target.id,

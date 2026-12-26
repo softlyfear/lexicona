@@ -1160,7 +1160,7 @@ export function Run({
   useEffect(() => {
     if (paused || done || session.mode !== 'choice') return
     function onKey(event: KeyboardEvent) {
-      if (finishing || editingId) return
+      if (finishing || editingId || event.repeat) return
       if (
         event.target instanceof HTMLElement &&
         (event.target.closest('input, textarea, select, [contenteditable]') ||

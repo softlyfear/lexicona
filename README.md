@@ -357,7 +357,7 @@ ls -ld backend/data
 Владелец каталога должен совпадать с `LEXICONA_UID`/`LEXICONA_GID`. Если каталог уже создан от `root`, исправьте владельца от своего пользователя (`sudo chown "$(id -u):$(id -g)" backend/data`).
 
 ```sh
-docker compose --profile lexicona up -d --build
+docker compose --profile lexicona up -d --build --wait
 docker compose run --rm lexicona-admin create-user example_user
 ```
 

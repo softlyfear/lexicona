@@ -50,9 +50,11 @@ const TRAINING_OPTIONS: { value: WordTrainingFilter; label: string }[] = [
 
 export function WordsPage({
   userId,
+  paused = false,
   reviewModeEnabled = false,
 }: {
   userId: string
+  paused?: boolean
   reviewModeEnabled?: boolean
 }) {
   const queryClient = useQueryClient()
@@ -485,7 +487,7 @@ export function WordsPage({
   if (reviewWords) {
     return (
       <section ref={pageRef}>
-        <WordReview words={reviewWords} onExit={() => setReviewWords(null)} />
+        <WordReview words={reviewWords} paused={paused} onExit={() => setReviewWords(null)} />
       </section>
     )
   }

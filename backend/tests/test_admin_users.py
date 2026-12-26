@@ -3,13 +3,14 @@ from argparse import Namespace
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from pydantic import SecretStr
 from sqlalchemy import delete, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.cli import _run
 from lexicona.infrastructure import translation
@@ -406,6 +407,50 @@ async def test_login_rechecks_block_after_password_verification(
         assert await db.scalar(select(AuthSession.id).where(AuthSession.user_id == user_id)) is None
 
 
+async def test_block_reports_writer_contention_without_revoking_session(
+    app: FastAPI, admin: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
+    execute = AsyncSession.execute
+
+    async def short_timeout(db: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(statement) == "BEGIN IMMEDIATE":
+            await execute(db, text("PRAGMA busy_timeout=1"))
+        return await execute(db, statement, *args, **kwargs)
+
+    async with app.state.db.sessions() as writer:
+        await writer.execute(text("BEGIN IMMEDIATE"))
+        monkeypatch.setattr(AsyncSession, "execute", short_timeout)
+        response = await admin.patch(f"{PATH}/{user_id}", json={"is_blocked": True})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "database_busy"}
+    assert response.headers["cache-control"] == "no-store"
+    assert (await alice.get("/api/auth/me")).status_code == 200
+
+
+async def test_settings_write_rechecks_session_after_block(
+    admin: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = (await alice.get("/api/auth/me")).json()["user"]
+    path = f"{PATH}/{member['id']}"
+    before = (await admin.get(f"{path}/preferences")).json()
+
+    async def block_before_write() -> None:
+        assert (await admin.patch(path, json={"is_blocked": True})).status_code == 200
+
+    monkeypatch.setattr(auth_router, "preference_write_gate", block_before_write)
+    response = await alice.put(
+        "/api/auth/settings", json={"word_review_mode": True, "difficulty": "hard"}
+    )
+    assert response.status_code == 401
+    assert response.json() == {"detail": "not_authenticated"}
+    assert response.headers["cache-control"] == "no-store"
+    assert (await admin.get(f"{path}/preferences")).json() == before
+    accounts = (await admin.get(PATH)).json()
+    account = next(row for row in accounts if row["id"] == member["id"])
+    assert account["difficulty"] == member["difficulty"]
+
+
 async def test_block_rolls_back_if_session_revocation_fails(
     app: FastAPI, admin: Client, alice: Client
 ) -> None:
@@ -419,8 +464,10 @@ async def test_block_rolls_back_if_session_revocation_fails(
         )
         await db.commit()
 
-    with pytest.raises(IntegrityError, match="revocation failure"):
-        await admin.patch(f"{PATH}/{user_id}", json={"is_blocked": True})
+    response = await admin.patch(f"{PATH}/{user_id}", json={"is_blocked": True})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "admin_account_database_error"}
+    assert response.headers["cache-control"] == "no-store"
     assert (await alice.get("/api/auth/me")).status_code == 200
     async with app.state.db.sessions() as db:
         assert await db.scalar(select(User.is_blocked).where(User.id == user_id)) is False

@@ -22,7 +22,14 @@ from lexicona.infrastructure.security import (
     verify_password_limited,
 )
 from lexicona.interfaces.http.account_inputs import ChangePasswordIn
-from lexicona.interfaces.http.deps import SESSION_COOKIE, AppSettings, CurrentAuth, Db, Vault
+from lexicona.interfaces.http.deps import (
+    SESSION_COOKIE,
+    AppSettings,
+    CurrentAuth,
+    Db,
+    Vault,
+    current_auth,
+)
 from lexicona.interfaces.http.preauth import (
     check_origin,
     clear_token,
@@ -300,7 +307,7 @@ async def me(auth: CurrentAuth, db: Db) -> SessionOut:
 
 
 @router.put("/settings")
-async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOut:
+async def update_settings(body: SettingsIn, request: Request, auth: CurrentAuth, db: Db) -> UserOut:
     fields = body.model_fields_set
     preference_write = bool(fields & PREFERENCE_FIELDS)
     tag_ids = body.training.tag_ids if body.training is not None else []
@@ -326,11 +333,11 @@ async def update_settings(body: SettingsIn, auth: CurrentAuth, db: Db) -> UserOu
             values["preferences_revision"] = revision + 1
             conditions.append(User.preferences_revision == revision)
         try:
-            if tag_ids:
-                # Serialize the reference check and save with tag deletion.
-                await db.execute(text("BEGIN IMMEDIATE"))
-                if not await owns_tags(db, user_id, tag_ids):
-                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
+            # Serialize each attempt with session revocation and tag deletion.
+            await db.execute(text("BEGIN IMMEDIATE"))
+            await current_auth(request, db)
+            if tag_ids and not await owns_tags(db, user_id, tag_ids):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "tag_not_found")
             result = await db.execute(update(User).where(*conditions).values(**values))
         except OperationalError:
             await db.rollback()

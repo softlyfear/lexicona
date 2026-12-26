@@ -15,5 +15,5 @@ backend/data
 .opencode
 opencode.jsonc
 .agents
-.env
-.env.*
+**/.env
+**/.env.*

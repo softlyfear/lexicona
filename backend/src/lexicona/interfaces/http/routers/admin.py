@@ -177,22 +177,16 @@ async def set_blocked(
     user_id: str, body: BlockIn, request: Request, settings: AppSettings, db: Db
 ) -> AccountOut:
     check_origin(request, settings)
-    # Discard the authorization read before taking the write lock. Recheck while
-    # holding it so revocation or role changes cannot slip in before the write.
-    await db.rollback()
-    await db.execute(text("BEGIN IMMEDIATE"))
-    await require_admin(await current_auth(request, db))
+    async with _account_write(request, db):
+        account = await _account(db, user_id)
+        if account.is_admin:
+            raise HTTPException(status.HTTP_409_CONFLICT, "admin_protected")
 
-    account = await _account(db, user_id)
-    if account.is_admin:
-        raise HTTPException(status.HTTP_409_CONFLICT, "admin_protected")
-
-    await db.execute(update(User).where(User.id == user_id).values(is_blocked=body.is_blocked))
-    if body.is_blocked:
-        await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
-    await db.commit()
-    account.is_blocked = body.is_blocked
-    return account
+        await db.execute(update(User).where(User.id == user_id).values(is_blocked=body.is_blocked))
+        if body.is_blocked:
+            await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+        account.is_blocked = body.is_blocked
+        return account
 
 
 @router.patch("/{user_id}/profile", dependencies=[Depends(require_admin)])

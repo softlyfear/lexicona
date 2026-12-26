@@ -12,11 +12,12 @@ import { discardOfflineForSignOut, recordOfflineAnswer, syncOffline } from './of
 let stored: OfflineRecord
 let bobRecord: OfflineRecord | undefined
 let optIn: string | null
+let discarded: boolean
 const optionListeners = new Set<() => void>()
 
 vi.mock('./offlineStorage', () => ({
   offlineSignedOut: () => false,
-  offlineDiscardRequested: () => false,
+  offlineDiscardRequested: () => discarded,
   offlineOptIn: () => optIn,
   listenOfflineOptIn: (_ownerId: string, listener: () => void) => {
     optionListeners.add(listener)
@@ -85,6 +86,7 @@ describe('offline exercise size', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2027-06-01T12:00:00Z'))
     optIn = 'initial-opt-in'
+    discarded = false
     bobRecord = undefined
     stored = {
       ownerId: 'alice',
@@ -146,6 +148,39 @@ describe('offline exercise size', () => {
     } finally {
       vi.mocked(updateOffline).mockImplementation(original!)
     }
+  })
+
+  it('retires discarded tracks on the next owner sync without retaining study data', async () => {
+    bobRecord = {
+      ...stored,
+      ownerId: 'bob',
+      key: 'bob-key',
+      pack: { ...pack('bob-pack', 10), owner_id: 'bob' },
+      attempts: [{ itemId: 'item-1', text: 'бумага', result: 'pending' }],
+      retirements: [{ key: 'previous-key', version: 2 }],
+    }
+    const retire = vi.spyOn(api, 'retireOfflinePack').mockResolvedValue(undefined)
+    const answer = vi.spyOn(api, 'answerText')
+    const result = await discardOfflineForSignOut(
+      'bob',
+      () => true,
+      () => true,
+    )
+    expect(result).toBe('removed')
+    expect(bobRecord?.pack).toBeNull()
+    expect(bobRecord?.attempts).toEqual([])
+    expect(bobRecord?.report).toBeNull()
+    expect(retire).not.toHaveBeenCalled()
+    discarded = true
+    optIn = null
+    await syncOffline('bob', 10, () => true, vi.fn())
+    expect(retire.mock.calls).toEqual([
+      ['previous-key', 2],
+      ['bob-key', 3],
+    ])
+    expect(answer).not.toHaveBeenCalled()
+    expect(bobRecord?.retirements).toEqual([])
+    expect(stored.pack?.id).toBe('current-pack')
   })
 
   it('does not discard a newly queued response covered only by the same pending count', async () => {

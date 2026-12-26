@@ -146,6 +146,8 @@ class WordIn(BaseModel):
     @classmethod
     def valid_tags(cls, value: list[str]) -> list[str]:
         names = [tag_name(name) for name in value]
+        for name in names:
+            name.encode("utf-8")
         if any(not name or len(name) > 80 for name in names):
             raise ValueError("tag names must contain 1..80 characters")
         if len({tag_key(name) for name in names}) != len(names):
@@ -327,11 +329,11 @@ async def list_words(
     elif training == "active":
         query = query.where(Word.is_excluded.is_(False), Word.is_learned.is_(False))
     if needle := normalize(q):
-        pattern = "%" + needle.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        # Both sides are already normalized. SQLite LIKE truncates at embedded NULs.
         query = query.where(
             or_(
-                Word.normalized_headword.like(pattern, escape="\\"),
-                Word.translations.any(WordTranslation.normalized_text.like(pattern, escape="\\")),
+                func.instr(Word.normalized_headword, needle) > 0,
+                Word.translations.any(func.instr(WordTranslation.normalized_text, needle) > 0),
             )
         )
     ordering: dict[WordSort, ColumnElement[Any]] = {

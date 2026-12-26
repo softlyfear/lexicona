@@ -155,6 +155,7 @@ export function useOfflinePractice(
       )
         return
       running = true
+      let progressChanged = false
       const allowed = () =>
         active &&
         ownerId !== undefined &&
@@ -186,8 +187,8 @@ export function useOfflinePractice(
         if (!ownerId) {
           // Keep the offline page mounted while rechecking the session.
           setStatus('offline')
-          const result = await refetch()
-          if (active && navigator.onLine && result.isSuccess) setStatus('ready')
+          // The authenticated effect switches back after replay succeeds.
+          await refetch()
           return
         }
         const user = await verifyOfflineSession(revision, ownerId)
@@ -198,26 +199,40 @@ export function useOfflinePractice(
         }
         const size = user.preferences?.training?.size ?? DEFAULT_TRAINING.size
         setDesired({ ownerId, revision, size })
-        setStatus('ready')
-        if (wasDisconnected) {
-          wasDisconnected = false
-          refreshServerVoices()
-        }
         await syncOffline(
           ownerId,
           size,
           allowed,
           () => {
-            void queryClient.invalidateQueries({ queryKey: ['words'] })
-            void queryClient.invalidateQueries({ queryKey: ['statistics'] })
+            progressChanged = true
           },
           shellReady,
         )
+        // A successful session check alone must not unmount a draft during replay.
+        if (!allowed()) return
+        if (!navigator.onLine) {
+          disconnected()
+          return
+        }
+        setStatus('ready')
+        if (wasDisconnected) {
+          wasDisconnected = false
+          refreshServerVoices()
+        }
       } catch (error) {
         if (error instanceof ApiError && error.status === 401 && allowed()) revokeLocalSession()
         else if (active && networkUnavailable(error)) disconnected()
         else if (active) setStatus('problem')
       } finally {
+        // Discard even first loads started before replay, then refresh once
+        // per batch, including when a later answer failed.
+        if (progressChanged && allowed()) {
+          const keys = [['words'], ['statistics'], ['training', 'preview']]
+          await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })))
+          if (allowed()) {
+            for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey })
+          }
+        }
         running = false
         if (refreshAgain) {
           refreshAgain = false

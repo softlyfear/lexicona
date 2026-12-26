@@ -31,7 +31,15 @@ function snapshot(word: Word): WordReviewSnapshot {
   }
 }
 
-export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: () => void }) {
+export function WordReview({
+  words,
+  paused,
+  onExit,
+}: {
+  words: readonly Word[]
+  paused: boolean
+  onExit: () => void
+}) {
   const queryClient = useQueryClient()
   const [queue, setQueue] = useState(words)
   const [steps, setSteps] = useState<Step[]>([])
@@ -158,6 +166,10 @@ export function WordReview({ words, onExit }: { words: readonly Word[]; onExit: 
   }
 
   useEffect(() => {
+    if (paused) {
+      swipe.current = null
+      return
+    }
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey)
         return

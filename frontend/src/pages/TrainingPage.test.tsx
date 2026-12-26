@@ -232,6 +232,10 @@ describe('TrainingPage', () => {
     await user.keyboard('6')
     expect(api.answer).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole('button', { name: 'Далее' }))
+    await act(async () => {
+      fireEvent.keyDown(window, { key: '5', repeat: true })
+    })
+    expect(api.answer).toHaveBeenCalledTimes(1)
     await user.keyboard('6')
     expect(api.answer).toHaveBeenLastCalledWith('i2', 5)
     expect(api.answer).toHaveBeenCalledTimes(2)

@@ -46,6 +46,17 @@ def test_fully_hinted_answer_earns_nothing() -> None:
     assert with_letter_hint(0, True, True) == 0
 
 
+def test_hints_advance_through_decomposed_letters() -> None:
+    answer = "и\u0306огурт"
+    text = ""
+    for index, letter in enumerate("йогурт", 1):
+        previous = text
+        text, complete = hinted_text(text, [answer])
+        assert text == previous + letter
+        assert complete == (index == len("йогурт"))
+    assert hinted_steps(answer) == len("йогурт")
+
+
 def test_hinted_steps_follow_the_visible_reveal() -> None:
     assert hinted_steps("кот") == 3
     assert hinted_steps("домашний кот") == 11

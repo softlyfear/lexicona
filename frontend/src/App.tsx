@@ -43,6 +43,7 @@ function AppContent() {
 
   const offlinePage = offline.offline && !requiresExplicitLogin() && session.data !== null && (
     <OfflinePage
+      key="offline"
       record={offline.readyPack}
       loading={offline.loadingPack}
       message={offline.message}
@@ -52,7 +53,14 @@ function AppContent() {
     />
   )
   const adminUnavailable = !online || Boolean(offlinePage) || offline.connectionLost
-  if (!session.data && offlinePage) return offlinePage
+  // Keep the keyed exercise mounted when a cold start recovers its session
+  // but replay is still offline.
+  if (!session.data && offlinePage)
+    return (
+      <AiTranslationAccess.Provider value={{ enabled: false }}>
+        {offlinePage}
+      </AiTranslationAccess.Provider>
+    )
   if (session.isPending)
     return (
       <main style={{ padding: '1rem' }}>
@@ -101,6 +109,7 @@ function AppContent() {
                 element={
                   <WordsPage
                     userId={user.id}
+                    paused={Boolean(offlinePage)}
                     reviewModeEnabled={user.preferences?.word_review_mode === true}
                   />
                 }

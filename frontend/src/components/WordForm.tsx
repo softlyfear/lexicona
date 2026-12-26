@@ -26,7 +26,7 @@ import {
 import { forgetSession, getSessionRevision } from '../session'
 import { useAutoDismiss } from '../notices'
 import { useSpeech } from '../speech'
-import { verbFormsKey, verbFormsSpeech } from '../wordEdit'
+import { meaningKey, verbFormsKey, verbFormsSpeech } from '../wordEdit'
 import { normalizeTagName, normalizedAnswer, parseTranslations, tagKey } from '../words'
 import css from '../pages/pages.module.css'
 import { useConfirmAction } from './confirmDialogStore'
@@ -37,9 +37,6 @@ import formCss from './WordForm.module.css'
 const sourceId = 'freedict-wikdict-eng-rus-2025.11.23' as const
 const duplicateResetProgress = 50
 
-function meaningKey(headword: string, translations: string[]): string {
-  return `${normalizedAnswer(headword)}\u0000${translations.map(normalizedAnswer).sort().join('\u0000')}`
-}
 const partsOfSpeech: Record<string, string> = {
   n: 'существительное',
   noun: 'существительное',
@@ -648,8 +645,10 @@ function WordFields({
           machineTranslation?.transcription?.trim() || machineTranscription?.trim() || ''
         if (preferred) {
           applyTranscription(preferred.value, preferred.entryId)
+          if (preferred.value !== transcription || savedDialect) onDirtyChange?.(true)
         } else if (generated) {
           applyTranscription(generated, defaultDialect)
+          if (generated !== transcription || savedDialect !== defaultDialect) onDirtyChange?.(true)
         }
       }
       setLookupState('idle')
@@ -696,6 +695,7 @@ function WordFields({
           : await api.generateTranscription(headword.trim(), 'UK')
       if (!isCurrent()) return
       applyTranscription(result.transcription, defaultDialect)
+      onDirtyChange?.(true)
       setTranscriptionState('ready')
     } catch (error) {
       if (!isCurrent()) return
@@ -713,6 +713,7 @@ function WordFields({
 
   async function selectSpelling(value: string) {
     changeHeadword(value)
+    onDirtyChange?.(true)
     await findSuggestions(value)
   }
 
@@ -830,6 +831,7 @@ function WordFields({
       exampleRuRef.current = nextRu
       setExampleEn(nextEn)
       setExampleRu(nextRu)
+      onDirtyChange?.(true)
       setExampleGenerated(true)
       setExampleState('idle')
     } catch (error) {
@@ -865,6 +867,7 @@ function WordFields({
         ? `${latest}${latest && !latest.endsWith('\n') ? '\n' : ''}${value}`
         : [...current, value].join('\n'),
     )
+    onDirtyChange?.(true)
     setChoiceError(null)
     if (entryId !== null) {
       setRefs((current) =>

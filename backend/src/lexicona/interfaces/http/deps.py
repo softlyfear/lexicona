@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lexicona.config import Settings
@@ -67,3 +68,22 @@ async def current_auth(request: Request, db: Db) -> Auth:
 
 
 CurrentAuth = Annotated[Auth, Depends(current_auth)]
+
+
+async def lock_write(db: AsyncSession) -> None:
+    try:
+        await db.execute(text("BEGIN IMMEDIATE"))
+    except OperationalError:
+        await db.rollback()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database_busy") from None
+
+
+async def write_auth(request: Request, db: Db, _initial: CurrentAuth) -> Auth:
+    # Reject unauthenticated requests before waiting for SQLite, then recheck
+    # the live session under the same lock as the reads and writes it authorizes.
+    await db.rollback()
+    await lock_write(db)
+    return await current_auth(request, db)
+
+
+WriteAuth = Annotated[Auth, Depends(write_auth)]

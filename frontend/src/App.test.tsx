@@ -131,6 +131,52 @@ const alice: Session = {
   csrf_token: 'alice-csrf',
 }
 
+it('suspends dictionary review shortcuts while offline practice covers the page', async () => {
+  const session = {
+    ...alice,
+    user: { ...alice.user, preferences: { word_review_mode: true } },
+  }
+  vi.spyOn(api, 'me').mockResolvedValue(session)
+  vi.spyOn(api, 'listTags').mockResolvedValue([])
+  vi.spyOn(api, 'listSpeechVoices').mockResolvedValue({ voices: [], available: false })
+  vi.spyOn(offlineSync, 'syncOffline').mockResolvedValue(undefined)
+  const word = {
+    id: 'cat',
+    headword: 'cat',
+    translations: ['кот'],
+    progress: 0,
+    tags: [],
+    edit_revision: 1,
+    is_learned: false,
+    is_excluded: false,
+    transcription: null,
+    example_en: null,
+    example_ru: null,
+    note: null,
+    created_at: '',
+    updated_at: '',
+  }
+  vi.spyOn(api, 'listWords').mockResolvedValue([word])
+  const learn = vi.spyOn(api, 'setWordLearned').mockResolvedValue({ ...word, is_learned: true })
+  rememberSession(session)
+  mountApp()
+  const review = screen.getByRole('button', { name: 'Режим разбора' })
+  await waitFor(() => expect(review).toBeEnabled())
+  fireEvent.click(review)
+  const card = await screen.findByRole('article', { name: 'Слово «cat»' })
+  online = false
+  fireEvent(window, new Event('offline'))
+  expect(await screen.findByRole('heading', { name: 'Lexicona · Офлайн' })).toBeVisible()
+  expect(card).not.toBeVisible()
+  fireEvent.keyDown(window, { key: '1' })
+  expect(learn).not.toHaveBeenCalled()
+  online = true
+  fireEvent(window, new Event('online'))
+  await waitFor(() => expect(card).toBeVisible())
+  fireEvent.keyDown(window, { key: '1' })
+  await waitFor(() => expect(learn).toHaveBeenCalledOnce())
+})
+
 it('keeps the admin list suspended during the offline screen and its reconnect verification', async () => {
   const admin = { ...alice, user: { ...alice.user, is_admin: true } }
   online = false

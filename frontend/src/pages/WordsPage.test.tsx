@@ -1494,7 +1494,7 @@ describe('сортировка словаря', () => {
     expect(screen.getByLabelText('Переводы — по одному в строке')).toHaveValue('переводы')
     await user.click(screen.getByRole('button', { name: 'Показать в словаре' }))
     await acceptDialog('Продолжить')
-    expect(screen.getByRole('heading', { name: 'Словарь' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Словарь' })).toBeVisible()
     expect(screen.getByRole('searchbox', { name: 'Поиск' })).toHaveValue('cat')
     expect(screen.getByRole('combobox', { name: 'Обучение' })).toHaveValue('all')
     expect(params().get('q')).toBe('cat')

@@ -2,7 +2,7 @@ import asyncio
 from datetime import datetime
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +10,8 @@ from lexicona.application import words as word_application
 from lexicona.application.tags import TagOut, tags_for_words
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import AuthSession, Word, WordProgress, WordTranslation
-from lexicona.interfaces.http.routers import words as words_router
+from lexicona.interfaces.http import deps
+from lexicona.interfaces.http.deps import Auth, Db, current_auth
 from tests.conftest import Client, add_word
 
 
@@ -83,6 +84,24 @@ async def test_word_revision_and_tags_share_a_snapshot(
     snapshot = result.json() if detail else result.json()[0]
     assert snapshot["edit_revision"] == word["edit_revision"]
     assert snapshot["tags"] == word["tags"]
+
+
+async def test_unpaired_surrogate_in_word_tag_is_invalid(alice: Client) -> None:
+    response = await alice.post(
+        "/api/words",
+        content=b'{"headword":"cat","translations":["chat"],"tags":["\\ud800"]}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert (await alice.get("/api/words")).json() == []
+
+
+async def test_literal_search_includes_text_after_nul(alice: Client) -> None:
+    match = await add_word(alice, "one\0two", "один\0два")
+    await add_word(alice, "one\0three", "один\0три")
+    for query in ("two", "one\0two", "два", "один\0два"):
+        response = await alice.get("/api/words", params={"q": query})
+        assert [row["id"] for row in response.json()] == [match["id"]]
 
 
 async def test_validation(alice: Client) -> None:
@@ -177,12 +196,41 @@ async def test_word_edit_precondition_accepts_progress_only_updates_and_rejects_
         assert row is not None and row.content_version == 1
 
 
+@pytest.mark.parametrize("operation", ["create", "delete", "learned", "training", "reviewed"])
+async def test_word_write_rechecks_session_after_logout(
+    app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    word = await add_word(alice, "cat", "кот")
+    path = f"/api/words/{word['id']}"
+
+    async def logout_after_initial_check(request: Request, db: Db) -> Auth:
+        auth = await current_auth(request, db)
+        async with app.state.db.sessions() as other:
+            await other.execute(delete(AuthSession).where(AuthSession.id == auth.session.id))
+            await other.commit()
+        return auth
+
+    monkeypatch.setitem(app.dependency_overrides, current_auth, logout_after_initial_check)
+    if operation == "create":
+        response = await alice.post("/api/words", json={"headword": "dog", "translations": ["пёс"]})
+    elif operation == "delete":
+        response = await alice.delete(path)
+    else:
+        field = "is_excluded" if operation == "training" else f"is_{operation}"
+        response = await alice.patch(f"{path}/{operation}", json={field: True})
+    assert response.status_code == 401
+    async with app.state.db.sessions() as db:
+        saved = (await db.scalars(select(Word))).one()
+        assert saved.id == word["id"]
+        assert not (saved.is_learned or saved.is_excluded or saved.is_reviewed)
+
+
 async def test_personal_edit_rechecks_live_session_under_lock(
     app: FastAPI, alice: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     word = await add_word(alice, "cat", "кот")
     owner_id = (await alice.get("/api/auth/me")).json()["user"]["id"]
-    original_lock = words_router.lock_write
+    original_lock = deps.lock_write
 
     async def lock_after_logout(db: AsyncSession) -> None:
         async with app.state.db.sessions() as other:
@@ -190,7 +238,7 @@ async def test_personal_edit_rechecks_live_session_under_lock(
             await other.commit()
         await original_lock(db)
 
-    monkeypatch.setattr(words_router, "lock_write", lock_after_logout)
+    monkeypatch.setattr(deps, "lock_write", lock_after_logout)
     result = await alice.put(
         f"/api/words/{word['id']}",
         headers={"If-Match": f'"{word["id"]}:{word["edit_revision"]}"'},
@@ -719,8 +767,6 @@ async def test_write_lock_timeout_returns_service_unavailable() -> None:
     from fastapi import HTTPException
     from sqlalchemy.exc import OperationalError
 
-    from lexicona.interfaces.http.routers.words import lock_write
-
     class LockedSession:
         async def execute(self, _statement: object) -> None:
             raise OperationalError("BEGIN IMMEDIATE", {}, Exception("database is locked"))
@@ -729,6 +775,6 @@ async def test_write_lock_timeout_returns_service_unavailable() -> None:
             return None
 
     with pytest.raises(HTTPException) as error:
-        await lock_write(LockedSession())  # type: ignore[arg-type]
+        await deps.lock_write(LockedSession())  # type: ignore[arg-type]
     assert error.value.status_code == 503
     assert error.value.detail == "database_busy"

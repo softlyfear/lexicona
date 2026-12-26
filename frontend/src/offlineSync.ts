@@ -70,7 +70,10 @@ export async function discardOfflineForSignOut(
       )
         return
       removed = true
-      return null
+      // Sign-out can happen offline. Keep only the identifiers needed to mark
+      // discarded tracks as replaced when this owner next synchronizes.
+      const pending = latest && retirements(latest)
+      return pending?.length ? emptyRecord(ownerId, pending) : null
     }, ownerId)
   } catch {
     // A failed delete must not mark the record discarded: the next sync would
@@ -110,6 +113,19 @@ function newKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('')
+}
+
+function emptyRecord(ownerId: string, pending?: OfflineRetirement[]): OfflineRecord {
+  return {
+    ownerId,
+    key: newKey(),
+    nextKey: null,
+    pack: null,
+    preparedAt: 0,
+    attempts: [],
+    report: null,
+    retirements: pending,
+  }
 }
 
 function retirements(record: OfflineRecord): OfflineRetirement[] | undefined {
@@ -243,16 +259,9 @@ export async function syncOffline(
     discarded = offlineDiscardRequested(ownerId)
     if (!discarded && record?.ownerId === ownerId) return
     if (record && record.ownerId !== ownerId) return
-    if (!canPrepare()) return discarded && record?.ownerId === ownerId ? null : undefined
-    return {
-      ownerId,
-      key: newKey(),
-      nextKey: null,
-      pack: null,
-      preparedAt: 0,
-      attempts: [],
-      report: null,
-    }
+    const pending = record && retirements(record)
+    if (!canPrepare() && !pending?.length) return discarded && record ? null : undefined
+    return emptyRecord(ownerId, pending)
   }, ownerId)
   if (discarded && current()) clearOfflineDiscard(ownerId)
 

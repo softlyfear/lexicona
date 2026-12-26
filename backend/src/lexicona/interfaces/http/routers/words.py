@@ -2,7 +2,7 @@ import sqlite3
 from typing import Annotated, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -27,6 +27,7 @@ from lexicona.interfaces.http.deps import (
     Auth,
     CurrentAuth,
     Db,
+    WriteAuth,
     current_auth,
     require_csrf,
 )
@@ -34,16 +35,6 @@ from lexicona.interfaces.http.preauth import check_origin
 from lexicona.interfaces.http.word_errors import word_errors
 
 router = APIRouter(prefix="/words", tags=["words"])
-
-
-async def lock_write(db: AsyncSession) -> None:
-    # A deferred read lets two creates both miss the row. The reserved lock makes
-    # the second wait until the first commit, then see that row.
-    try:
-        await db.execute(text("BEGIN IMMEDIATE"))
-    except OperationalError:
-        await db.rollback()
-        raise HTTPException(503, "database_busy") from None
 
 
 @router.get("")
@@ -73,8 +64,7 @@ async def list_words(
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_word(body: WordIn, auth: CurrentAuth, db: Db) -> WordOut:
-    await lock_write(db)
+async def create_word(body: WordIn, auth: WriteAuth, db: Db) -> WordOut:
     with word_errors():
         word = await words.create_word(db, auth.user.id, body)
         result = await words.word_out(db, auth.user.id, word)
@@ -183,7 +173,6 @@ def _review_is_replay(
 
 async def _set_review_state(
     db: AsyncSession,
-    request: Request,
     auth: Auth,
     word_id: str,
     body: ReviewStateIn,
@@ -193,11 +182,6 @@ async def _set_review_state(
 ) -> WordOut:
     expected = body.expected
     token = body.review_token
-    if expected is not None:
-        # Check and apply the decision under one writer lock with live authentication.
-        await db.rollback()
-        await lock_write(db)
-        auth = await current_auth(request, db)
     owner_id = auth.user.id
     with word_errors():
         if expected is not None:
@@ -228,9 +212,9 @@ class TrainingStateIn(ReviewStateIn):
 
 @router.patch("/{word_id}/training")
 async def set_training_state(
-    word_id: str, body: TrainingStateIn, request: Request, auth: CurrentAuth, db: Db
+    word_id: str, body: TrainingStateIn, auth: WriteAuth, db: Db
 ) -> WordOut:
-    return await _set_review_state(db, request, auth, word_id, body, is_excluded=body.is_excluded)
+    return await _set_review_state(db, auth, word_id, body, is_excluded=body.is_excluded)
 
 
 class LearnedStateIn(ReviewStateIn):
@@ -238,10 +222,8 @@ class LearnedStateIn(ReviewStateIn):
 
 
 @router.patch("/{word_id}/learned")
-async def set_learned_state(
-    word_id: str, body: LearnedStateIn, request: Request, auth: CurrentAuth, db: Db
-) -> WordOut:
-    return await _set_review_state(db, request, auth, word_id, body, is_learned=body.is_learned)
+async def set_learned_state(word_id: str, body: LearnedStateIn, auth: WriteAuth, db: Db) -> WordOut:
+    return await _set_review_state(db, auth, word_id, body, is_learned=body.is_learned)
 
 
 class ReviewedStateIn(ReviewStateIn):
@@ -250,9 +232,9 @@ class ReviewedStateIn(ReviewStateIn):
 
 @router.patch("/{word_id}/reviewed")
 async def set_reviewed_state(
-    word_id: str, body: ReviewedStateIn, request: Request, auth: CurrentAuth, db: Db
+    word_id: str, body: ReviewedStateIn, auth: WriteAuth, db: Db
 ) -> WordOut:
-    return await _set_review_state(db, request, auth, word_id, body)
+    return await _set_review_state(db, auth, word_id, body)
 
 
 class WordProgressIn(BaseModel):
@@ -260,17 +242,14 @@ class WordProgressIn(BaseModel):
     progress: Annotated[int, Field(ge=MIN_PROGRESS, le=MAX_PROGRESS)]
 
 
-@router.put("/{word_id}", dependencies=[Depends(current_auth)])
+@router.put("/{word_id}")
 async def update_word(
     word_id: str,
     body: WordIn,
-    request: Request,
+    auth: WriteAuth,
     db: Db,
     if_match: Annotated[list[str] | None, Header(alias="If-Match")] = None,
 ) -> WordOut:
-    await db.rollback()
-    await lock_write(db)
-    auth = await current_auth(request, db)
     with word_errors():
         word = await words.owned_word(db, auth.user.id, word_id)
         if if_match is not None and (
@@ -285,11 +264,8 @@ async def update_word(
 
 @router.post("/{word_id}/reset-progress")
 async def reset_word_progress(
-    word_id: str, body: WordProgressIn, request: Request, db: Db
+    word_id: str, body: WordProgressIn, auth: WriteAuth, db: Db
 ) -> WordOut:
-    await db.rollback()
-    await lock_write(db)
-    auth = await current_auth(request, db)
     with word_errors():
         word = await words.owned_word(db, auth.user.id, word_id)
         words.reset_word_progress_to(
@@ -301,7 +277,7 @@ async def reset_word_progress(
 
 
 @router.delete("/{word_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_word(word_id: str, auth: CurrentAuth, db: Db) -> None:
+async def delete_word(word_id: str, auth: WriteAuth, db: Db) -> None:
     with word_errors():
         await words.delete_word(db, await words.owned_word(db, auth.user.id, word_id))
     await db.commit()

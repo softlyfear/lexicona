@@ -47,7 +47,7 @@ def normalize_answer(text: str) -> str:
 def hinted_text(current: str, answers: list[str]) -> tuple[str, bool]:
     """Return one more correct character and whether that text is a full answer.
 
-    The result is a prefix of one expected answer. A wrong tail is replaced by
+    The result is an NFC prefix of one expected answer. A wrong tail is replaced by
     that prefix. An already accepted answer is returned unchanged. Equal prefixes
     stay with the earlier answer, which is the primary translation.
     """
@@ -56,6 +56,9 @@ def hinted_text(current: str, answers: list[str]) -> tuple[str, bool]:
     folded = normalize_answer(current)
     if folded and folded in {normalize_answer(answer) for answer in answers}:
         return current, True
+    # Match and slice in the same representation: a combining mark can
+    # otherwise turn a previously revealed prefix into a different letter.
+    answers = [unicodedata.normalize("NFC", answer) for answer in answers]
     best = answers[0]
     best_matched = -1
     for answer in answers:

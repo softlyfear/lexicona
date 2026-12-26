@@ -1,6 +1,10 @@
 import { ApiError, type VerbForms, type Word } from './api'
 import { normalizedAnswer } from './words'
 
+export function meaningKey(headword: string, translations: string[]) {
+  return JSON.stringify([normalizedAnswer(headword), translations.map(normalizedAnswer).sort()])
+}
+
 export function verbFormsKey(forms?: VerbForms | null) {
   const normalize = (variants: string[]) => [...new Set(variants.map(normalizedAnswer))].sort()
   return JSON.stringify(
@@ -35,11 +39,11 @@ export function wordEditOutcome(
   saved: Word,
 ): { contentChanged: boolean; note: string; transcription: string | null | undefined } {
   const sameHeadword = normalizedAnswer(before.headword) === normalizedAnswer(saved.headword)
-  const sameTranslations =
-    before.translations.map(normalizedAnswer).sort().join('\0') ===
-    saved.translations.map(normalizedAnswer).sort().join('\0')
+  const sameMeaning =
+    meaningKey(before.headword, before.translations) ===
+    meaningKey(saved.headword, saved.translations)
   const sameVerbForms = verbFormsKey(before.verb_forms) === verbFormsKey(saved.verb_forms)
-  const contentChanged = !sameHeadword || !sameTranslations || !sameVerbForms
+  const contentChanged = !sameMeaning || !sameVerbForms
   // IPA belongs to the English prompt. A new headword still shows the old question.
   const showTranscription =
     sameHeadword && session.mode !== 'cloze' && session.direction !== 'ru_en'
