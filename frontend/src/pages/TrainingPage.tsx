@@ -813,6 +813,17 @@ type ReviewedItem = {
   skippedAfterFeedback?: boolean
 }
 
+function resumedReview(item: ResumedItem): ReviewedItem {
+  const result = resumedResult(item)
+  if (result?.outcome === 'skipped' && result.previous_answer) {
+    return { result: result.previous_answer, revealed: null, skippedAfterFeedback: true }
+  }
+  return {
+    result,
+    revealed: item.result?.outcome === 'revealed' ? item.result.expected_answers : null,
+  }
+}
+
 function trainingPromptLanguage(
   session: TrainingSession,
   item: TrainingSession['items'][number] | undefined,
@@ -948,7 +959,8 @@ export function Run({
         )
           speak(data.expected_answers.join(', '), language)
       }
-      if (data.outcome === 'skipped' && canRetry) skippedAttempt.current = attempt
+      if (data.outcome === 'skipped')
+        skippedAttempt.current = data.previous_answer ?? (canRetry ? attempt : null)
       setAttempt(data)
       setAutoCandidate(
         autoAdvance && !canRetry && data.outcome === 'answered' && 'correct' in data && data.correct
@@ -1116,7 +1128,11 @@ export function Run({
         if (!active.current || revision !== getSessionRevision()) return
         review =
           closed.outcome === 'skipped'
-            ? { ...review, skippedAfterFeedback: true }
+            ? {
+                ...review,
+                result: closed.previous_answer ?? review.result,
+                skippedAfterFeedback: true,
+              }
             : { result: closed, revealed: null }
       } catch (error) {
         if (active.current && revision === getSessionRevision()) {
@@ -1241,12 +1257,8 @@ export function Run({
     setHistoryIndex(destination === index ? null : destination)
   }
   const snapshot = snapshots[visibleIndex]
-  const reviewed: ReviewedItem | undefined = browsing
-    ? (history[visibleIndex] ?? {
-        result: snapshot && resumedResult(snapshot),
-        revealed:
-          snapshot?.result?.outcome === 'revealed' ? snapshot.result.expected_answers : null,
-      })
+  const reviewed = browsing
+    ? (history[visibleIndex] ?? (snapshot && resumedReview(snapshot)))
     : undefined
   function renderFrame(exercise: ReactNode) {
     return (
@@ -1371,10 +1383,22 @@ export function Run({
           onSaved={(before, saved, refreshed) => {
             if (refreshed) {
               setRefreshedItems((current) => ({ ...current, [item.id]: refreshed }))
-              setAttempt(resumedResult(refreshed) ?? null)
-              setRevealed(null)
-              setText('')
-              setParticiple('')
+              const changed = (refreshed.snapshot_revision ?? 0) !== (item.snapshot_revision ?? 0)
+              const refreshedAttempt = resumedResult(refreshed)
+              setAttempt(refreshedAttempt ?? null)
+              if (changed) setRevealed(null)
+              const [submitted = '', submittedParticiple = ''] = writtenAnswer(
+                attempt ?? undefined,
+                item.asks_verb_forms,
+              )
+              if (changed || (text === submitted && participle === submittedParticiple)) {
+                const [answer = '', second = ''] = writtenAnswer(
+                  refreshedAttempt,
+                  refreshed.asks_verb_forms,
+                )
+                setText(answer)
+                setParticiple(second)
+              }
               setComposing(false)
               setEditNote('')
               setHintError('')

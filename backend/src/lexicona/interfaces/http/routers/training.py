@@ -14,7 +14,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import Select, case, func, or_, select, true, update
+from sqlalchemy import Select, case, func, or_, select, text, true, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.sql.selectable import Exists
 
@@ -290,6 +290,10 @@ class SkippedOut(BaseModel):
     progress: int | None
 
 
+class SkippedAfterAnswerOut(SkippedOut):
+    previous_answer: AnswerOut | VerbFormsAnswerOut | TextAnswerOut
+
+
 class UnavailableOut(BaseModel):
     outcome: Literal["unavailable"] = "unavailable"
     reason: Literal["training_state_changed", "word_deleted"] = "training_state_changed"
@@ -304,6 +308,7 @@ TerminalOut = (
     | GradeAnswerOut
     | ChoiceAssistedOut
     | AssistedOut
+    | SkippedAfterAnswerOut
     | SkippedOut
     | UnavailableOut
 )
@@ -1114,6 +1119,8 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
 
 @router.get("/sessions/latest")
 async def latest_session(auth: CurrentAuth, db: Db) -> dict[str, Any] | None:
+    # Keep the session, its select-in items, and the words on one SQLite snapshot.
+    await db.execute(text("BEGIN DEFERRED"))
     session = await db.scalar(
         select(TrainingSession)
         .where(TrainingSession.owner_id == auth.user.id, TrainingSession.is_offline.is_(False))
@@ -1145,6 +1152,7 @@ async def latest_session(auth: CurrentAuth, db: Db) -> dict[str, Any] | None:
 
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: str, auth: CurrentAuth, db: Db) -> dict[str, Any]:
+    await db.execute(text("BEGIN DEFERRED"))
     session = await db.scalar(
         select(TrainingSession).where(
             TrainingSession.id == session_id, TrainingSession.owner_id == auth.user.id
@@ -1189,12 +1197,22 @@ def _incorrect_forms(forms: dict[str, list[str]], submitted: str) -> list[VerbFo
 
 
 def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
-    delta = item.delta if item.delta is not None else 0
     if item.outcome == "unavailable":
         if word_progress is None:
             return UnavailableOut(reason="word_deleted", progress=None)
         return UnavailableOut(progress=word_progress)
     if item.outcome == "skipped":
+        if (
+            not item.session.is_offline
+            and item.is_correct is False
+            and (
+                (item.session.mode == "choice" and item.chosen_option is not None)
+                or (item.session.mode == "input" and item.submitted_text is not None)
+            )
+        ):
+            return SkippedAfterAnswerOut(
+                previous_answer=_submitted_answer_out(item, word_progress), progress=word_progress
+            )
         return SkippedOut(progress=word_progress)
     if item.outcome == "assisted":
         if item.session.mode in ("choice", "matching"):
@@ -1212,9 +1230,16 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
         return GradeAnswerOut(
             grade=cast(Grade, item.grade),
             expected_answers=item.expected_answers,
-            delta=delta,
+            delta=item.delta if item.delta is not None else 0,
             progress=word_progress,
         )
+    return _submitted_answer_out(item, word_progress)
+
+
+def _submitted_answer_out(
+    item: TrainingItem, word_progress: int | None
+) -> AnswerOut | VerbFormsAnswerOut | TextAnswerOut:
+    delta = item.delta if item.delta is not None else 0
     assert item.is_correct is not None
     if item.session.mode in ("input", "cloze"):
         assert item.submitted_text is not None
@@ -1222,7 +1247,9 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
             return VerbFormsAnswerOut(
                 correct=item.is_correct,
                 submitted_text=item.submitted_text,
-                expected_answers=_display_answers(item) if item.is_correct else [],
+                expected_answers=(
+                    _display_answers(item) if item.is_correct or item.outcome == "skipped" else []
+                ),
                 incorrect_forms=_incorrect_forms(item.expected_verb_forms, item.submitted_text),
                 delta=delta,
                 progress=word_progress,
@@ -1312,6 +1339,70 @@ class ItemWordOut(BaseModel):
     item: dict[str, Any]
 
 
+async def _rebuild_item_snapshot(
+    db: Db, auth: CurrentAuth, item: TrainingItem, word: Word
+) -> dict[str, Any] | None:
+    session = item.session
+    same_version = item.word_content_version == word.content_version
+    if session.mode == "choice":
+        if (
+            same_version
+            and _prompt_text(word, session.direction) == item.prompt
+            and item.correct_option is not None
+            and 0 <= item.correct_option < len(item.options)
+            and _answer_side(word, session.direction)[0] == item.options[item.correct_option]
+        ):
+            return None
+        pool_filters = [Word.owner_id == auth.user.id, Word.is_excluded.is_(False)]
+        if not session.include_learned:
+            pool_filters.append(Word.is_learned.is_(False))
+        pool = list(await db.scalars(select(Word).where(*pool_filters)))
+        built = _build_item(word, [*pool, *distractors.choice_candidates()], session.direction)
+        if built is None:
+            raise HTTPException(409, "not_enough_words")
+        prompt, options, correct_option = built
+        expected_answers = expected_verb_forms = None
+    else:
+        rebuilt = _input_item(
+            word,
+            session.direction,
+            item.position,
+            item.word_progress_version,
+            verb_forms=item.expected_verb_forms is not None,
+        )
+        prompt, options, correct_option = rebuilt.prompt, rebuilt.options, None
+        expected_answers, expected_verb_forms = (
+            rebuilt.expected_answers,
+            rebuilt.expected_verb_forms,
+        )
+        if (
+            same_version
+            and prompt == item.prompt
+            and options == item.options
+            and expected_answers == item.expected_answers
+            and expected_verb_forms == item.expected_verb_forms
+        ):
+            return None
+
+    letter_hints = item.letter_hints
+    if letter_hints and {
+        normalize_answer(answer) for answer in item.expected_answers or []
+    }.isdisjoint(normalize_answer(answer) for answer in expected_answers or []):
+        letter_hints = 0
+    return {
+        "prompt": prompt,
+        "options": options,
+        "correct_option": correct_option,
+        "expected_answers": expected_answers,
+        "expected_verb_forms": expected_verb_forms,
+        "chosen_option": None,
+        "submitted_text": None,
+        "letter_hints": letter_hints,
+        "word_content_version": word.content_version,
+        "snapshot_revision": item.snapshot_revision + 1,
+    }
+
+
 @router.patch("/items/{item_id}/word")
 async def refresh_item_word(
     item_id: str,
@@ -1342,63 +1433,24 @@ async def refresh_item_word(
 
     with word_errors():
         await words.replace_word(db, word, body)
-        if session.mode == "choice":
-            pool_filters = [Word.owner_id == auth.user.id, Word.is_excluded.is_(False)]
-            if not session.include_learned:
-                pool_filters.append(Word.is_learned.is_(False))
-            pool = list(await db.scalars(select(Word).where(*pool_filters)))
-            built = _build_item(word, [*pool, *distractors.choice_candidates()], session.direction)
-            if built is None:
-                raise HTTPException(409, "not_enough_words")
-            prompt, options, correct_option = built
-            expected_answers = expected_verb_forms = None
-        else:
-            rebuilt = _input_item(
-                word,
-                session.direction,
-                item.position,
-                item.word_progress_version,
-                verb_forms=item.expected_verb_forms is not None,
+        snapshot_values = await _rebuild_item_snapshot(db, auth, item, word)
+        if snapshot_values is not None:
+            # The word and snapshot commit together. Retain the first-attempt
+            # markers and versions that protect score/schedule from double credit.
+            claimed = await db.execute(
+                update(TrainingItem)
+                .where(
+                    TrainingItem.id == item.id,
+                    TrainingItem.session_id.in_(_owned_sessions(auth)),
+                    TrainingItem.snapshot_revision == revision,
+                    TrainingItem.outcome.is_(None),
+                    TrainingItem.revealed_at.is_(None),
+                )
+                .values(**snapshot_values)
             )
-            prompt, options, correct_option = rebuilt.prompt, rebuilt.options, None
-            expected_answers, expected_verb_forms = (
-                rebuilt.expected_answers,
-                rebuilt.expected_verb_forms,
-            )
-
-        letter_hints = item.letter_hints
-        if letter_hints and {
-            normalize_answer(answer) for answer in item.expected_answers or []
-        }.isdisjoint(normalize_answer(answer) for answer in expected_answers or []):
-            letter_hints = 0
-
-        # The word and snapshot commit together. Retain the first-attempt markers
-        # and versions that protect score/schedule from double credit.
-        claimed = await db.execute(
-            update(TrainingItem)
-            .where(
-                TrainingItem.id == item.id,
-                TrainingItem.session_id.in_(_owned_sessions(auth)),
-                TrainingItem.snapshot_revision == revision,
-                TrainingItem.outcome.is_(None),
-                TrainingItem.revealed_at.is_(None),
-            )
-            .values(
-                prompt=prompt,
-                options=options,
-                correct_option=correct_option,
-                expected_answers=expected_answers,
-                expected_verb_forms=expected_verb_forms,
-                chosen_option=None,
-                submitted_text=None,
-                letter_hints=letter_hints,
-                word_content_version=word.content_version,
-                snapshot_revision=revision + 1,
-            )
-        )
-        if claimed.rowcount != 1:  # type: ignore[attr-defined]
-            raise HTTPException(409, "training_item_changed")
-        await db.refresh(item)
+            if claimed.rowcount != 1:  # type: ignore[attr-defined]
+                raise HTTPException(409, "training_item_changed")
+            await db.refresh(item)
         result = ItemWordOut(
             word=await words.word_out(db, auth.user.id, word),
             item=_item_snapshot(session, item, word),
@@ -1487,6 +1539,22 @@ async def skip_item(
             raise HTTPException(409, "session_finished")
         return UnavailableOut(reason="word_deleted", progress=None)
     if item.outcome is None:
+        eligible = _eligible(
+            auth,
+            include_learned=item.session.include_learned,
+            current_content=item.session.is_offline or item.expected_verb_forms is not None,
+        )
+        delta = (
+            case(
+                (
+                    eligible & TrainingItem.is_correct.is_(False),
+                    func.coalesce(TrainingItem.delta, 0),
+                ),
+                else_=0,
+            )
+            if not item.session.is_offline and item.session.mode in ("choice", "input")
+            else 0
+        )
         await db.execute(
             update(TrainingItem)
             .where(
@@ -1496,20 +1564,8 @@ async def skip_item(
                 TrainingItem.outcome.is_(None),
             )
             .values(
-                outcome=case(
-                    (
-                        _eligible(
-                            auth,
-                            include_learned=item.session.include_learned,
-                            current_content=(
-                                item.session.is_offline or item.expected_verb_forms is not None
-                            ),
-                        ),
-                        "skipped",
-                    ),
-                    else_="unavailable",
-                ),
-                delta=0,
+                outcome=case((eligible, "skipped"), else_="unavailable"),
+                delta=delta,
                 answered_at=utcnow(),
             )
         )

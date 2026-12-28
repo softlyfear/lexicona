@@ -314,5 +314,11 @@ async def test_matching_reveal_skip_owner_csrf_and_no_store(alice: Client, bob: 
     assert result["expected_answers"] == [revealed["options"][result["correct_option"]]]
     assert (await alice.post(f"{url}/skip")).json() == result
 
-    response = await alice.post(f"/api/training/items/{skipped['id']}/skip")
-    assert response.json()["outcome"] == "skipped" and response.json()["delta"] == 0
+    skipped_url = f"/api/training/items/{skipped['id']}"
+    wrong = (skipped["options"].index(dict(PAIRS)[skipped["prompt"]]) + 1) % len(skipped["options"])
+    answer = await alice.post(f"{skipped_url}/answer", json={"option": wrong})
+    assert answer.status_code == 200 and answer.json()["correct"] is False
+    response = await alice.post(f"{skipped_url}/skip")
+    assert response.json() == {"outcome": "skipped", "delta": 0, "progress": 0}
+    resumed = (await alice.get(f"/api/training/sessions/{session['id']}")).json()
+    assert resumed["items"][1]["result"] == response.json()

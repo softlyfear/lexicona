@@ -149,6 +149,56 @@ it('reviews server snapshots in order and returns to a mounted summary without a
   expect(api.answerText).not.toHaveBeenCalled()
 })
 
+it.each(['retryable', 'done'] as const)(
+  'reviews a skipped mistake after resuming from %s',
+  async (state) => {
+    const wrong: TextAnswerResult = {
+      ...right,
+      correct: false,
+      submitted_text: 'пёс',
+      delta: -4,
+      progress: 1,
+    }
+    const skipped = { outcome: 'skipped', delta: 0, progress: 1, previous_answer: wrong } as const
+    const resumed: ResumedSession = {
+      ...session,
+      status: 'active',
+      created_at: '',
+      finished_at: null,
+      requested_size: 2,
+      items: [
+        {
+          ...session.items[0],
+          state,
+          result:
+            state === 'done'
+              ? skipped
+              : {
+                  outcome: 'retryable',
+                  correct: false,
+                  submitted_text: 'пёс',
+                  delta: -4,
+                  progress: 1,
+                },
+        },
+        { ...session.items[1], state: 'open', result: null },
+      ],
+    }
+    vi.mocked(api.skipItem).mockResolvedValueOnce(skipped)
+    run(resumed)
+    const user = userEvent.setup()
+    if (state === 'retryable') await user.click(next())
+    await screen.findByText('2 / 2')
+    await user.click(back())
+    expect(screen.getByRole('status')).toHaveTextContent('Неверно (-4)')
+    expect(screen.getByRole('status')).toHaveTextContent('Пропущено')
+    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('кот, кошка')
+    expect(input()).toHaveValue('пёс')
+    expect(api.answerText).not.toHaveBeenCalled()
+    expect(api.skipItem).toHaveBeenCalledTimes(state === 'retryable' ? 1 : 0)
+  },
+)
+
 it.each([false, true])(
   'preserves a skipped mistake in review (explicit skip: %s)',
   async (skip) => {

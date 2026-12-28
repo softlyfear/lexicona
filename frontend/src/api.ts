@@ -439,6 +439,7 @@ export interface SkippedResult {
   outcome: 'skipped'
   delta: 0
   progress: number
+  previous_answer?: AnswerResult | TextAnswerResult
 }
 
 export interface UnavailableResult {

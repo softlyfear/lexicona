@@ -249,6 +249,80 @@ describe('письменная тренировка', () => {
     },
   )
 
+  it.each([
+    { serverAnswer: 'пёс', delta: -4, draft: 'черновик', shown: 'черновик' },
+    { serverAnswer: 'лось', delta: 0, draft: 'черновик', shown: 'черновик' },
+    { serverAnswer: 'лось', delta: 0, draft: null, shown: 'лось' },
+  ])(
+    'сохраняет черновик и показывает актуальную попытку после правки заметки (%j)',
+    async ({ serverAnswer, delta, draft, shown }) => {
+      const user = userEvent.setup()
+      const word = {
+        id: 'w',
+        edit_revision: 1,
+        headword: 'cat',
+        translations: ['кот'],
+        transcription: null,
+        example_en: null,
+        example_ru: null,
+        note: null,
+        tags: [],
+        progress: 10,
+        is_excluded: false,
+        is_learned: false,
+        created_at: '',
+        updated_at: '',
+      }
+      const item = { id: 'i1', word_id: word.id, prompt: 'cat', options: [] }
+      vi.mocked(api.startTraining).mockResolvedValue({
+        id: 's',
+        purpose: 'free',
+        mode: 'input',
+        direction: 'en_ru',
+        items: [item],
+      })
+      vi.mocked(api.getWord).mockResolvedValue(word)
+      vi.mocked(api.answerText).mockResolvedValue({
+        outcome: 'answered',
+        correct: false,
+        submitted_text: 'пёс',
+        expected_answers: ['кот'],
+        delta: -4,
+        progress: 6,
+      })
+      vi.mocked(api.updateTrainingWord).mockResolvedValue({
+        word: { ...word, note: 'Домашнее животное', edit_revision: 2, progress: 6 },
+        item: {
+          ...item,
+          state: 'retryable',
+          result: {
+            outcome: 'retryable',
+            correct: false,
+            submitted_text: serverAnswer,
+            delta,
+            progress: 6,
+          },
+        },
+      })
+      renderPage()
+      await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
+      await user.click(screen.getByRole('button', { name: 'Начать' }))
+      const field = () => screen.getByRole('textbox', { name: 'Введите перевод' })
+      await user.type(await screen.findByRole('textbox', { name: 'Введите перевод' }), 'пёс{Enter}')
+      expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4)')
+      if (draft) {
+        await user.clear(field())
+        await user.type(field(), draft)
+      }
+      await user.click(screen.getByRole('button', { name: 'Редактировать слово «cat»' }))
+      await user.type(await screen.findByRole('textbox', { name: 'Заметка' }), 'Домашнее животное')
+      await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+      expect(await screen.findByRole('textbox', { name: 'Введите перевод' })).toHaveValue(shown)
+      expect(screen.getByRole('status')).toHaveTextContent(`Неверно (${delta})`)
+      expect(api.answerText).toHaveBeenCalledExactlyOnceWith('i1', 'пёс')
+    },
+  )
+
   it('объясняет недоступность задания на формы без утверждения об исключении слова', async () => {
     const user = userEvent.setup()
     vi.mocked(api.startTraining).mockResolvedValue({

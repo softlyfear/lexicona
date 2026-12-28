@@ -158,6 +158,8 @@ async def test_skip_is_terminal_and_does_not_leak_or_change_progress(
     assert (await alice.post(f"{url}/answer", json=payload)).json() == result
     assert (await alice.post(f"{url}/reveal")).json() == result
     assert (await alice.post(f"{url}/skip")).json() == result
+    latest = (await alice.get("/api/training/sessions/latest")).json()
+    assert next(saved for saved in latest["items"] if saved["id"] == item["id"])["result"] == result
     database: Database = app.state.db
     async with database.sessions() as db:
         recorded = await db.get(TrainingItem, item["id"])
@@ -166,6 +168,99 @@ async def test_skip_is_terminal_and_does_not_leak_or_change_progress(
         assert recorded.delta == 0 and recorded.revealed_at is None
         assert recorded.is_correct is None and recorded.grade is None
         assert recorded.chosen_option is None and recorded.submitted_text is None
+
+
+@pytest.mark.parametrize("kind", ["choice", "input", "verb_forms"])
+async def test_skip_preserves_wrong_attempt_history(
+    app: FastAPI, alice: Client, bob: Client, kind: str
+) -> None:
+    forms = kind == "verb_forms"
+    word = (
+        await add_word(alice, "forget", "забывать")
+        if forms
+        else await add_word(alice, "cat", "кот")
+    )
+    await set_progress(app, word["id"], 50)
+    started = await alice.post(
+        "/api/training/sessions",
+        json={
+            "mode": "choice" if kind == "choice" else "input",
+            "direction": "ru_en" if forms else "en_ru",
+            "include_verb_forms": forms,
+            "size": 1,
+        },
+    )
+    assert started.status_code == 201, started.text
+    session = started.json()
+    (item,) = session["items"]
+    path = f"/api/training/items/{item['id']}"
+    session_path = f"/api/training/sessions/{session['id']}"
+    if kind == "choice":
+        correct = item["options"].index("кот")
+        chosen = (correct + 1) % len(item["options"])
+        payload = {"option": chosen}
+        submitted = {"chosen_option": chosen}
+        detail = {**submitted, "correct_option": correct}
+    elif forms:
+        payload = {"past_simple": "forgot", "past_participle": "forget"}
+        submitted = {"submitted_text": "forgot\nforget", "incorrect_forms": ["past_participle"]}
+        detail = {**submitted, "expected_answers": ["forgot", "forgotten"]}
+    else:
+        payload = {"text": "собака"}
+        submitted = {"submitted_text": "собака"}
+        detail = {**submitted, "expected_answers": ["кот"]}
+
+    answer = await alice.post(f"{path}/answer", json=payload)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {
+        "outcome": "answered",
+        "correct": False,
+        "delta": -4,
+        "progress": 46,
+        **(detail | {"expected_answers": []} if forms else detail),
+    }
+    resumed = (await alice.get(session_path)).json()["items"][0]
+    assert resumed["state"] == "retryable"
+    assert resumed["result"] == {
+        "outcome": "retryable",
+        "correct": False,
+        "delta": -4,
+        "progress": 46,
+        **submitted,
+    }
+    assert (await bob.post(f"{path}/skip")).status_code == 404
+    assert (await alice.post(f"{path}/skip", headers={"X-CSRF-Token": ""})).status_code == 403
+    skipped = await alice.post(f"{path}/skip")
+    previous_answer = {**answer.json(), **detail}
+    terminal = {
+        "outcome": "skipped",
+        "delta": 0,
+        "progress": 46,
+        "previous_answer": previous_answer,
+    }
+    assert skipped.status_code == 200 and skipped.json() == terminal
+    assert skipped.headers["cache-control"] == "no-store"
+    assert (await alice.post(f"{path}/skip")).json() == terminal
+    assert (await bob.get(session_path)).status_code == 404
+    assert (await bob.get("/api/training/sessions/latest")).json() is None
+    for route in (session_path, "/api/training/sessions/latest"):
+        snapshot = await alice.get(route)
+        assert snapshot.headers["cache-control"] == "no-store"
+        assert snapshot.json()["items"] == [{**resumed, "state": "done", "result": terminal}]
+    summary = (await alice.get(f"{session_path}/summary")).json()
+    assert summary["completion"]["skipped"] == 1
+    assert summary["first_attempt"]["incorrect"] == 1
+    assert (await alice.get(f"/api/words/{word['id']}")).json()["progress"] == 46
+
+    # Rows written before the fix still contain the submitted answer but have delta 0.
+    database: Database = app.state.db
+    async with database.sessions() as db:
+        row = await db.get(TrainingItem, item["id"])
+        assert row is not None and row.delta == -4
+        row.delta = 0
+        await db.commit()
+    recovered = (await alice.get(session_path)).json()["items"][0]["result"]
+    assert recovered == terminal | {"previous_answer": previous_answer | {"delta": 0}}
 
 
 async def test_revealed_card_can_be_skipped_without_grade(app: FastAPI, alice: Client) -> None:

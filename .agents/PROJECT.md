@@ -749,7 +749,11 @@ A content edit outside the current exercise makes an unfinished forms item
 unavailable. The in-training editor atomically refreshes open or retryable
 online choice/written snapshots with the word edit. A snapshot revision guards
 actions against older prompts and choices; retrying retains the first-attempt
-effect. Completed items and matching batches keep their snapshots.
+effect. Edits that leave the exercise unchanged retain its revision and retry
+feedback. Session reads load the exercise and the live word in one SQLite
+snapshot. A skipped retry includes its saved wrong answer for read-only history;
+an untouched skipped item never discloses an answer. Completed items and
+matching batches keep their snapshots.
 
 api.ts bounds requests (20 s default, 70 s for AI drafts, 40 s for speech
 synthesis) and reports a timeout instead of hanging the screen. The word editor
