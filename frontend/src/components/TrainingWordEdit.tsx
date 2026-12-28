@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, errorMessage, type Word, type WordInput } from '../api'
+import {
+  api,
+  errorMessage,
+  type ResumedItem,
+  type TrainingItem,
+  type Word,
+  type WordInput,
+} from '../api'
 import { isWordEditConflict } from '../wordEdit'
 import { WordForm } from './WordForm'
 import ui from './ui.module.css'
@@ -34,15 +41,16 @@ export function EditWordButton({
 
 type EditorProps = {
   wordId: string
+  item?: Pick<TrainingItem, 'id' | 'snapshot_revision'>
   onClose: () => void
-  onSaved: (before: Word, saved: Word) => void
+  onSaved: (before: Word, saved: Word, refreshed?: ResumedItem) => void
 }
 
 export function TrainingWordEditor(props: EditorProps) {
   return <TrainingWordDraft key={props.wordId} {...props} />
 }
 
-function TrainingWordDraft({ wordId, onClose, onSaved }: EditorProps) {
+function TrainingWordDraft({ wordId, item, onClose, onSaved }: EditorProps) {
   const queryClient = useQueryClient()
   const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
   const word = useQuery({
@@ -53,8 +61,10 @@ function TrainingWordDraft({ wordId, onClose, onSaved }: EditorProps) {
   const [snapshot, setSnapshot] = useState<Word>()
   if (!snapshot && word.isFetchedAfterMount && word.isSuccess) setSnapshot(word.data)
   const save = useMutation({
-    mutationFn: ({ input, before }: { input: WordInput; before: Word }) =>
-      api.updateWord(before.id, input, before.edit_revision),
+    mutationFn: async ({ input, before }: { input: WordInput; before: Word }) =>
+      item
+        ? api.updateTrainingWord(item.id, before, input, item.snapshot_revision)
+        : { word: await api.updateWord(before.id, input, before.edit_revision), item: undefined },
     onError: (error) => {
       if (isWordEditConflict(error)) {
         void queryClient.invalidateQueries({ queryKey: ['words'] })
@@ -92,12 +102,13 @@ function TrainingWordDraft({ wordId, onClose, onSaved }: EditorProps) {
         <WordForm
           word={snapshot}
           pending={save.isPending}
+          blockCancelWhileSaving={item !== undefined}
           saveBlocked={isWordEditConflict(save.error)}
           error={save.isError ? errorMessage(save.error) : null}
           onSubmit={(input) =>
             save.mutate(
               { input, before: snapshot },
-              { onSuccess: (saved) => onSaved(snapshot, saved) },
+              { onSuccess: (saved) => onSaved(snapshot, saved.word, saved.item) },
             )
           }
           onCancel={onClose}

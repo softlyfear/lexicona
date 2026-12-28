@@ -5,11 +5,9 @@ import {
   api,
   errorMessage,
   type AdminUser,
-  type AdminWord,
   type AdminWordState,
   type WordInput,
 } from '../api'
-import { useConfirmAction } from '../components/confirmDialogStore'
 import { WordForm } from '../components/WordForm'
 import ui from '../components/ui.module.css'
 import { confirmDraftLeave } from '../drafts'
@@ -284,7 +282,6 @@ function EditorSnapshot({
   reload,
 }: EditorProps & { reload: () => void }) {
   const scope = useAdminScope('admin-words')
-  const confirmAction = useConfirmAction()
   const wordId = view.kind === 'new' ? null : view.wordId
   const deleting = view.kind === 'delete'
   const heading = useRef<HTMLHeadingElement>(null)
@@ -421,7 +418,7 @@ function EditorSnapshot({
       } else if (word && !snapshot && view.kind === 'new') {
         await scope.run(() => api.createAdminWord(account.id, word))
       } else if (word && snapshot) {
-        if (!(await saveEdit(snapshot, word))) return
+        await scope.run(() => api.updateAdminWord(account.id, snapshot, word))
       } else {
         return
       }
@@ -450,29 +447,6 @@ function EditorSnapshot({
       locked.current = false
       if (scope.current()) setPending(false)
     }
-  }
-
-  async function saveEdit(snapshot: AdminWord, word: WordInput) {
-    try {
-      await scope.run(() => api.updateAdminWord(account.id, snapshot, word))
-    } catch (error) {
-      if (!(
-        error instanceof ApiError &&
-        error.status === 409 &&
-        error.message === 'confirm_word_reset'
-      ))
-        throw error
-      if (!scope.current()) return false
-      const confirmed = await confirmAction({
-        title: `Сохранить правку «${snapshot.headword}»?`,
-        message: `В аккаунте «${account.login}» прогресс и расписание повторений этого слова будут сброшены.`,
-        confirmLabel: 'Сохранить',
-        tone: 'danger',
-      })
-      if (!confirmed || !scope.current()) return false
-      await scope.run(() => api.updateAdminWord(account.id, snapshot, word, true))
-    }
-    return true
   }
 
   return (

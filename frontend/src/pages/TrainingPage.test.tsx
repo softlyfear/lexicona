@@ -6,7 +6,6 @@ import { ApiError, api, type Word } from '../api'
 import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import ui from '../components/ui.module.css'
 import * as speech from '../speech'
-import { acceptDialog } from '../testDialogs'
 import { parseTranslations } from '../words'
 import { Run, TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
@@ -30,7 +29,7 @@ vi.mock('../api', async (original) => {
       answer: vi.fn(),
       revealAnswer: vi.fn(),
       getWord: vi.fn(),
-      updateWord: vi.fn(),
+      updateTrainingWord: vi.fn(),
     },
   }
 })
@@ -393,10 +392,13 @@ describe('TrainingPage', () => {
     expect(screen.getByText('ˈrɛlɪvənt')).toBeInTheDocument()
   })
 
-  it('сохраняет транскрипцию и оставляет прежний вопрос', async () => {
+  it('обновляет транскрипцию в текущем задании', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getWord).mockResolvedValue(relevant)
-    vi.mocked(api.updateWord).mockResolvedValue({ ...relevant, transcription: 'rel' })
+    vi.mocked(api.updateTrainingWord).mockResolvedValue({
+      word: { ...relevant, transcription: 'rel' },
+      item: { ...relevantSession.items[0], transcription: 'rel', state: 'open', result: null },
+    })
     vi.mocked(api.startTraining).mockResolvedValue(relevantSession)
     renderPage()
     await user.click(screen.getByRole('button', { name: 'Начать' }))
@@ -405,14 +407,13 @@ describe('TrainingPage', () => {
     await user.clear(transcription)
     await user.type(transcription, 'rel')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-    expect(await screen.findByText('Правка сохранена в словаре.')).toBeInTheDocument()
-    expect(screen.queryByText(/прежним вопросом/)).not.toBeInTheDocument()
-    expect(screen.getByText('rel')).toBeInTheDocument()
+    expect(await screen.findByText('rel')).toBeInTheDocument()
     expect(screen.getByText('relevant')).toBeInTheDocument()
-    expect(api.updateWord).toHaveBeenCalledWith(
-      'w1',
+    expect(api.updateTrainingWord).toHaveBeenCalledWith(
+      'i1',
+      relevant,
       expect.objectContaining({ headword: 'relevant', transcription: 'rel' }),
-      relevant.edit_revision,
+      undefined,
     )
     expect(api.answer).not.toHaveBeenCalled()
     expect(api.revealAnswer).not.toHaveBeenCalled()
@@ -421,7 +422,9 @@ describe('TrainingPage', () => {
   it('sends the original training edit revision even after refreshing the word and keeps the draft on conflict', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getWord).mockResolvedValue(relevant)
-    vi.mocked(api.updateWord).mockClear().mockRejectedValueOnce(new ApiError(412, 'word_changed'))
+    vi.mocked(api.updateTrainingWord)
+      .mockClear()
+      .mockRejectedValueOnce(new ApiError(412, 'word_changed'))
     vi.mocked(api.startTraining).mockResolvedValue(relevantSession)
     const { client } = renderPage()
     await user.click(screen.getByRole('button', { name: 'Начать' }))
@@ -435,10 +438,11 @@ describe('TrainingPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Слово изменилось')
     expect(screen.getByLabelText('Заметка')).toHaveValue('Моя правка')
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
-    expect(api.updateWord).toHaveBeenCalledExactlyOnceWith(
-      relevant.id,
+    expect(api.updateTrainingWord).toHaveBeenCalledExactlyOnceWith(
+      'i1',
+      relevant,
       expect.objectContaining({ note: 'Моя правка' }),
-      relevant.edit_revision,
+      undefined,
     )
     expect(api.answer).not.toHaveBeenCalled()
 
@@ -447,14 +451,33 @@ describe('TrainingPage', () => {
     expect(await screen.findByLabelText('Заметка')).toHaveValue('Другая правка')
   })
 
-  it('после смены перевода оставляет выданное задание', async () => {
+  it('обновляет вопрос и варианты и отправляет ответ для новой ревизии', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getWord).mockResolvedValue(relevant)
-    vi.mocked(api.updateWord).mockResolvedValue({
-      ...relevant,
-      headword: 'relevantly',
-      translations: ['актуальный'],
-      transcription: 'new',
+    vi.mocked(api.updateTrainingWord).mockResolvedValue({
+      word: {
+        ...relevant,
+        headword: 'relevantly',
+        translations: ['актуальный'],
+        transcription: 'new',
+      },
+      item: {
+        ...relevantSession.items[0],
+        prompt: 'relevantly',
+        transcription: 'new',
+        options: ['слово', 'актуальный'],
+        snapshot_revision: 1,
+        state: 'open',
+        result: null,
+      },
+    })
+    vi.mocked(api.answer).mockResolvedValue({
+      outcome: 'answered',
+      correct: true,
+      chosen_option: 1,
+      correct_option: 1,
+      delta: 4,
+      progress: 8,
     })
     vi.mocked(api.startTraining).mockResolvedValue(relevantSession)
     renderPage()
@@ -464,15 +487,13 @@ describe('TrainingPage', () => {
     await user.clear(translations)
     await user.type(translations, 'актуальный')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-    await acceptDialog('Сохранить')
-    expect(await screen.findByText(/Это задание остаётся с прежним вопросом/)).toBeInTheDocument()
-    expect(screen.getByText('relevant')).toBeInTheDocument()
-    expect(screen.getByText('ˈrɛlɪvənt')).toBeInTheDocument()
-    expect(screen.queryByText('new')).not.toBeInTheDocument()
-    expect(screen.queryByText('relevantly')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'соответствующий' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'актуальный' })).not.toBeInTheDocument()
+    expect(await screen.findByText('relevantly')).toBeInTheDocument()
+    expect(screen.getByText('new')).toBeInTheDocument()
+    expect(screen.queryByText('relevant')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'соответствующий' })).not.toBeInTheDocument()
     expect(api.revealAnswer).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'актуальный' }))
+    expect(api.answer).toHaveBeenCalledExactlyOnceWith('i1', 1, 1)
   })
 
   it('сообщает, что слово уже удалено, и возвращает к заданию', async () => {

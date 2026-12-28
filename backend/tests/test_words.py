@@ -295,7 +295,7 @@ async def test_legacy_headword_change_clears_transcription_dialect(alice: Client
     assert edited.json()["transcription_dialect"] is None
 
 
-async def test_verb_forms_edits_reset_only_substantive_changes(
+async def test_verb_forms_edits_preserve_learning_and_version_substantive_changes(
     app: FastAPI, alice: Client, bob: Client
 ) -> None:
     forms = {"past_simple": [" got "], "past_participle": ["got", "gotten"]}
@@ -331,18 +331,18 @@ async def test_verb_forms_edits_reset_only_substantive_changes(
     changed = {**forms, "past_participle": ["gotten"]}
     response = await alice.put(path, json={**legacy, "verb_forms": changed})
     assert response.status_code == 200
-    assert (response.json()["verb_forms"], response.json()["progress"]) == (changed, 0)
+    assert (response.json()["verb_forms"], response.json()["progress"]) == (changed, 40)
     async with app.state.db.sessions() as db:
         saved = await db.get(Word, word["id"])
         assert saved is not None and (saved.content_version, saved.training_version) == (2, 1)
         schedule = await db.get(WordProgress, {"owner_id": saved.owner_id, "word_id": saved.id})
-        assert schedule is not None and schedule.progress_version == 2
+        assert schedule is not None and schedule.progress_version == 1
         assert (
             schedule.stage,
             schedule.has_review,
             schedule.success_streak,
             schedule.review_count,
-        ) == (0, False, 0, 0)
+        ) == (3, True, 3, 4)
     cleared = await alice.put(path, json={**legacy, "verb_forms": None})
     assert cleared.status_code == 200 and cleared.json()["verb_forms"] is None
     async with app.state.db.sessions() as db:
@@ -371,12 +371,12 @@ async def test_omitted_verb_forms_are_auto_saved_on_create_or_rename(
     assert changed.status_code == 200
     assert changed.json()["verb_forms"] == {"past_simple": ["flew"], "past_participle": ["flown"]}
     assert changed.json()["verb_base"] == "fly"
-    assert changed.json()["progress"] == 0
+    assert changed.json()["progress"] == 40
     async with app.state.db.sessions() as db:
         saved = await db.get(Word, word["id"])
         assert saved is not None and saved.content_version == 2
         schedule = await db.get(WordProgress, {"owner_id": saved.owner_id, "word_id": saved.id})
-        assert schedule is not None and schedule.progress_version == 2
+        assert schedule is not None and schedule.progress_version == 1
 
     unknown = await alice.put(path, json={"headword": "walks", "translations": ["гуляет"]})
     assert unknown.status_code == 200
@@ -403,7 +403,7 @@ async def test_verb_forms_explicit_null_opts_out_and_omission_preserves_it(
     )
     assert changed.status_code == 200
     assert changed.json()["verb_forms"] is None and changed.json()["verb_base"] is None
-    assert changed.json()["progress"] == 0
+    assert changed.json()["progress"] == 40
 
     forms = {"past_simple": ["custom"], "past_participle": ["custom"]}
     changed = await alice.put(
@@ -453,14 +453,14 @@ async def test_rejects_invalid_transcription_dialect(alice: Client, extra: dict[
     assert response.status_code == 422
 
 
-async def test_meaning_edit_resets_progress(app: FastAPI, alice: Client) -> None:
+async def test_meaning_edit_preserves_progress(app: FastAPI, alice: Client) -> None:
     word = await add_word(alice, "cat", "кот", "кошка")
     await set_progress(app, word["id"], 40)
     response = await alice.put(
         f"/api/words/{word['id']}", json={"headword": "cat", "translations": ["кошка"]}
     )
     assert response.json()["translations"] == ["кошка"]
-    assert response.json()["progress"] == 0
+    assert response.json()["progress"] == 40
 
 
 async def test_translations_can_be_reordered_and_extended(app: FastAPI, alice: Client) -> None:
@@ -472,7 +472,7 @@ async def test_translations_can_be_reordered_and_extended(app: FastAPI, alice: C
     )
     assert response.status_code == 200
     assert response.json()["translations"] == ["кошка", "кот", "котик"]
-    assert response.json()["progress"] == 0
+    assert response.json()["progress"] == 40
 
 
 async def test_reordering_the_same_translations_keeps_progress(app: FastAPI, alice: Client) -> None:

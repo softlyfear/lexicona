@@ -504,7 +504,7 @@ it('retries a failed target read explicitly and signs out after a live session d
   expect(screen.queryByRole('combobox', { name: 'Аккаунт' })).not.toBeInTheDocument()
 })
 
-it('edits a phrase and IPA manually, confirming the server-detected reset with the same token', async () => {
+it('saves a manual phrase, translation and IPA edit once without confirmation', async () => {
   rememberSession(actor)
   vi.spyOn(api, 'searchAdminWords').mockResolvedValue(page(first))
   const snapshot = { ...first, edit_token: '"word-a:4"' }
@@ -512,12 +512,9 @@ it('edits a phrase and IPA manually, confirming the server-detected reset with t
   const personal = spyOnPersonalWordCalls()
   const headword = 'keep a detailed ledger'
   const transcription = '/kiːp ə ˈdiːteɪld ˈledʒə/'
-  const confirmed = deferred<AdminWord>()
-  const update = vi
-    .spyOn(api, 'updateAdminWord')
-    .mockRejectedValueOnce(new ApiError(409, 'confirm_word_reset'))
-    .mockRejectedValueOnce(new ApiError(409, 'confirm_word_reset'))
-    .mockReturnValueOnce(confirmed.promise)
+  const pending = deferred<AdminWord>()
+  const update = vi.spyOn(api, 'updateAdminWord').mockReturnValueOnce(pending.promise)
+  const reset = vi.spyOn(api, 'resetAdminWordProgress')
   mountApp()
   await selectTarget()
   const word = await edit()
@@ -531,36 +528,33 @@ it('edits a phrase and IPA manually, confirming the server-detected reset with t
   })
   const save = screen.getByRole('button', { name: 'Сохранить' })
   fireEvent.click(save)
-  expect(await screen.findByRole('heading', { name: 'Сохранить правку «ledger»?' })).toBeVisible()
-  expect(dialog()).toHaveTextContent('owner-one')
-  expect(dialog()).toHaveTextContent('сброшены')
-  await cancelDialog()
-  expect(update).toHaveBeenCalledOnce()
-  fireEvent.click(save)
-  expect(await screen.findByRole('heading', { name: 'Сохранить правку «ledger»?' })).toBeVisible()
-  await acceptDialog('Сохранить')
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(3))
-  const draft = expect.objectContaining({
-    headword,
-    transcription,
-    translations: ['журнал'],
-    transcription_dialect: null,
-    source_refs: [],
-  })
-  expect(update).toHaveBeenNthCalledWith(1, 'one', snapshot, draft)
-  expect(update).toHaveBeenNthCalledWith(2, 'one', snapshot, draft)
-  expect(update).toHaveBeenNthCalledWith(3, 'one', snapshot, draft, true)
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      'one',
+      snapshot,
+      expect.objectContaining({
+        headword,
+        transcription,
+        translations: ['журнал'],
+        transcription_dialect: null,
+        source_refs: [],
+      }),
+    ),
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(save).toBeDisabled()
   fireEvent.submit(screen.getByRole('form', { name: 'Слово' }))
-  expect(update).toHaveBeenCalledTimes(3)
-  vi.mocked(api.searchAdminWords).mockResolvedValue(page({ ...first, headword, transcription }))
-  await act(async () => confirmed.resolve({ ...first, headword, transcription }))
+  const saved = { ...snapshot, headword, transcription, translations: ['журнал'] }
+  vi.mocked(api.searchAdminWords).mockResolvedValue(page(saved))
+  await act(async () => pending.resolve(saved))
   expect(await screen.findByText('Слово сохранено.')).toBeVisible()
   expect(await screen.findByRole('heading', { name: headword })).toBeVisible()
+  expect(update).toHaveBeenCalledOnce()
+  expect(reset).not.toHaveBeenCalled()
   for (const call of personal) expect(call).not.toHaveBeenCalled()
 })
 
-it('confirms a server-detected reset when only verb forms changed', async () => {
+it('saves a verb-forms-only edit without confirmation', async () => {
   rememberSession(actor)
   const verbForms = { past_simple: ['wrote'], past_participle: ['written'] }
   const snapshot = { ...first, headword: 'write', verb_forms: verbForms }
@@ -568,7 +562,6 @@ it('confirms a server-detected reset when only verb forms changed', async () => 
   vi.spyOn(api, 'getAdminWord').mockResolvedValue(snapshot)
   const update = vi
     .spyOn(api, 'updateAdminWord')
-    .mockRejectedValueOnce(new ApiError(409, 'confirm_word_reset'))
     .mockResolvedValueOnce({ ...snapshot, verb_forms: null })
   mountApp()
   await selectTarget()
@@ -576,14 +569,13 @@ it('confirms a server-detected reset when only verb forms changed', async () => 
   expect(await screen.findByRole('textbox', { name: 'Past Simple' })).toHaveValue('wrote')
   fireEvent.click(screen.getByRole('button', { name: 'Удалить формы' }))
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-  expect(await screen.findByRole('heading', { name: 'Сохранить правку «write»?' })).toBeVisible()
-  expect(dialog()).toHaveTextContent('owner-one')
-  await acceptDialog('Сохранить')
   expect(await screen.findByText('Слово сохранено.')).toBeVisible()
-
-  const draft = expect.objectContaining({ headword: 'write', verb_forms: null })
-  expect(update).toHaveBeenNthCalledWith(1, 'one', snapshot, draft)
-  expect(update).toHaveBeenNthCalledWith(2, 'one', snapshot, draft, true)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    'one',
+    snapshot,
+    expect.objectContaining({ headword: 'write', verb_forms: null }),
+  )
 })
 
 it('requires a new review after 412 rather than replaying a draft with the refreshed token', async () => {

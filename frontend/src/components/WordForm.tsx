@@ -26,7 +26,7 @@ import {
 import { forgetSession, getSessionRevision } from '../session'
 import { useAutoDismiss } from '../notices'
 import { useSpeech } from '../speech'
-import { meaningKey, verbFormsKey, verbFormsSpeech } from '../wordEdit'
+import { verbFormsSpeech } from '../wordEdit'
 import { normalizeTagName, normalizedAnswer, parseTranslations, tagKey } from '../words'
 import css from '../pages/pages.module.css'
 import { useConfirmAction } from './confirmDialogStore'
@@ -175,6 +175,7 @@ interface Props {
   manualOnly?: boolean
   compact?: boolean
   pending: boolean
+  blockCancelWhileSaving?: boolean
   saveBlocked?: boolean
   error: string | null
   onSubmit: (input: WordInput) => void
@@ -233,6 +234,7 @@ function WordFields({
   compact = false,
   defaultDialect,
   pending,
+  blockCancelWhileSaving,
   saveBlocked,
   error,
   onSubmit,
@@ -300,7 +302,6 @@ function WordFields({
   useEffect(() => {
     exampleRuRef.current = exampleRu
   }, [exampleRu])
-  const initialMeaning = useRef(word ? meaningKey(word.headword, word.translations) : null)
   const [note, setNote] = useState(word?.note ?? '')
   const [localError, setLocalError] = useState<string | null>(null)
   const [tags, setTags] = useState<string[]>(word?.tags.map((tag) => tag.name) ?? [])
@@ -988,8 +989,6 @@ function WordFields({
     const verbForms = pastSimple.length
       ? { past_simple: pastSimple, past_participle: pastParticiple }
       : null
-    const verbFormsChanged =
-      verbFormsOverride !== undefined && verbFormsKey(verbForms) !== verbFormsKey(word?.verb_forms)
     setLocalError(null)
     const key = normalizedAnswer(head)
     // The server skips this check when the normalized headword stays the same,
@@ -1020,25 +1019,6 @@ function WordFields({
       }
     }
     if (requestId !== submitGeneration.current) return
-    if (
-      !manualOnly &&
-      initialMeaning.current !== null &&
-      (meaningKey(head, parsed) !== initialMeaning.current || verbFormsChanged)
-    ) {
-      const confirmed = await confirmAction({
-        title: verbFormsChanged ? 'Изменить формы глагола?' : 'Изменить слово или переводы?',
-        message: verbFormsChanged
-          ? 'Изменение форм глагола сбросит прогресс.'
-          : 'Изменение слова или набора переводов сбросит прогресс.',
-        confirmLabel: 'Сохранить',
-        tone: 'danger',
-      })
-      if (!confirmed) {
-        submitLock.current = false
-        return
-      }
-      if (requestId !== submitGeneration.current) return
-    }
     const ipa = optional(transcription)
     const dialect = (ipa && savedDialect) || (word?.transcription_dialect ? null : undefined)
     onSubmit({
@@ -1843,7 +1823,7 @@ function WordFields({
           <button
             type="button"
             className={ui.button}
-            disabled={manualOnly && pending}
+            disabled={(manualOnly || blockCancelWhileSaving) && pending}
             onClick={cancel}
           >
             Отмена

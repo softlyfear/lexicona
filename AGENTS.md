@@ -58,8 +58,9 @@ either way.
   Corrections after the first choice/matching/input error use delta zero with
   no further SRS effect. Cards/cloze cannot start new sessions, but legacy
   snapshots remain supported.
-- A normalized headword or translation-set change resets progress and raises
-  `content_version`, invalidating old answers. Case, examples, and notes are
+- Editing word content preserves the score and SRS schedule. A normalized
+  headword, translation-set, or verb-form change raises `content_version`,
+  invalidating progress credit for stale answers. Case, examples, and notes are
   cosmetic. Exclude/restore are reversible and preserve progress and content
   version; separate `training_version` invalidates previous open items even
   after restoration. New sessions select active words only.

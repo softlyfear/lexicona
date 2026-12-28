@@ -128,7 +128,7 @@ async def test_uniqueness_and_semantic_edits_remain_conservative(
         f"/api/words/{word['id']}", json={"headword": after, "translations": ["перевод"]}
     )
     assert result.status_code == 200
-    assert result.json()["progress"] == 0
+    assert result.json()["progress"] == 20
     database: Database = app.state.db
     async with database.sessions() as db:
         saved = await db.get(Word, word["id"])

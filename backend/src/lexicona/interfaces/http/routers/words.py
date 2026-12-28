@@ -256,7 +256,7 @@ async def update_word(
             len(if_match) != 1 or if_match[0].strip(" \t") != f'"{word.id}:{word.edit_revision}"'
         ):
             raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, "word_changed")
-        await words.replace_word(db, word, body, confirm_reset=True)
+        await words.replace_word(db, word, body)
         result = await words.word_out(db, auth.user.id, word)
         await db.commit()
         return result

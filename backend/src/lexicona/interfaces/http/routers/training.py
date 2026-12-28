@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Annotated, Any, Literal, Self, cast
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -18,6 +18,7 @@ from sqlalchemy import Select, case, func, or_, select, true, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.sql.selectable import Exists
 
+from lexicona.application import words
 from lexicona.application.training_sessions import (
     SessionSummaryOut,
     find_session,
@@ -25,6 +26,7 @@ from lexicona.application.training_sessions import (
     item_unavailable,
     summarize_session,
 )
+from lexicona.application.words import WordIn, WordOut
 from lexicona.domain import distractors, progress, srs
 from lexicona.domain.irregular_verbs import irregular_verb_alias_base
 from lexicona.domain.normalize import hinted_steps, hinted_text, normalize, normalize_answer
@@ -45,6 +47,7 @@ from lexicona.infrastructure.models import (
 )
 from lexicona.interfaces.http.deps import CurrentAuth, Db, WriteAuth
 from lexicona.interfaces.http.preferences import public_preferences
+from lexicona.interfaces.http.word_errors import word_errors
 
 router = APIRouter(prefix="/training", tags=["training"])
 
@@ -61,6 +64,7 @@ _OFFLINE_CHOICE_TRACKS: tuple[tuple[OfflineMode, OfflineDirection], ...] = (
 VerbFormKey = Literal["past_simple", "past_participle"]
 _VERB_FORM_KEYS: tuple[VerbFormKey, ...] = ("past_simple", "past_participle")
 VerbFormAnswer = Annotated[str, StringConstraints(max_length=99, strict=True)]
+TrainingRevision = Annotated[int, Header(alias="X-Training-Revision", ge=0)]
 
 
 class SessionIn(BaseModel):
@@ -388,7 +392,7 @@ def _prompt_text(word: Word, direction: str) -> str:
 
 
 def _input_item(
-    word: Word, direction: str, position: int, schedule: WordProgress, *, verb_forms: bool = False
+    word: Word, direction: str, position: int, progress_version: int, *, verb_forms: bool = False
 ) -> TrainingItem:
     answers = (
         [translation.text for translation in word.translations]
@@ -410,7 +414,7 @@ def _input_item(
         word_id=word.id,
         word_content_version=word.content_version,
         word_training_version=word.training_version,
-        word_progress_version=schedule.progress_version,
+        word_progress_version=progress_version,
         position=position,
         prompt=prompt,
         options=[],
@@ -669,7 +673,7 @@ async def create_session(body: SessionIn, auth: WriteAuth, db: Db) -> SessionOut
                         target,
                         body.direction,
                         len(session.items),
-                        schedules[target.id],
+                        schedules[target.id].progress_version,
                         verb_forms=target.id == forms_word,
                     )
                 )
@@ -771,7 +775,9 @@ async def prepare_offline_pack(
             if schedule is None:
                 schedule = WordProgress(owner_id=owner_id, word_id=word.id, progress_version=1)
                 db.add(schedule)
-            session.items.append(_input_item(word, session.direction, position, schedule))
+            session.items.append(
+                _input_item(word, session.direction, position, schedule.progress_version)
+            )
         if not session.items:
             await db.rollback()
             return None
@@ -976,7 +982,9 @@ async def _populate_offline_tracks(
                 schedule = WordProgress(owner_id=owner_id, word_id=word.id, progress_version=1)
                 db.add(schedule)
             if choice is None:
-                item = _input_item(word, track.direction, len(track.items), schedule)
+                item = _input_item(
+                    word, track.direction, len(track.items), schedule.progress_version
+                )
             else:
                 prompt, options, correct = choice
                 item = TrainingItem(
@@ -1010,6 +1018,56 @@ async def _session_words(session: TrainingSession, auth: CurrentAuth, db: Db) ->
     }
 
 
+def _item_snapshot(
+    session: TrainingSession, item: TrainingItem, word: Word | None
+) -> dict[str, Any]:
+    result: dict[str, Any] | None = None
+    if word is None and item.outcome is not None and item.outcome != "unavailable":
+        state = "done"
+        result = _answer_out(item, None).model_dump()
+    elif word is None:
+        state = "done"
+        result = UnavailableOut(reason="word_deleted", progress=None).model_dump()
+    elif item.outcome is not None:
+        state = "done"
+        result = _answer_out(item, word.progress).model_dump()
+    elif item_unavailable(session, item, word):
+        state = "done"
+        result = UnavailableOut(progress=word.progress).model_dump()
+    elif item.answered_at is not None:
+        state = "retryable"
+        result = {
+            "outcome": "retryable",
+            "correct": False,
+            "delta": item.delta if item.delta is not None else 0,
+            "progress": word.progress,
+        }
+        if item.chosen_option is not None:
+            result["chosen_option"] = item.chosen_option
+        if item.submitted_text is not None:
+            result["submitted_text"] = item.submitted_text
+            if item.expected_verb_forms is not None:
+                result["incorrect_forms"] = _incorrect_forms(
+                    item.expected_verb_forms, item.submitted_text
+                )
+    elif item.revealed_at is not None:
+        state = "revealed"
+        result = RevealOut(expected_answers=item.expected_answers or []).model_dump()
+    else:
+        state = "open"
+    return {
+        "id": item.id,
+        "word_id": item.word_id,
+        "prompt": item.prompt,
+        "options": item.options,
+        "transcription": _prompt_transcription(word, session.mode, session.direction),
+        **({"asks_verb_forms": True} if item.expected_verb_forms is not None else {}),
+        **({"snapshot_revision": item.snapshot_revision} if item.snapshot_revision else {}),
+        "state": state,
+        "result": result,
+    }
+
+
 async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db) -> dict[str, Any]:
     items = session.items
     if session.mode == "matching":
@@ -1035,56 +1093,7 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
             ):
                 raise HTTPException(409, "invalid_matching_snapshot")
             offset += size
-    words = await _session_words(session, auth, db)
-    output = []
-    for item in items:
-        word = words.get(item.word_id) if item.word_id else None
-        result: dict[str, Any] | None = None
-        if word is None and item.outcome is not None and item.outcome != "unavailable":
-            state = "done"
-            result = _answer_out(item, None).model_dump()
-        elif word is None:
-            state = "done"
-            result = UnavailableOut(reason="word_deleted", progress=None).model_dump()
-        elif item.outcome is not None:
-            state = "done"
-            result = _answer_out(item, word.progress).model_dump()
-        elif item_unavailable(session, item, word):
-            state = "done"
-            result = UnavailableOut(progress=word.progress).model_dump()
-        elif item.answered_at is not None:
-            state = "retryable"
-            result = {
-                "outcome": "retryable",
-                "correct": False,
-                "delta": item.delta if item.delta is not None else 0,
-                "progress": word.progress,
-            }
-            if item.chosen_option is not None:
-                result["chosen_option"] = item.chosen_option
-            if item.submitted_text is not None:
-                result["submitted_text"] = item.submitted_text
-                if item.expected_verb_forms is not None:
-                    result["incorrect_forms"] = _incorrect_forms(
-                        item.expected_verb_forms, item.submitted_text
-                    )
-        elif item.revealed_at is not None:
-            state = "revealed"
-            result = RevealOut(expected_answers=item.expected_answers or []).model_dump()
-        else:
-            state = "open"
-        output.append(
-            {
-                "id": item.id,
-                "word_id": item.word_id,
-                "prompt": item.prompt,
-                "options": item.options,
-                "transcription": _prompt_transcription(word, session.mode, session.direction),
-                **({"asks_verb_forms": True} if item.expected_verb_forms is not None else {}),
-                "state": state,
-                "result": result,
-            }
-        )
+    session_words = await _session_words(session, auth, db)
     return {
         "id": session.id,
         "mode": session.mode,
@@ -1096,7 +1105,10 @@ async def _session_snapshot(session: TrainingSession, auth: CurrentAuth, db: Db)
         "requested_size": int(session.requested_size)
         if session.requested_size and session.requested_size != "all"
         else session.requested_size,
-        "items": output,
+        "items": [
+            _item_snapshot(session, item, session_words.get(item.word_id) if item.word_id else None)
+            for item in items
+        ],
     }
 
 
@@ -1249,6 +1261,11 @@ async def _owned_item_and_word(
     return item, word
 
 
+def _require_item_revision(item: TrainingItem, revision: int) -> None:
+    if item.snapshot_revision != revision:
+        raise HTTPException(409, "training_item_changed")
+
+
 def _owned_sessions(auth: CurrentAuth) -> Select[str]:
     return select(TrainingSession.id).where(
         TrainingSession.owner_id == auth.user.id, TrainingSession.status == "active"
@@ -1272,11 +1289,12 @@ def _eligible(
 
 
 async def _updated_item_state(
-    item: TrainingItem, auth: CurrentAuth, db: Db
+    item: TrainingItem, auth: CurrentAuth, db: Db, revision: int
 ) -> tuple[int | None, str | None]:
     # Read the outcome while the write transaction still holds the SQLite lock.
     # The word may already be deleted if deletion won before the item update.
     await db.refresh(item)
+    _require_item_revision(item, revision)
     word_progress = await db.scalar(
         select(Word.progress).where(Word.id == item.word_id, Word.owner_id == auth.user.id)
     )
@@ -1289,9 +1307,112 @@ async def _updated_item_state(
     return word_progress, session_status
 
 
-@router.post("/items/{item_id}/reveal")
-async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | TerminalOut:
+class ItemWordOut(BaseModel):
+    word: WordOut
+    item: dict[str, Any]
+
+
+@router.patch("/items/{item_id}/word")
+async def refresh_item_word(
+    item_id: str,
+    body: WordIn,
+    auth: WriteAuth,
+    db: Db,
+    if_match: Annotated[list[str] | None, Header(alias="If-Match")] = None,
+    revision: TrainingRevision = 0,
+) -> ItemWordOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
+    _require_item_revision(item, revision)
+    session = item.session
+    if session.is_offline or session.mode not in ("choice", "input"):
+        raise HTTPException(422, "invalid_edit_for_mode")
+    if session.status != "active":
+        raise HTTPException(409, "session_finished")
+    if (
+        word is None
+        or item.outcome is not None
+        or item.revealed_at is not None
+        or item_unavailable(session, item, word)
+    ):
+        raise HTTPException(409, "item_closed")
+    if if_match is not None and (
+        len(if_match) != 1 or if_match[0].strip(" \t") != f'"{word.id}:{word.edit_revision}"'
+    ):
+        raise HTTPException(412, "word_changed")
+
+    with word_errors():
+        await words.replace_word(db, word, body)
+        if session.mode == "choice":
+            pool_filters = [Word.owner_id == auth.user.id, Word.is_excluded.is_(False)]
+            if not session.include_learned:
+                pool_filters.append(Word.is_learned.is_(False))
+            pool = list(await db.scalars(select(Word).where(*pool_filters)))
+            built = _build_item(word, [*pool, *distractors.choice_candidates()], session.direction)
+            if built is None:
+                raise HTTPException(409, "not_enough_words")
+            prompt, options, correct_option = built
+            expected_answers = expected_verb_forms = None
+        else:
+            rebuilt = _input_item(
+                word,
+                session.direction,
+                item.position,
+                item.word_progress_version,
+                verb_forms=item.expected_verb_forms is not None,
+            )
+            prompt, options, correct_option = rebuilt.prompt, rebuilt.options, None
+            expected_answers, expected_verb_forms = (
+                rebuilt.expected_answers,
+                rebuilt.expected_verb_forms,
+            )
+
+        letter_hints = item.letter_hints
+        if letter_hints and {
+            normalize_answer(answer) for answer in item.expected_answers or []
+        }.isdisjoint(normalize_answer(answer) for answer in expected_answers or []):
+            letter_hints = 0
+
+        # The word and snapshot commit together. Retain the first-attempt markers
+        # and versions that protect score/schedule from double credit.
+        claimed = await db.execute(
+            update(TrainingItem)
+            .where(
+                TrainingItem.id == item.id,
+                TrainingItem.session_id.in_(_owned_sessions(auth)),
+                TrainingItem.snapshot_revision == revision,
+                TrainingItem.outcome.is_(None),
+                TrainingItem.revealed_at.is_(None),
+            )
+            .values(
+                prompt=prompt,
+                options=options,
+                correct_option=correct_option,
+                expected_answers=expected_answers,
+                expected_verb_forms=expected_verb_forms,
+                chosen_option=None,
+                submitted_text=None,
+                letter_hints=letter_hints,
+                word_content_version=word.content_version,
+                snapshot_revision=revision + 1,
+            )
+        )
+        if claimed.rowcount != 1:  # type: ignore[attr-defined]
+            raise HTTPException(409, "training_item_changed")
+        await db.refresh(item)
+        result = ItemWordOut(
+            word=await words.word_out(db, auth.user.id, word),
+            item=_item_snapshot(session, item, word),
+        )
+        await db.commit()
+        return result
+
+
+@router.post("/items/{item_id}/reveal")
+async def reveal_item(
+    item_id: str, auth: CurrentAuth, db: Db, revision: TrainingRevision = 0
+) -> RevealOut | TerminalOut:
+    item, word = await _owned_item_and_word(item_id, auth, db)
+    _require_item_revision(item, revision)
     if item.session.is_offline:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_answer_for_mode")
 
@@ -1317,6 +1438,7 @@ async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | Te
             .where(
                 TrainingItem.id == item.id,
                 TrainingItem.session_id.in_(_owned_sessions(auth)),
+                TrainingItem.snapshot_revision == revision,
                 TrainingItem.outcome.is_(None),
             )
             .values(
@@ -1335,13 +1457,14 @@ async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | Te
             .where(
                 TrainingItem.id == item.id,
                 TrainingItem.session_id.in_(_owned_sessions(auth)),
+                TrainingItem.snapshot_revision == revision,
                 TrainingItem.outcome.is_(None),
             )
             .values(
                 outcome=case((eligible, "assisted"), else_="unavailable"), delta=0, answered_at=now
             )
         )
-    word_progress, session_status = await _updated_item_state(item, auth, db)
+    word_progress, session_status = await _updated_item_state(item, auth, db, revision)
     if session_status != "active" and item.outcome is None:
         raise HTTPException(409, "session_finished")
 
@@ -1352,8 +1475,11 @@ async def reveal_item(item_id: str, auth: CurrentAuth, db: Db) -> RevealOut | Te
 
 
 @router.post("/items/{item_id}/skip")
-async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
+async def skip_item(
+    item_id: str, auth: CurrentAuth, db: Db, revision: TrainingRevision = 0
+) -> TerminalOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
+    _require_item_revision(item, revision)
     if word is None:
         if item.outcome is not None and item.outcome != "unavailable":
             return _answer_out(item, None)
@@ -1366,6 +1492,7 @@ async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
             .where(
                 TrainingItem.id == item.id,
                 TrainingItem.session_id.in_(_owned_sessions(auth)),
+                TrainingItem.snapshot_revision == revision,
                 TrainingItem.outcome.is_(None),
             )
             .values(
@@ -1386,7 +1513,7 @@ async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
                 answered_at=utcnow(),
             )
         )
-        word_progress, session_status = await _updated_item_state(item, auth, db)
+        word_progress, session_status = await _updated_item_state(item, auth, db, revision)
     else:
         word_progress = word.progress
         session_status = item.session.status
@@ -1396,8 +1523,11 @@ async def skip_item(item_id: str, auth: CurrentAuth, db: Db) -> TerminalOut:
 
 
 @router.post("/items/{item_id}/hint")
-async def hint_item(item_id: str, body: LetterHintIn, auth: CurrentAuth, db: Db) -> LetterHintOut:
+async def hint_item(
+    item_id: str, body: LetterHintIn, auth: CurrentAuth, db: Db, revision: TrainingRevision = 0
+) -> LetterHintOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
+    _require_item_revision(item, revision)
     if (
         item.session.is_offline
         or item.session.mode not in ("input", "cloze")
@@ -1411,25 +1541,31 @@ async def hint_item(item_id: str, body: LetterHintIn, auth: CurrentAuth, db: Db)
     ):
         raise HTTPException(409, "item_closed")
     shown, complete = hinted_text(body.text, item.expected_answers)
-    if normalize_answer(body.text) and normalize_answer(body.text) in {
+    normalized_text = normalize_answer(body.text)
+    already_correct = bool(normalized_text) and normalized_text in {
         normalize_answer(answer) for answer in item.expected_answers
-    }:
-        return LetterHintOut(text=body.text, complete=True)
+    }
     claimed = await db.execute(
         update(TrainingItem)
         .where(
             TrainingItem.id == item.id,
             TrainingItem.session_id.in_(_owned_sessions(auth)),
+            TrainingItem.snapshot_revision == revision,
             TrainingItem.outcome.is_(None),
             _eligible(auth, include_learned=item.session.include_learned),
         )
-        .values(letter_hints=TrainingItem.letter_hints + 1)
+        .values(letter_hints=TrainingItem.letter_hints + int(not already_correct))
     )
     if claimed.rowcount != 1:  # type: ignore[attr-defined]
-        await db.rollback()
+        await db.refresh(item)
+        _require_item_revision(item, revision)
         raise HTTPException(409, "item_closed")
     await db.commit()
-    return LetterHintOut(text=shown, complete=complete)
+    return (
+        LetterHintOut(text=body.text, complete=True)
+        if already_correct
+        else LetterHintOut(text=shown, complete=complete)
+    )
 
 
 @router.post("/items/{item_id}/answer")
@@ -1438,8 +1574,10 @@ async def answer_item(
     body: AnswerIn | TextAnswerIn | VerbFormsAnswerIn | GradeAnswerIn,
     auth: CurrentAuth,
     db: Db,
+    revision: TrainingRevision = 0,
 ) -> TerminalOut:
     item, word = await _owned_item_and_word(item_id, auth, db)
+    _require_item_revision(item, revision)
 
     if word is None:
         if item.outcome is not None and item.outcome != "unavailable":
@@ -1538,6 +1676,7 @@ async def answer_item(
         .where(
             TrainingItem.id == item.id,
             TrainingItem.session_id.in_(_owned_sessions(auth)),
+            TrainingItem.snapshot_revision == revision,
             TrainingItem.outcome.is_(None),
             card_ready,
             *attempt_guard,
@@ -1659,7 +1798,7 @@ async def answer_item(
                         delta=change,
                     )
                 )
-    word_progress, session_status = await _updated_item_state(item, auth, db)
+    word_progress, session_status = await _updated_item_state(item, auth, db, revision)
     if session_status != "active" and claimed.rowcount != 1 and item.outcome is None:  # type: ignore[attr-defined]
         raise HTTPException(409, "session_finished")
 

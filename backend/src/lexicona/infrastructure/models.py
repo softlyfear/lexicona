@@ -337,6 +337,7 @@ class TrainingItem(Base):
     word_content_version: Mapped[int]
     word_training_version: Mapped[int] = mapped_column(default=1, server_default=text("1"))
     word_progress_version: Mapped[int] = mapped_column(default=1, server_default=text("1"))
+    snapshot_revision: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     position: Mapped[int]
     prompt: Mapped[str] = mapped_column(Text)
     options: Mapped[list[str]] = mapped_column(JSON)

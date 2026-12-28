@@ -103,8 +103,7 @@ async def test_assistance_is_terminal_and_uses_snapshot(
     edit = await alice.put(
         f"/api/words/{word['id']}", json={"headword": "cat", "translations": ["котик"]}
     )
-    assert edit.json()["progress"] == 0
-    await set_progress(app, word["id"], 53)
+    assert edit.json()["progress"] == 53
 
     url = f"/api/training/items/{item['id']}"
     response = await alice.post(f"{url}/reveal")

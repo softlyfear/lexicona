@@ -14,7 +14,7 @@ import { AiTranslationAccess } from '../aiTranslationAccess'
 import { ApiError, api, type DictionaryLookup, type VerbFormsLookup, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
 import * as speech from '../speech'
-import { dialog, cancelDialog, acceptDialog } from '../testDialogs'
+import { dialog, acceptDialog } from '../testDialogs'
 import { ConfirmDialogHost } from './ConfirmDialog'
 import { WordForm } from './WordForm'
 
@@ -104,7 +104,6 @@ it('drops old forms on rename and lets the server resolve forms for the new head
   })
   expect(screen.queryByRole('textbox', { name: 'Past Simple' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ headword: 'read' }))
   expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('verb_forms')
 })
@@ -239,7 +238,6 @@ it('validates edits to existing forms before saving', async () => {
   expect(submit).not.toHaveBeenCalled()
   await user.type(participle, 'been')
   await user.click(save)
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       verb_forms: { past_simple: ['was', 'were'], past_participle: ['been'] },
@@ -247,7 +245,7 @@ it('validates edits to existing forms before saving', async () => {
   )
 })
 
-it('marks removal of saved forms dirty, permits canceling the reset and sends null when confirmed', async () => {
+it('marks removal of saved forms dirty and saves without confirmation', async () => {
   const user = userEvent.setup()
   const dirty = vi.fn()
   const { submit } = form(
@@ -264,12 +262,7 @@ it('marks removal of saved forms dirty, permits canceling the reset and sends nu
   expect(dirty).toHaveBeenCalledWith(true)
   const save = screen.getByRole('button', { name: 'Сохранить' })
   await user.click(save)
-  expect(within(dialog()).getByRole('heading', { name: 'Изменить формы глагола?' })).toBeVisible()
-  expect(dialog()).toHaveTextContent('Изменение форм глагола сбросит прогресс.')
-  await cancelDialog()
-  expect(submit).not.toHaveBeenCalled()
-  await user.click(save)
-  await acceptDialog('Сохранить')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verb_forms: null }))
 })
 
@@ -1234,7 +1227,6 @@ it('автоматически подставляет fallback IPA и сохра
   expect(dirty).toHaveBeenCalledWith(true)
   expect(screen.getByRole('button', { name: 'книга' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       translations: ['ручной', 'книга'],
@@ -1248,7 +1240,6 @@ it('автоматически подставляет fallback IPA и сохра
   await user.clear(screen.getByLabelText('Транскрипция'))
   await user.type(screen.getByLabelText('Транскрипция'), 'new')
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit.mock.calls[1][0].source_refs).toEqual([
     { source_id: source.id, entry_id: 1, field: 'translation', value: 'книга' },
   ])
@@ -1520,7 +1511,6 @@ it('добавляет машинный перевод без ударения �
   expect(screen.getByLabelText(/Переводы/)).toHaveValue('ручной\nпритворись, пока не получится')
   expect(screen.getByRole('button', { name: 'притворись, пока не получится' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       translations: ['ручной', 'притворись, пока не получится'],
@@ -1550,7 +1540,6 @@ it('показывает варианты DeepSeek и автоматически
   expect(screen.getByRole('button', { name: 'US — американская транскрипция' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'второй перевод' }))
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       translations: ['ручной', 'второй перевод'],
@@ -1590,7 +1579,6 @@ it('подставляет американскую IPA для словарно�
   expect(screen.getByRole('button', { name: 'US — американская транскрипция' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'перейти к делу' }))
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       headword: 'cut to the chase',
@@ -1838,7 +1826,6 @@ it('отправляет один перевод, если строки совп
   const { submit } = form({ ...word, translations: [] })
   await user.type(screen.getByLabelText(/Переводы/), "кот{enter}кот.{enter}Don’t{enter}don't")
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({ headword: 'book', translations: ['кот', 'Don’t'] }),
   )
@@ -1884,25 +1871,20 @@ it('distinguishes a single translation containing NUL from two separate translat
   const { submit } = form({ ...word, translations: ['книга\0книжка'] })
   fireEvent.change(screen.getByLabelText(/Переводы/), { target: { value: 'книга\nкнижка' } })
   await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-  expect(dialog()).toHaveTextContent('Изменение слова или набора переводов сбросит прогресс.')
-  await cancelDialog()
-  expect(submit).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ translations: ['книга', 'книжка'] }),
+  )
 })
 
-it('предупреждает о сбросе прогресса при смене переводов', async () => {
+it('сохраняет новые переводы без подтверждения сброса', async () => {
   const user = userEvent.setup()
   const { submit } = form()
   const translations = screen.getByLabelText(/Переводы/)
   await user.clear(translations)
   await user.type(translations, 'новый')
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  expect(
-    within(dialog()).getByRole('heading', { name: 'Изменить слово или переводы?' }),
-  ).toBeVisible()
-  expect(dialog()).toHaveTextContent('Изменение слова или набора переводов сбросит прогресс.')
-  await cancelDialog()
-  expect(submit).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
-  expect(submit).toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ translations: ['новый'] }),
+  )
 })

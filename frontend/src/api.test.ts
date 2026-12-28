@@ -339,7 +339,6 @@ describe('api', () => {
     await api.getAdminWord(id, snapshot.id, signal)
     await api.createAdminWord(id, word)
     await api.updateAdminWord(id, snapshot, word)
-    await api.updateAdminWord(id, snapshot, word, true)
     await api.deleteAdminWord(id, snapshot)
 
     const base = '/api/admin/users/owner%20%26%2Ftwo'
@@ -378,13 +377,6 @@ describe('api', () => {
         url: `${base}/words/word-id`,
         method: 'PUT',
         body: { word },
-        csrf: 'session-csrf',
-        precondition: snapshot.edit_token,
-      },
-      {
-        url: `${base}/words/word-id`,
-        method: 'PUT',
-        body: { word, confirm_reset: true },
         csrf: 'session-csrf',
         precondition: snapshot.edit_token,
       },
@@ -1120,6 +1112,50 @@ describe('api', () => {
       expect(init.method).toBe('POST')
       expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'secret' })
       expect(init.body).toBeUndefined()
+    }
+  })
+
+  it('pins edits and subsequent actions to the displayed training revision', async () => {
+    setCsrfToken('session-csrf')
+    const fetchMock = mockFetch(200, {})
+    const word = {
+      headword: 'owl',
+      translations: ['ночная сова'],
+      transcription: null,
+      example_en: null,
+      example_ru: null,
+      note: null,
+    }
+    await api.updateTrainingWord('item', { id: 'word-id', edit_revision: 3 }, word, 2)
+    await api.answer('item', 1, 3)
+    await api.answerText('item', 'ночная сова', 3)
+    await api.answerVerbForms('item', 'went', 'gone', 3)
+    await api.letterHint('item', '', 3)
+    await api.revealAnswer('item', 3)
+    await api.skipItem('item', 3)
+    const [[path, edit], ...actions] = fetchMock.mock.calls as unknown as [string, RequestInit][]
+    expect(path).toBe('/api/training/items/item/word')
+    expect(edit.method).toBe('PATCH')
+    expect(JSON.parse(edit.body as string)).toEqual(word)
+    expect(edit.headers).toMatchObject({
+      'If-Match': '"word-id:3"',
+      'X-Training-Revision': '2',
+      'X-CSRF-Token': 'session-csrf',
+    })
+    expect(actions.map(([url]) => url.split('/').at(-1))).toEqual([
+      'answer',
+      'answer',
+      'answer',
+      'hint',
+      'reveal',
+      'skip',
+    ])
+    for (const [, action] of actions) {
+      expect(action.method).toBe('POST')
+      expect(action.headers).toMatchObject({
+        'X-Training-Revision': '3',
+        'X-CSRF-Token': 'session-csrf',
+      })
     }
   })
 

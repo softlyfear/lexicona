@@ -218,7 +218,7 @@ async def test_input_snapshot_stale_meaning_and_difficulty(app: FastAPI, alice: 
         "submitted_text": "кошка",
         "expected_answers": ["кот", "кошка"],
         "delta": 0,
-        "progress": 0,
+        "progress": 50,
     }
     item = await start_input(alice)
     await alice.put("/api/auth/settings", json={"difficulty": "very_easy"})

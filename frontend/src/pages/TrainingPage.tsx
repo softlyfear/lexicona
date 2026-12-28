@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   DEFAULT_AUTO_CHECK_SECONDS,
   loadStoredTraining,
@@ -807,6 +807,12 @@ type Action =
   | { kind: 'reveal' }
   | { kind: 'skip' }
 
+type ReviewedItem = {
+  result: TerminalResult | undefined
+  revealed: string[] | null
+  skippedAfterFeedback?: boolean
+}
+
 function trainingPromptLanguage(
   session: TrainingSession,
   item: TrainingSession['items'][number] | undefined,
@@ -840,19 +846,22 @@ export function Run({
 }) {
   const queryClient = useQueryClient()
   const { preferences } = useSpeech()
-  const snapshots = session.items as (ResumedItem | undefined)[]
+  const [refreshedItems, setRefreshedItems] = useState<Record<string, ResumedItem>>({})
+  const snapshots = session.items.map((item) => refreshedItems[item.id] ?? (item as ResumedItem))
   const first = snapshots.findIndex((item) => item?.state !== 'done')
   const initialIndex = first < 0 ? session.items.length : first
   const initial = snapshots[initialIndex]
   const initialResult = initial && resumedResult(initial)
   const [index, setIndex] = useState(initialIndex)
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null)
+  const [history, setHistory] = useState<Record<number, ReviewedItem>>({})
   const [initialText = '', initialParticiple = ''] = writtenAnswer(
     initialResult,
     initial?.asks_verb_forms,
   )
   const [text, setText] = useState(initialText)
   const [participle, setParticiple] = useState(initialParticiple)
-  const [revealed, setRevealed] = useState<string[] | null>(
+  const [liveReveal, setRevealed] = useState<string[] | null>(
     initial?.result?.outcome === 'revealed' ? initial.result.expected_answers : null,
   )
   const [attempt, setAttempt] = useState<TerminalResult | null>(initialResult ?? null)
@@ -863,6 +872,7 @@ export function Run({
   const [transcriptions, setTranscriptions] = useState<Record<string, string | null>>({})
   const [autoCandidate, setAutoCandidate] = useState<string | null>(null)
   const advancedItem = useRef<string | null>(null)
+  const skippedAttempt = useRef<TerminalResult | null>(null)
   const active = useRef(true)
   const speechRequest = useRef<{ generation: number; revision: number } | null>(null)
   const [nextPending, setNextPending] = useState(false)
@@ -870,35 +880,43 @@ export function Run({
   const answerInput = useRef<HTMLInputElement>(null)
   const choiceOptions = useRef<HTMLDivElement>(null)
   const retryFocus = useRef<HTMLElement | null>(null)
-  const item = session.items[index]
-  const asksVerbForms = item?.asks_verb_forms ?? false
-  const result = attempt ?? undefined
+  const liveItem = snapshots[index]
+  const revisionArgs: [number?] =
+    liveItem?.snapshot_revision === undefined ? [] : [liveItem.snapshot_revision]
+  const browsing = historyIndex !== null
+  const liveAsksVerbForms = liveItem?.asks_verb_forms ?? false
   const done = index >= session.items.length
-  const canRetry = result?.outcome === 'answered' && 'correct' in result && !result.correct
-  const incorrectForms = result && 'incorrect_forms' in result ? result.incorrect_forms : undefined
-  const objectiveReveal = session.mode !== 'cards' && revealed !== null
-  const itemKey = item ? `${session.id}:${item.id}` : null
+  const canRetry = attempt?.outcome === 'answered' && 'correct' in attempt && !attempt.correct
+  const objectiveReveal = session.mode !== 'cards' && liveReveal !== null
+  const itemKey = liveItem ? `${session.id}:${liveItem.id}` : null
   const { cancel: cancelAuto, pending: autoPending } = useAutoAdvance(
     itemKey && autoCandidate === itemKey ? itemKey : null,
     autoAdvance,
-    paused || finishing || editingId !== null,
+    browsing || paused || finishing || editingId !== null,
     next,
   )
   const action = useMutation({
     mutationFn: (value: Action) => {
       switch (value.kind) {
         case 'choice':
-          return api.answer(item.id, value.option)
+          return api.answer(liveItem.id, value.option, ...revisionArgs)
         case 'text':
-          return api.answerText(item.id, value.text)
+          return api.answerText(liveItem.id, value.text, ...revisionArgs)
         case 'verbForms':
-          return api.answerVerbForms(item.id, value.pastSimple, value.pastParticiple)
+          return api.answerVerbForms(
+            liveItem.id,
+            value.pastSimple,
+            value.pastParticiple,
+            ...revisionArgs,
+          )
         case 'grade':
-          return api.answerCard(item.id, value.grade)
+          return api.answerCard(liveItem.id, value.grade)
         case 'reveal':
-          return session.mode === 'cards' ? api.revealCard(item.id) : api.revealAnswer(item.id)
+          return session.mode === 'cards'
+            ? api.revealCard(liveItem.id)
+            : api.revealAnswer(liveItem.id, ...revisionArgs)
         case 'skip':
-          return api.skipItem(item.id)
+          return api.skipItem(liveItem.id, ...revisionArgs)
       }
     },
     onSuccess: (data) => {
@@ -910,7 +928,7 @@ export function Run({
         return
       }
       if (data.outcome === 'answered' && 'submitted_text' in data) {
-        const [answer = '', second = ''] = writtenAnswer(data, asksVerbForms)
+        const [answer = '', second = ''] = writtenAnswer(data, liveAsksVerbForms)
         setText(answer)
         setParticiple(second)
       }
@@ -930,10 +948,11 @@ export function Run({
         )
           speak(data.expected_answers.join(', '), language)
       }
+      if (data.outcome === 'skipped' && canRetry) skippedAttempt.current = attempt
       setAttempt(data)
       setAutoCandidate(
-        autoAdvance && data.outcome === 'answered' && 'correct' in data && data.correct
-          ? `${session.id}:${item.id}`
+        autoAdvance && !canRetry && data.outcome === 'answered' && 'correct' in data && data.correct
+          ? itemKey
           : null,
       )
       if (data.outcome === 'answered' && 'correct' in data && !data.correct) {
@@ -963,7 +982,7 @@ export function Run({
   }, [queryClient])
 
   const busy = action.isPending || nextPending
-  const disabled = busy || hintPending || objectiveReveal || (!!result && !canRetry)
+  const disabled = browsing || busy || hintPending || objectiveReveal || (!!attempt && !canRetry)
 
   useEffect(() => {
     if (action.isPending) return
@@ -983,52 +1002,23 @@ export function Run({
     }
   }, [action.isPending, action.isError, canRetry, disabled, editingId, finishing, paused])
 
-  const performRef = useRef(perform)
-  useEffect(() => {
-    performRef.current = perform
-  })
-
   const typedSinceHint = useRef(false)
   const [composing, setComposing] = useState(false)
   const submittedText =
-    result?.outcome === 'answered' && 'submitted_text' in result ? result.submitted_text : null
+    attempt?.outcome === 'answered' && 'submitted_text' in attempt ? attempt.submitted_text : null
   const emptyAnswer =
-    /^\s*\.?\s*$/u.test(text) || (asksVerbForms && /^\s*\.?\s*$/u.test(participle))
-
-  useEffect(() => {
-    if (!autoCheck || (session.mode !== 'input' && session.mode !== 'cloze')) return
-    if (disabled || paused || finishing || revealed || editingId) return
-    const enteredText = asksVerbForms ? `${text}\n${participle}` : text
-    if (!typedSinceHint.current || composing || enteredText === submittedText || emptyAnswer) return
-    const timer = window.setTimeout(() => {
-      if (locked.current || !typedSinceHint.current) return
-      typedSinceHint.current = false
-      performRef.current(
-        asksVerbForms
-          ? { kind: 'verbForms', pastSimple: text, pastParticiple: participle }
-          : { kind: 'text', text },
-      )
-    }, autoCheckSeconds * 1000)
-    return () => window.clearTimeout(timer)
-  }, [
-    asksVerbForms,
-    autoCheck,
-    autoCheckSeconds,
-    composing,
-    disabled,
-    editingId,
-    emptyAnswer,
-    finishing,
-    paused,
-    participle,
-    revealed,
-    session.mode,
-    submittedText,
-    text,
-  ])
+    /^\s*\.?\s*$/u.test(text) || (liveAsksVerbForms && /^\s*\.?\s*$/u.test(participle))
 
   function perform(value: Action) {
-    if (paused || finishing || locked.current || objectiveReveal || (result && !canRetry)) return
+    if (
+      browsing ||
+      paused ||
+      finishing ||
+      locked.current ||
+      objectiveReveal ||
+      (attempt && !canRetry)
+    )
+      return
     const focused = document.activeElement
     const input = answerInput.current
     retryFocus.current = null
@@ -1054,7 +1044,7 @@ export function Run({
     setHintError('')
     cancelSpeech()
     if (value.kind === 'choice' && session.mode === 'choice') {
-      const spoken = item.options[value.option]
+      const spoken = liveItem.options[value.option]
       const answerLanguage = session.direction === 'en_ru' ? 'ru' : 'en'
       if (spoken && speechEnabled(answerLanguage)) speak(spoken, answerLanguage)
     }
@@ -1063,11 +1053,49 @@ export function Run({
     action.mutate(value)
   }
 
+  const performRef = useRef(perform)
+  useEffect(() => {
+    performRef.current = perform
+  })
+
+  useEffect(() => {
+    if (!autoCheck || (session.mode !== 'input' && session.mode !== 'cloze')) return
+    if (disabled || paused || finishing || liveReveal || editingId) return
+    const enteredText = liveAsksVerbForms ? `${text}\n${participle}` : text
+    if (!typedSinceHint.current || composing || enteredText === submittedText || emptyAnswer) return
+    const timer = window.setTimeout(() => {
+      if (locked.current || !typedSinceHint.current) return
+      typedSinceHint.current = false
+      performRef.current(
+        liveAsksVerbForms
+          ? { kind: 'verbForms', pastSimple: text, pastParticiple: participle }
+          : { kind: 'text', text },
+      )
+    }, autoCheckSeconds * 1000)
+    return () => window.clearTimeout(timer)
+  }, [
+    liveAsksVerbForms,
+    autoCheck,
+    autoCheckSeconds,
+    composing,
+    disabled,
+    editingId,
+    emptyAnswer,
+    finishing,
+    paused,
+    participle,
+    liveReveal,
+    session.mode,
+    submittedText,
+    text,
+  ])
+
   async function next() {
     if (
       !itemKey ||
+      browsing ||
       advancedItem.current === itemKey ||
-      (!result && !revealed) ||
+      (!attempt && !liveReveal) ||
       busy ||
       (canRetry && locked.current) ||
       paused ||
@@ -1076,13 +1104,20 @@ export function Run({
     )
       return
     advancedItem.current = itemKey
-    if (canRetry || (!result && revealed)) {
+    let review: ReviewedItem = skippedAttempt.current
+      ? { result: skippedAttempt.current, revealed: liveReveal, skippedAfterFeedback: true }
+      : { result: attempt ?? undefined, revealed: liveReveal }
+    if (canRetry || (!attempt && liveReveal)) {
       locked.current = true
       setNextPending(true)
       const revision = getSessionRevision()
       try {
-        await api.skipItem(item.id)
+        const closed = await api.skipItem(liveItem.id, ...revisionArgs)
         if (!active.current || revision !== getSessionRevision()) return
+        review =
+          closed.outcome === 'skipped'
+            ? { ...review, skippedAfterFeedback: true }
+            : { result: closed, revealed: null }
       } catch (error) {
         if (active.current && revision === getSessionRevision()) {
           advancedItem.current = null
@@ -1101,7 +1136,7 @@ export function Run({
       (candidate, position) => position > index && candidate?.state !== 'done',
     )
     const nextIndex = following < 0 ? session.items.length : following
-    const nextItem = session.items[nextIndex]
+    const nextItem = snapshots[nextIndex]
     const promptLanguage = trainingPromptLanguage(session, nextItem)
     if (preferences.autoPrompt && speechEnabled(promptLanguage, preferences) && nextItem)
       speak(nextItem.prompt, promptLanguage)
@@ -1116,7 +1151,9 @@ export function Run({
     setParticiple(second)
     setRevealed(snapshot?.result?.outcome === 'revealed' ? snapshot.result.expected_answers : null)
     setAttempt(nextResult ?? null)
+    skippedAttempt.current = null
     setEditNote('')
+    setHistory((previous) => ({ ...previous, [index]: review }))
     setIndex(nextIndex)
   }
 
@@ -1124,7 +1161,7 @@ export function Run({
     event.preventDefault()
     if (composing || emptyAnswer) return
     perform(
-      asksVerbForms
+      liveAsksVerbForms
         ? { kind: 'verbForms', pastSimple: text, pastParticiple: participle }
         : { kind: 'text', text },
     )
@@ -1140,7 +1177,7 @@ export function Run({
     const revision = getSessionRevision()
     const current = () => active.current && revision === getSessionRevision()
     try {
-      const revealed = await api.letterHint(item.id, text)
+      const revealed = await api.letterHint(liveItem.id, text, ...revisionArgs)
       if (!current()) return
       setText(revealed.text)
       if (revealed.complete) {
@@ -1158,7 +1195,7 @@ export function Run({
   }
 
   useEffect(() => {
-    if (paused || done || session.mode !== 'choice') return
+    if (browsing || paused || done || session.mode !== 'choice') return
     function onKey(event: KeyboardEvent) {
       if (finishing || editingId || event.repeat) return
       if (
@@ -1168,10 +1205,10 @@ export function Run({
       )
         return
       const n = Number(event.key)
-      if ((!result || canRetry) && /^[1-6]$/.test(event.key) && n <= item.options.length)
+      if ((!attempt || canRetry) && /^[1-6]$/.test(event.key) && n <= liveItem.options.length)
         perform({ kind: 'choice', option: n - 1 })
       else if (
-        result &&
+        attempt &&
         !canRetry &&
         !autoPending &&
         (event.key === 'Enter' || event.key === ' ')
@@ -1184,10 +1221,78 @@ export function Run({
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  if (done) {
-    return <TrainingSummary sessionId={session.id} onFinish={onFinish} finishing={finishing} />
+  const visibleIndex = historyIndex ?? index
+  const navigationBlocked = busy || hintPending || paused || finishing || editingId !== null
+  function browse(offset: number) {
+    const destination = visibleIndex + offset
+    if (
+      navigationBlocked ||
+      (locked.current && (!attempt || canRetry)) ||
+      destination < 0 ||
+      destination > index
+    )
+      return
+    cancelAuto()
+    setAutoCandidate(null)
+    cancelSpeech()
+    // Reviewing the previous answer must not submit an already typed draft on return.
+    typedSinceHint.current = false
+    setComposing(false)
+    setHistoryIndex(destination === index ? null : destination)
+  }
+  const snapshot = snapshots[visibleIndex]
+  const reviewed: ReviewedItem | undefined = browsing
+    ? (history[visibleIndex] ?? {
+        result: snapshot && resumedResult(snapshot),
+        revealed:
+          snapshot?.result?.outcome === 'revealed' ? snapshot.result.expected_answers : null,
+      })
+    : undefined
+  function renderFrame(exercise: ReactNode) {
+    return (
+      <section className={css.stack}>
+        {(session.mode === 'choice' || session.mode === 'input') && (
+          <nav className={css.trainingActions} aria-label="Ответы занятия">
+            <button
+              type="button"
+              className={`${ui.button} ${navigationBlocked || visibleIndex === 0 ? ui.muted : ''}`}
+              aria-disabled={navigationBlocked || visibleIndex === 0}
+              onClick={() => browse(-1)}
+            >
+              Назад
+            </button>
+            <button
+              type="button"
+              className={`${ui.button} ${navigationBlocked || !browsing ? ui.muted : ''}`}
+              aria-disabled={navigationBlocked || !browsing}
+              onClick={() => browse(1)}
+            >
+              Вперёд
+            </button>
+          </nav>
+        )}
+        {done && (
+          // Keep the summary mounted so returning to it does not refetch.
+          <div hidden={browsing}>
+            <TrainingSummary sessionId={session.id} onFinish={onFinish} finishing={finishing} />
+          </div>
+        )}
+        {exercise}
+      </section>
+    )
   }
 
+  const item = snapshots[visibleIndex]
+  if (!item) return renderFrame(null)
+  const result = reviewed ? reviewed.result : (attempt ?? undefined)
+  const revealed = reviewed ? reviewed.revealed : liveReveal
+  const incorrectForms = result && 'incorrect_forms' in result ? result.incorrect_forms : undefined
+  const asksVerbForms = item.asks_verb_forms ?? false
+  const [reviewText = '', reviewParticiple = ''] = writtenAnswer(result, asksVerbForms)
+  const reviewedOption =
+    browsing && result?.outcome === 'answered' && 'chosen_option' in result
+      ? item.options[result.chosen_option]
+      : undefined
   const promptLang = trainingPromptLanguage(session, item)
   const shownTranscription =
     item.id in transcriptions ? transcriptions[item.id] : item.transcription
@@ -1201,7 +1306,7 @@ export function Run({
   if (session.mode !== 'cards') {
     if (!result) objectiveAnswer = revealed
     else if (result.outcome === 'assisted') objectiveAnswer = result.expected_answers
-    else if (result.outcome === 'answered' && 'correct' in result && result.correct) {
+    else if (result.outcome === 'answered' && 'correct' in result && (result.correct || browsing)) {
       if ('expected_answers' in result) objectiveAnswer = result.expected_answers
       else if ('correct_option' in result) {
         const option = item.options[result.correct_option]
@@ -1223,23 +1328,26 @@ export function Run({
     else label = result.correct ? 'Верно' : 'Неверно'
   }
 
-  return (
-    <section className={css.stack}>
+  return renderFrame(
+    <>
       <div className={css.sessionBar}>
-        <span className={ui.muted}>
-          {index + 1} / {session.items.length}
+        <span className={ui.muted} aria-live="polite">
+          {browsing && 'Просмотр · '}
+          {visibleIndex + 1} / {session.items.length}
         </span>
-        <button
-          className={ui.button}
-          onClick={() => {
-            cancelAuto()
-            cancelSpeech()
-            onFinish()
-          }}
-          disabled={busy || hintPending}
-        >
-          Завершить
-        </button>
+        {!browsing && (
+          <button
+            className={ui.button}
+            onClick={() => {
+              cancelAuto()
+              cancelSpeech()
+              onFinish()
+            }}
+            disabled={busy || hintPending || editingId !== null}
+          >
+            Завершить
+          </button>
+        )}
       </div>
       {requestedSize === 'all' && (
         <p className={ui.muted}>Все подходящие слова: {session.items.length}</p>
@@ -1252,19 +1360,38 @@ export function Run({
       {editingId ? (
         <TrainingWordEditor
           wordId={editingId}
+          item={
+            (session.mode === 'choice' || session.mode === 'input') &&
+            (!attempt || canRetry) &&
+            !liveReveal
+              ? item
+              : undefined
+          }
           onClose={() => setEditingId(null)}
-          onSaved={(before, saved) => {
+          onSaved={(before, saved, refreshed) => {
+            if (refreshed) {
+              setRefreshedItems((current) => ({ ...current, [item.id]: refreshed }))
+              setAttempt(resumedResult(refreshed) ?? null)
+              setRevealed(null)
+              setText('')
+              setParticiple('')
+              setComposing(false)
+              setEditNote('')
+              setHintError('')
+              setAutoCandidate(null)
+              typedSinceHint.current = false
+              locked.current = false
+              action.reset()
+              setEditingId(null)
+              return
+            }
             const outcome = wordEditOutcome(session, before, saved)
             if (outcome.transcription !== undefined)
               setTranscriptions((current) => ({
                 ...current,
                 [item.id]: outcome.transcription ?? null,
               }))
-            setEditNote(
-              asksVerbForms && outcome.contentChanged && (!result || canRetry)
-                ? 'Правка сохранена в словаре. Ответ на это задание больше не засчитывается.'
-                : outcome.note,
-            )
+            setEditNote(outcome.note)
             setEditingId(null)
           }}
         />
@@ -1284,7 +1411,9 @@ export function Run({
                   <span className={css.transcription}>{shownTranscription}</span>
                 )}
               </span>
-              <SpeakButton text={item.prompt} lang={promptLang === 'en' ? 'en-US' : 'ru-RU'} />
+              {!browsing && (
+                <SpeakButton text={item.prompt} lang={promptLang === 'en' ? 'en-US' : 'ru-RU'} />
+              )}
               {session.mode === 'cards' && cardAnswer && (
                 <div className={css.cardAnswer} role="group" aria-label="Ответ карточки">
                   <span className={ui.label}>Ответ</span>
@@ -1300,7 +1429,7 @@ export function Run({
                 </div>
               )}
             </div>
-            {item.word_id && (
+            {!browsing && item.word_id && (
               <EditWordButton
                 name={item.prompt}
                 disabled={busy || hintPending}
@@ -1312,7 +1441,7 @@ export function Run({
               />
             )}
           </div>
-          {editNote && <p className={ui.muted}>{editNote}</p>}
+          {!browsing && editNote && <p className={ui.muted}>{editNote}</p>}
           {(result || !!objectiveAnswer?.length) && (
             <div className={`${css.stack} ${experience.exerciseFeedback}`} role="status">
               {result && (
@@ -1331,7 +1460,14 @@ export function Run({
                   </span>
                 </div>
               )}
-              {canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
+              {browsing && reviewed?.skippedAfterFeedback && <p>Пропущено</p>}
+              {!browsing && canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
+              {reviewedOption && (
+                <p className={css.answerText}>
+                  <span className={css.answerLabel}>Ваш ответ: </span>
+                  <span lang={answerLang}>{reviewedOption}</span>
+                </p>
+              )}
               {!!incorrectForms?.length && (
                 <p>
                   Проверьте:{' '}
@@ -1367,7 +1503,7 @@ export function Run({
                 let state = ''
                 if (
                   result &&
-                  !canRetry &&
+                  (browsing || !canRetry) &&
                   result.outcome !== 'skipped' &&
                   'correct_option' in result &&
                   i === result.correct_option
@@ -1387,7 +1523,7 @@ export function Run({
                       onClick={() => perform({ kind: 'choice', option: i })}
                       disabled={disabled}
                       lang={answerLang}
-                      autoFocus={i === 0}
+                      autoFocus={!browsing && i === 0}
                     >
                       {option}
                     </button>
@@ -1398,12 +1534,14 @@ export function Run({
                       <span className={css.optionText} aria-hidden="true">
                         {option}
                       </span>
-                      <SpeakButton
-                        className={css.optionSpeak}
-                        text={option}
-                        lang={answerLang === 'en' ? 'en-US' : 'ru-RU'}
-                        aria-label={`Произнести вариант ${i + 1}`}
-                      />
+                      {!browsing && (
+                        <SpeakButton
+                          className={css.optionSpeak}
+                          text={option}
+                          lang={answerLang === 'en' ? 'en-US' : 'ru-RU'}
+                          aria-label={`Произнести вариант ${i + 1}`}
+                        />
+                      )}
                     </span>
                   </div>
                 )
@@ -1418,16 +1556,18 @@ export function Run({
                     ? 'Past Simple'
                     : session.mode === 'cloze'
                       ? 'Введите пропущенное выражение'
-                      : session.direction === 'en_ru'
-                        ? 'Введите перевод'
-                        : 'Введите слово'}
+                      : browsing
+                        ? 'Ваш ответ'
+                        : session.direction === 'en_ru'
+                          ? 'Введите перевод'
+                          : 'Введите слово'}
                 </span>
                 <input
                   ref={answerInput}
                   className={ui.input}
                   type="text"
                   lang={answerLang}
-                  value={text}
+                  value={browsing ? reviewText : text}
                   onChange={(event) => {
                     typedSinceHint.current = true
                     setHintError('')
@@ -1438,7 +1578,7 @@ export function Run({
                   maxLength={asksVerbForms ? 99 : 200}
                   disabled={disabled}
                   autoComplete="off"
-                  autoFocus
+                  autoFocus={!browsing}
                 />
               </label>
               {asksVerbForms && (
@@ -1448,7 +1588,7 @@ export function Run({
                     className={ui.input}
                     type="text"
                     lang="en"
-                    value={participle}
+                    value={browsing ? reviewParticiple : participle}
                     onChange={(event) => {
                       typedSinceHint.current = true
                       setHintError('')
@@ -1462,22 +1602,24 @@ export function Run({
                   />
                 </label>
               )}
-              <div className={css.trainingActions}>
-                <button className={ui.primary} type="submit" disabled={disabled || emptyAnswer}>
-                  Проверить
-                </button>
-                {!asksVerbForms && (
-                  <button
-                    type="button"
-                    className={ui.button}
-                    onClick={() => void hint()}
-                    disabled={disabled}
-                    title="Открывает одну букву. Ответ, полностью раскрытый подсказками, не даёт баллов."
-                  >
-                    Подсказка
+              {!browsing && (
+                <div className={css.trainingActions}>
+                  <button className={ui.primary} type="submit" disabled={disabled || emptyAnswer}>
+                    Проверить
                   </button>
-                )}
-              </div>
+                  {!asksVerbForms && (
+                    <button
+                      type="button"
+                      className={ui.button}
+                      onClick={() => void hint()}
+                      disabled={disabled}
+                      title="Открывает одну букву. Ответ, полностью раскрытый подсказками, не даёт баллов."
+                    >
+                      Подсказка
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           )}
           {session.mode === 'cards' && cardAnswer && (
@@ -1500,51 +1642,53 @@ export function Run({
               </fieldset>
             </div>
           )}
-          <div className={css.trainingActions}>
-            {(session.mode !== 'cards' || !cardAnswer) && (
+          {!browsing && (
+            <div className={css.trainingActions}>
+              {(session.mode !== 'cards' || !cardAnswer) && (
+                <button
+                  type="button"
+                  className={ui.button}
+                  onClick={() => perform({ kind: 'reveal' })}
+                  disabled={disabled}
+                >
+                  Показать ответ
+                </button>
+              )}
               <button
                 type="button"
                 className={ui.button}
-                onClick={() => perform({ kind: 'reveal' })}
+                onClick={() => perform({ kind: 'skip' })}
                 disabled={disabled}
               >
-                Показать ответ
+                Пропустить
               </button>
-            )}
-            <button
-              type="button"
-              className={ui.button}
-              onClick={() => perform({ kind: 'skip' })}
-              disabled={disabled}
-            >
-              Пропустить
-            </button>
-            {(result || revealed) && !autoPending && (
-              <button
-                type="button"
-                className={canRetry ? ui.button : ui.primary}
-                onClick={() => void next()}
-                disabled={busy || hintPending}
-                autoFocus={!canRetry}
-              >
-                Далее
-              </button>
-            )}
-          </div>
-          {action.isError && (
+              {(result || revealed) && !autoPending && (
+                <button
+                  type="button"
+                  className={canRetry ? ui.button : ui.primary}
+                  onClick={() => void next()}
+                  disabled={busy || hintPending}
+                  autoFocus={!canRetry}
+                >
+                  Далее
+                </button>
+              )}
+            </div>
+          )}
+          {!browsing && action.isError && (
             <p className={ui.error} role="alert">
               {errorMessage(action.error)}{' '}
               {!(action.error instanceof ApiError && action.error.message === 'PROGRESS_CHANGED') &&
                 'Попробуйте ещё раз.'}
             </p>
           )}
-          {hintError && (
+          {!browsing && hintError && (
             <p className={ui.error} role="alert">
               {hintError} Попробуйте ещё раз.
             </p>
           )}
         </>
       )}
-    </section>
+    </>,
   )
 }

@@ -302,7 +302,7 @@ async def test_unavailable_and_stale_content_do_not_touch_srs(app: FastAPI, alic
     assert progress_tuple(await get_progress(app, edited["id"])) == before
 
 
-async def test_semantic_reset_is_monotonic_but_cosmetic_tags_and_exclusion_are_not(
+async def test_word_edits_and_exclusion_preserve_the_entire_schedule(
     app: FastAPI, alice: Client
 ) -> None:
     word = await add_word(alice, "cat", "кот")
@@ -330,11 +330,11 @@ async def test_semantic_reset_is_monotonic_but_cosmetic_tags_and_exclusion_are_n
     assert progress_tuple(await get_progress(app, word["id"])) == before
 
     await alice.put(f"/api/words/{word['id']}", json={"headword": "cat", "translations": ["кошка"]})
-    reset = await get_progress(app, word["id"])
-    assert progress_tuple(reset) == (0, False, None, None, 0, 0, 0, 8)
+    assert progress_tuple(await get_progress(app, word["id"])) == before
     await set_progress_state(app, word["id"], stage=3, has_review=True, review_count=4)
+    before = progress_tuple(await get_progress(app, word["id"]))
     await alice.put(f"/api/words/{word['id']}", json={"headword": "cat", "translations": ["кот"]})
-    assert progress_tuple(await get_progress(app, word["id"])) == (0, False, None, None, 0, 0, 0, 9)
+    assert progress_tuple(await get_progress(app, word["id"])) == before
 
 
 async def test_stale_other_session_gets_409_without_any_mutation(

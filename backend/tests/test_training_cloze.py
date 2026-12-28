@@ -156,7 +156,7 @@ async def test_snapshot_difficulty_and_content_version(app: FastAPI, alice: Clie
     result = await alice.post(f"/api/training/items/{item['id']}/answer", json={"text": "cat"})
     assert result.json()["correct"] is True
     assert result.json()["expected_answers"] == ["cat"]
-    assert result.json()["delta"] == 0 and result.json()["progress"] == 0
+    assert result.json()["delta"] == 0 and result.json()["progress"] == 70
 
 
 async def test_headword_edit_keeps_private_snapshot_without_progress_effect(
@@ -169,12 +169,12 @@ async def test_headword_edit_keeps_private_snapshot_without_progress_effect(
         f"/api/words/{word['id']}",
         json={"headword": "dog", "translations": ["кот"], "example_en": "a dog runs"},
     )
-    assert changed.status_code == 200 and changed.json()["progress"] == 0
+    assert changed.status_code == 200 and changed.json()["progress"] == 50
     assert item["prompt"] == "a ____ sleeps"
     url = f"/api/training/items/{item['id']}"
     result = (await alice.post(f"{url}/answer", json={"text": "cat"})).json()
     assert result["correct"] is True and result["expected_answers"] == ["cat"]
-    assert result["delta"] == 0 and result["progress"] == 0
+    assert result["delta"] == 0 and result["progress"] == 50
     assert (await alice.post(f"{url}/reveal")).json() == result
 
 

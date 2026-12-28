@@ -429,16 +429,15 @@ for an admin. An admin is the actor, never the target's impersonated session.
   edits, not later writes from the unchanged, unversioned personal API.
 - Preserve `WordIn` omitted/empty tag and source-ref semantics, transcription
   dialect, owner-scoped provenance/relations and existing deletion behavior.
-  Only a normalized headword or translation-set change requires explicit
-  `confirm_reset: true` (`409 confirm_word_reset` otherwise), resets visible
-  progress/SRS and advances `content_version` and the SRS generation as in
-  the personal editor. Reordering, case, and other cosmetic edits leave training
-  versions and progress unchanged. Preserve learned/excluded flags. Existing
+  A normalized headword, translation-set, or verb-form change advances
+  `content_version` without changing the score, SRS schedule, or learned/excluded
+  flags. The older `confirm_reset` field is accepted but ignored. Reordering,
+  case, and other cosmetic edits leave training versions unchanged. Existing
   training semantics remain: stale offline content is unavailable, an already
   open online snapshot can still be answered without progress/SRS credit, and
   deletion leaves historical snapshots/results while preventing grading of open
-  items. A confirmed reset or deletion may remove progress earned since the
-  edit snapshot; progress is deliberately not the edit precondition.
+  items. Progress is deliberately not the edit precondition. Reset is a
+  separate operation.
 - One additive audit table `admin_word_audit`: ID, naive UTC timestamp, actor
   account ID, target account ID, word ID, and constrained action
   `create|update|delete`. IDs are historical values, not foreign keys that
@@ -746,12 +745,15 @@ changing either normalized set is a content edit. Online written RU→EN session
 that opt in replace at most one prompt with the base form and ask for both inflections.
 The item snapshots both variant lists; its public prompt contains neither list.
 Incorrect answers identify the fields to retry without revealing the correct forms.
-A content edit makes an unfinished forms item unavailable.
+A content edit outside the current exercise makes an unfinished forms item
+unavailable. The in-training editor atomically refreshes open or retryable
+online choice/written snapshots with the word edit. A snapshot revision guards
+actions against older prompts and choices; retrying retains the first-attempt
+effect. Completed items and matching batches keep their snapshots.
 
 api.ts bounds requests (20 s default, 70 s for AI drafts, 40 s for speech
 synthesis) and reports a timeout instead of hanging the screen. The word editor
-warns about unsaved changes (beforeunload and internal navigation) and about a
-progress reset when the normalized meaning changes. On iOS/Firefox without
+warns about unsaved changes (beforeunload and internal navigation). On iOS/Firefox without
 beforeinstallprompt, settings shows the Share → Add to Home Screen instruction. A
 failed initial session load offers Retry. /statistics returns accuracy_percent null
 when there are no answers; the page keeps previous totals while a new period loads

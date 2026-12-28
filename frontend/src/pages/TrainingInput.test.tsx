@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api } from '../api'
 import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import ui from '../components/ui.module.css'
-import { acceptDialog } from '../testDialogs'
 import { TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -32,7 +31,7 @@ vi.mock('../api', async (original) => {
       skipItem: vi.fn(),
       letterHint: vi.fn(),
       getWord: vi.fn(),
-      updateWord: vi.fn(),
+      updateTrainingWord: vi.fn(),
     },
   }
 })
@@ -174,17 +173,9 @@ describe('письменная тренировка', () => {
     )
   })
 
-  it.each([
-    [
-      true,
-      ['learned'],
-      'Правка сохранена в словаре. Ответ на это задание больше не засчитывается.',
-    ],
-    [true, ['Learned.', 'learnt'], 'Правка сохранена в словаре.'],
-    [false, ['learned'], 'Правка сохранена в словаре. Это задание остаётся с прежним вопросом.'],
-  ] as const)(
-    'explains a saved form edit using the question snapshot (%s, %j)',
-    async (asksVerbForms, variants, note) => {
+  it.each([true, false])(
+    'updates the written exercise after editing verb forms (asks forms: %s)',
+    async (asksVerbForms) => {
       const user = userEvent.setup()
       const word = {
         id: 'w',
@@ -214,10 +205,22 @@ describe('письменная тренировка', () => {
         ],
       })
       vi.mocked(api.getWord).mockResolvedValue(word)
-      vi.mocked(api.updateWord).mockResolvedValue({
-        ...word,
-        edit_revision: 2,
-        verb_forms: { ...word.verb_forms, past_participle: [...variants] },
+      vi.mocked(api.updateTrainingWord).mockResolvedValue({
+        word: {
+          ...word,
+          edit_revision: 2,
+          verb_forms: { ...word.verb_forms, past_participle: ['learned'] },
+        },
+        item: {
+          id: 'i1',
+          word_id: word.id,
+          prompt,
+          options: [],
+          asks_verb_forms: asksVerbForms,
+          snapshot_revision: 1,
+          state: 'open',
+          result: null,
+        },
       })
       renderPage()
       await user.click(screen.getByLabelText('Написание слова: RU → EN'))
@@ -226,10 +229,21 @@ describe('письменная тренировка', () => {
         await screen.findByRole('button', { name: `Редактировать слово «${prompt}»` }),
       )
       const participle = await screen.findByRole('textbox', { name: 'Past Participle' })
-      fireEvent.change(participle, { target: { value: variants.join('\n') } })
+      fireEvent.change(participle, { target: { value: 'learned' } })
       await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-      if (screen.queryByRole('dialog')) await acceptDialog('Сохранить')
-      expect(await screen.findByText(note)).toBeInTheDocument()
+      expect(await screen.findByText(prompt)).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Редактировать слово' })).not.toBeInTheDocument()
+      expect(api.updateTrainingWord).toHaveBeenCalledWith(
+        'i1',
+        word,
+        expect.objectContaining({
+          verb_forms: {
+            past_simple: ['learnt', 'learned'],
+            past_participle: ['learned'],
+          },
+        }),
+        undefined,
+      )
       expect(api.answerVerbForms).not.toHaveBeenCalled()
       expect(api.answerText).not.toHaveBeenCalled()
     },

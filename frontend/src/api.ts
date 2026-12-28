@@ -276,6 +276,7 @@ export interface TrainingItem {
   transcription?: string | null
   word_id?: string | null
   asks_verb_forms?: boolean
+  snapshot_revision?: number
 }
 
 export interface TrainingSession {
@@ -365,7 +366,7 @@ export interface RetryableResult {
 
 export interface ResumedItem extends TrainingItem {
   state: 'open' | 'retryable' | 'revealed' | 'done'
-  result: RetryableResult | RevealResult | null
+  result: RetryableResult | RevealResult | TerminalResult | null
 }
 
 export interface ResumedSession extends Omit<TrainingSession, 'items'> {
@@ -959,6 +960,23 @@ export function newIdempotencyKey() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
+function trainingRevision(revision?: number): Record<string, string> | undefined {
+  return revision === undefined ? undefined : { 'X-Training-Revision': String(revision) }
+}
+
+function trainingAction<T>(itemId: string, action: string, body?: unknown, revision?: number) {
+  return request<T>(
+    'POST',
+    `/training/items/${itemId}/${action}`,
+    body,
+    undefined,
+    undefined,
+    'json',
+    undefined,
+    trainingRevision(revision),
+  )
+}
+
 export const api = {
   listSpeechVoices: (signal?: AbortSignal) =>
     request<{ voices: ServerVoice[]; available: boolean }>(
@@ -1108,11 +1126,11 @@ export const api = {
   ) => adminWordProgressRequest(userId, wordId, { snapshot, score }),
   createAdminWord: (userId: string, word: WordInput) =>
     request<AdminWord>('POST', `${adminAccount(userId)}/words`, word),
-  updateAdminWord: (userId: string, snapshot: AdminWord, word: WordInput, confirmReset = false) =>
+  updateAdminWord: (userId: string, snapshot: AdminWord, word: WordInput) =>
     request<AdminWord>(
       'PUT',
       adminWord(userId, snapshot.id),
-      { word, ...(confirmReset && { confirm_reset: true }) },
+      { word },
       undefined,
       undefined,
       'json',
@@ -1327,23 +1345,45 @@ export const api = {
     ),
   statistics: (period: StatisticsPeriod) =>
     request<Statistics>('GET', `/statistics?period=${period}`),
-  answer: (itemId: string, option: number) =>
-    request<TerminalResult>('POST', `/training/items/${itemId}/answer`, { option }),
-  answerText: (itemId: string, text: string) =>
-    request<TerminalResult>('POST', `/training/items/${itemId}/answer`, { text }),
-  answerVerbForms: (itemId: string, pastSimple: string, pastParticiple: string) =>
-    request<TerminalResult>('POST', `/training/items/${itemId}/answer`, {
-      past_simple: pastSimple,
-      past_participle: pastParticiple,
-    }),
-  letterHint: (itemId: string, text: string) =>
-    request<{ text: string; complete: boolean }>('POST', `/training/items/${itemId}/hint`, {
-      text,
-    }),
+  updateTrainingWord: (
+    itemId: string,
+    before: Pick<Word, 'id' | 'edit_revision'>,
+    word: WordInput,
+    revision?: number,
+  ) =>
+    request<{ word: Word; item: ResumedItem }>(
+      'PATCH',
+      `/training/items/${itemId}/word`,
+      word,
+      undefined,
+      undefined,
+      'json',
+      undefined,
+      { 'If-Match': `"${before.id}:${before.edit_revision}"`, ...trainingRevision(revision) },
+    ),
+  answer: (itemId: string, option: number, revision?: number) =>
+    trainingAction<TerminalResult>(itemId, 'answer', { option }, revision),
+  answerText: (itemId: string, text: string, revision?: number) =>
+    trainingAction<TerminalResult>(itemId, 'answer', { text }, revision),
+  answerVerbForms: (
+    itemId: string,
+    pastSimple: string,
+    pastParticiple: string,
+    revision?: number,
+  ) =>
+    trainingAction<TerminalResult>(
+      itemId,
+      'answer',
+      { past_simple: pastSimple, past_participle: pastParticiple },
+      revision,
+    ),
+  letterHint: (itemId: string, text: string, revision?: number) =>
+    trainingAction<{ text: string; complete: boolean }>(itemId, 'hint', { text }, revision),
   revealCard: (itemId: string) => request<RevealResult>('POST', `/training/items/${itemId}/reveal`),
-  revealAnswer: (itemId: string) =>
-    request<RevealResult>('POST', `/training/items/${itemId}/reveal`),
-  skipItem: (itemId: string) => request<TerminalResult>('POST', `/training/items/${itemId}/skip`),
+  revealAnswer: (itemId: string, revision?: number) =>
+    trainingAction<RevealResult>(itemId, 'reveal', undefined, revision),
+  skipItem: (itemId: string, revision?: number) =>
+    trainingAction<TerminalResult>(itemId, 'skip', undefined, revision),
   answerCard: (itemId: string, grade: CardGrade) =>
     request<TerminalResult>('POST', `/training/items/${itemId}/answer`, { grade }),
 }
@@ -1372,6 +1412,8 @@ const MESSAGES: Record<string, string> = {
   word_exists: 'Такое слово или выражение уже есть в словаре.',
   word_changed:
     'Слово изменилось в другом редакторе. Скопируйте нужные правки и откройте слово заново.',
+  training_item_changed: 'Задание изменилось. Откройте занятие заново.',
+  item_closed: 'Задание уже закрыто. Слово можно отредактировать в словаре.',
   word_not_found: 'Слово уже удалено.',
   tag_not_found: 'Один из выбранных тегов недоступен. Снимите его и повторите поиск.',
   tag_exists: 'Тег с таким именем уже есть.',

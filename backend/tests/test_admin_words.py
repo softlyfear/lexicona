@@ -69,8 +69,8 @@ def check(response: Response, status: int, detail: str | None = None) -> None:
         assert response.json() == {"detail": detail}
 
 
-async def test_admin_verb_forms_use_the_existing_reset_confirmation(
-    operator: Client, alice: Client
+async def test_admin_verb_forms_preserve_learning_even_with_legacy_reset_confirmation(
+    app: FastAPI, operator: Client, alice: Client
 ) -> None:
     target = await selected(alice)
     original = {"headword": "go", "translations": ["идти"]}
@@ -85,13 +85,58 @@ async def test_admin_verb_forms_use_the_existing_reset_confirmation(
     )
     check(legacy, 200)
     assert legacy.json()["verb_forms"] == forms
-    headers = {"If-Match": legacy.json()["edit_token"]}
-    payload = {"word": {**original, "verb_forms": None}}
-    check(await operator.put(path, headers=headers, json=payload), 409, "confirm_word_reset")
-    assert (await operator.get(path)).json()["verb_forms"] == forms
-    confirmed = await operator.put(path, headers=headers, json={**payload, "confirm_reset": True})
-    check(confirmed, 200)
-    assert confirmed.json()["verb_forms"] is None
+
+    item = (await start(alice, mode="input", purpose="scheduled", size=1))["items"][0]
+    answer = await alice.post(f"/api/training/items/{item['id']}/answer", json={"text": "идти"})
+    check(answer, 200)
+    learning = f"{path}/progress"
+    before = (await operator.get(learning)).json()
+    before_srs = progress_tuple(await get_progress(app, word["id"]))
+    assert before["progress"] > 0 and before["schedule"]["has_review"]
+
+    changed = await operator.put(
+        path,
+        headers={"If-Match": legacy.json()["edit_token"]},
+        json={"word": {**original, "verb_forms": None}, "confirm_reset": True},
+    )
+    check(changed, 200)
+    assert changed.json()["verb_forms"] is None
+    assert changed.json()["progress"] == before["progress"]
+    fresh = (await operator.get(learning)).json()
+    assert fresh["reset_token"] != before["reset_token"]
+    assert fresh == {**before, "reset_token": fresh["reset_token"]}
+    assert progress_tuple(await get_progress(app, word["id"])) == before_srs
+
+    reset_path = f"{learning}/reset"
+    check(
+        await operator.post(
+            reset_path, json={"reset_token": before["reset_token"], "confirm": True}
+        ),
+        412,
+        "progress_changed",
+    )
+    check(
+        await operator.post(
+            reset_path, json={"reset_token": fresh["reset_token"], "confirm": False}
+        ),
+        422,
+    )
+    assert (await operator.get(learning)).json() == fresh
+    reset = await operator.post(
+        reset_path, json={"reset_token": fresh["reset_token"], "confirm": True}
+    )
+    check(reset, 200)
+    assert reset.json()["progress"] == 0
+    assert progress_tuple(await get_progress(app, word["id"])) == (
+        0,
+        False,
+        None,
+        None,
+        0,
+        0,
+        0,
+        before_srs[-1] + 1,
+    )
 
 
 @pytest.mark.parametrize(
@@ -347,20 +392,19 @@ async def test_admin_crud_shares_validation_duplicates_provenance_and_tag_rules(
     assert cleared.json()["transcription_dialect"] is None
     assert cleared.json()["edit_token"] == f'"{word_id}:3"'
 
-    check(
-        await operator.put(
-            target,
-            json={"word": {**CAT, "headword": "new term"}},
-            headers={"If-Match": cleared.json()["edit_token"]},
-        ),
-        409,
-        "confirm_word_reset",
+    renamed = await operator.put(
+        target,
+        json={"word": {**CAT, "headword": "new term"}},
+        headers={"If-Match": cleared.json()["edit_token"]},
     )
-    check(await operator.delete(target, headers={"If-Match": cleared.json()["edit_token"]}), 204)
+    check(renamed, 200)
+    assert renamed.json()["headword"] == "new term"
+    check(await operator.delete(target, headers={"If-Match": renamed.json()["edit_token"]}), 204)
     check(await alice.get(me), 404, "word_not_found")
     check(await operator.get(target), 404, "word_not_found")
     expected = [
-        (actor_id, owner_id, word_id, action) for action in ("create", "update", "update", "delete")
+        (actor_id, owner_id, word_id, action)
+        for action in ("create", "update", "update", "update", "delete")
     ]
     assert await audit(app.state.db) == expected
 
@@ -625,7 +669,7 @@ async def test_admin_write_failure_never_commits_partial_changes(
     response = await operator.put(
         path,
         headers={"If-Match": original["edit_token"]},
-        json={"word": {**CAT, "translations": ["кошка"], "tags": ["later"]}, "confirm_reset": True},
+        json={"word": {**CAT, "translations": ["кошка"], "tags": ["later"]}},
     )
     check(response, 500, "admin_word_database_error")
     assert (await operator.get(path)).json() == original
@@ -700,25 +744,18 @@ async def test_training_does_not_stale_edit_token_and_admin_edits_preserve_snaps
     stale_offline = offline.json()["exercises"][0]["items"][0]["id"]
     token = cosmetic.json()["edit_token"]
     change = {"word": {**CAT, "translations": ["кошка домашняя"]}}
-    check(
-        await operator.put(path, json=change, headers={"If-Match": token}),
-        409,
-        "confirm_word_reset",
-    )
-    assert (await operator.get(path)).json() == cosmetic.json()
-    changed = await operator.put(
-        path, json={**change, "confirm_reset": True}, headers={"If-Match": token}
-    )
+    changed = await operator.put(path, json=change, headers={"If-Match": token})
     check(changed, 200)
-    assert changed.json()["progress"] == 0
+    assert changed.json()["translations"] == change["word"]["translations"]
+    assert changed.json()["progress"] == progress
     assert await versions() == (2, 1, 3)
-    reset_srs = (0, False, None, None, 0, 0, 0, before_srs[-1] + 1)
-    assert progress_tuple(await get_progress(app, word["id"])) == reset_srs
+    assert progress_tuple(await get_progress(app, word["id"])) == before_srs
     for item_id, outcome in [(stale_online, "answered"), (stale_offline, "unavailable")]:
         attempt = await alice.post(f"/api/training/items/{item_id}/answer", json={"text": "кот"})
         check(attempt, 200)
         assert attempt.json()["outcome"] == outcome and attempt.json()["delta"] == 0
-    assert progress_tuple(await get_progress(app, word["id"])) == reset_srs
+    assert (await operator.get(path)).json()["progress"] == progress
+    assert progress_tuple(await get_progress(app, word["id"])) == before_srs
 
     open_item = (await start(alice, mode="input", size=1))["items"][0]["id"]
     personal = f"/api/words/{word['id']}"
@@ -728,11 +765,13 @@ async def test_training_does_not_stale_edit_token_and_admin_edits_preserve_snaps
     assert (await operator.get(path)).json()["edit_token"] == changed.json()["edit_token"]
     preserve_flags = await operator.put(
         path,
-        json={"word": CAT, "confirm_reset": True},
+        json={"word": CAT},
         headers={"If-Match": changed.json()["edit_token"]},
     )
     check(preserve_flags, 200)
     assert preserve_flags.json()["is_excluded"] and preserve_flags.json()["is_learned"]
+    assert preserve_flags.json()["progress"] == progress
+    assert progress_tuple(await get_progress(app, word["id"])) == before_srs
     check(
         await operator.delete(path, headers={"If-Match": preserve_flags.json()["edit_token"]}), 204
     )

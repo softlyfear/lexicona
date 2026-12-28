@@ -208,6 +208,8 @@ it('keeps the wrong item retryable when closing it for manual Next fails', async
   expect(screen.getByRole('alert')).toHaveTextContent('Нет связи с сервером')
   await submit()
   await tick(1500)
+  expect(screen.getByText('1 / 3')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
   expect(screen.getByText('2 / 3')).toBeInTheDocument()
 })
 
@@ -241,7 +243,7 @@ it('does not automatically pronounce an input answer when its language is disabl
   expect(screen.getByText('2 / 3')).toBeInTheDocument()
 })
 
-it('waits 1.5s after fresh correct retry with delta zero, advances once without answering the next item', async () => {
+it('leaves a corrected item on screen until manual Next', async () => {
   vi.mocked(api.answerText)
     .mockResolvedValueOnce({ ...right, correct: false } as TerminalResult)
     .mockResolvedValueOnce(right)
@@ -251,13 +253,50 @@ it('waits 1.5s after fresh correct retry with delta zero, advances once without 
   expect(screen.getByText('1 / 3')).toBeInTheDocument()
   await submit()
   expect(screen.getByRole('status')).toHaveTextContent('Верно (0)')
-  await tick(1499)
+  await tick(5000)
   expect(screen.getByText('1 / 3')).toBeInTheDocument()
-  await tick(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
   expect(screen.getByText('2 / 3')).toBeInTheDocument()
   await tick(5000)
   expect(screen.getByText('2 / 3')).toBeInTheDocument()
   expect(api.answerText).toHaveBeenCalledTimes(2)
+})
+
+it('leaves a corrected resumed choice on screen until manual Next', async () => {
+  vi.mocked(api.answer).mockResolvedValue({
+    outcome: 'answered',
+    correct: true,
+    chosen_option: 0,
+    correct_option: 0,
+    delta: 0,
+    progress: 5,
+  })
+  const resumed: import('../api').ResumedSession = {
+    ...session,
+    mode: 'choice',
+    status: 'active',
+    created_at: '',
+    finished_at: null,
+    requested_size: 3,
+    items: session.items.map((item, index) => ({
+      ...item,
+      options: ['right', 'wrong'],
+      state: index === 0 ? 'retryable' : 'open',
+      result:
+        index === 0
+          ? { outcome: 'retryable', chosen_option: 1, correct: false, delta: -4, progress: 5 }
+          : null,
+    })),
+  }
+  run(resumed)
+  fireEvent.keyDown(window, { key: '1' })
+  await tick(5000)
+  expect(screen.getByText('1 / 3')).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Верно (0)')
+  fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+  expect(screen.getByText('2 / 3')).toBeInTheDocument()
+  expect(api.answer).toHaveBeenCalledExactlyOnceWith('i0', 0)
+  expect(api.skipItem).not.toHaveBeenCalled()
 })
 
 it('Enter cannot bypass a pending automatic advance', async () => {

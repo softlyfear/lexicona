@@ -46,6 +46,7 @@ class AdminWordIn(WordIn):
 class AdminWordReplaceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     word: AdminWordIn
+    # Accepted for older clients; editing never resets learning.
     confirm_reset: StrictBool = False
 
 
@@ -449,7 +450,7 @@ async def update_word(
     async with _scope(request, settings, db, user_id, write=True) as actor_id:
         word = await words.owned_word(db, user_id, word_id)
         _require_edit_token(request, word)
-        await words.replace_word(db, word, body.word, confirm_reset=body.confirm_reset)
+        await words.replace_word(db, word, body.word)
         await db.flush()
         result = await _word_out(db, word)
         _append_audit(db, actor_id, word, "update")

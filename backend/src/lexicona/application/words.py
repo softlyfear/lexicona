@@ -52,7 +52,6 @@ class WordError(Exception):
             "word_not_found",
             "tag_not_found",
             "word_exists",
-            "confirm_word_reset",
             "idempotency_key_conflict",
             "word_tag_limit",
         ],
@@ -435,7 +434,7 @@ def reset_word_progress_to(
     return schedule
 
 
-async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_reset: bool) -> None:
+async def replace_word(db: AsyncSession, word: Word, body: WordIn) -> None:
     owner_id = word.owner_id
     headword = normalize(body.headword)
     headword_changed = headword != word.normalized_headword
@@ -452,16 +451,11 @@ async def replace_word(db: AsyncSession, word: Word, body: WordIn, *, confirm_re
         != {normalize(text) for text in body.translations}
         or _forms_key(verb_forms) != _forms_key(word.verb_forms)
     )
-    if meaning_changed and not confirm_reset:
-        raise WordError("confirm_word_reset")
     _fill(word, body, verb_forms)
     word.edit_revision += 1
     if meaning_changed:
-        # A different word or meaning is a new thing to learn, with a monotonic version.
+        # Invalidate stale training content without changing the learner's score or schedule.
         word.content_version += 1
-        reset_word_learning(
-            db, word, await word_schedule(db, word), missing_schedule_version=word.content_version
-        )
     if "tags" in body.model_fields_set:
         await replace_tags(db, owner_id, word.id, body.tags)
 

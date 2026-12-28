@@ -4,7 +4,6 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { AiTranslationAccess } from '../aiTranslationAccess'
 import { api, ApiError, type DictionaryLookup, type GeneratedTranslations, type Word } from '../api'
 import { forgetSession, getSessionRevision, queryClient, rememberSession } from '../session'
-import { acceptDialog } from '../testDialogs'
 import { ConfirmDialogHost } from './ConfirmDialog'
 import { WordForm } from './WordForm'
 
@@ -260,7 +259,6 @@ it.each(['add', 'edit'] as const)(
     await user.click(
       screen.getByRole('button', { name: mode === 'edit' ? 'Сохранить' : 'Добавить' }),
     )
-    if (mode === 'edit') await acceptDialog('Сохранить')
     expect(view.submit).toHaveBeenCalledExactlyOnceWith({
       headword: word.headword,
       translations: ['ручной', ...result.translations],
@@ -332,7 +330,6 @@ it('appends distinct AI values to the latest manually edited draft, not the requ
   expect(draft()).toHaveValue(`${latest}бронировать`)
   expect(submit).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
       translations: ['новый ручной', 'Книга.', 'бронировать'],
@@ -418,7 +415,6 @@ it('does not append to an overlength manual entry or silently truncate it on Sav
   expect(submit).not.toHaveBeenCalled()
   fireEvent.change(draft(), { target: { value: 'я'.repeat(200) } })
   await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-  await acceptDialog('Сохранить')
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ translations: ['я'.repeat(200)] }))
 })
 

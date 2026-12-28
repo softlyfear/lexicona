@@ -144,7 +144,7 @@ async def test_card_snapshot_and_frozen_difficulty(app: FastAPI, alice: Client) 
     }
     response = await alice.post(f"/api/training/items/{item['id']}/answer", json={"grade": "good"})
     assert response.json()["delta"] == 0
-    assert response.json()["progress"] == 0
+    assert response.json()["progress"] == 30
     item = await start_card(app, alice)
     await alice.put("/api/auth/settings", json={"difficulty": "very_easy"})
     await alice.post(f"/api/training/items/{item['id']}/reveal")
