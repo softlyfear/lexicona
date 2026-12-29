@@ -1674,6 +1674,33 @@ it('не показывает результат первого запроса �
   expect(screen.queryByRole('button', { name: 'книга' })).not.toBeInTheDocument()
 })
 
+it.each([
+  ['generateTranslations', 'Заполнить с помощью ИИ'],
+  ['generateTranscription', 'Получить американскую транскрипцию (US)'],
+  ['generateExample', 'Добавить пример с помощью ИИ'],
+] as const)('shows who can resolve AI configuration errors for %s', async (method, name) => {
+  const generate = vi
+    .spyOn(api, method)
+    .mockRejectedValueOnce(new ApiError(503, 'ai_service_unavailable'))
+    .mockRejectedValueOnce(new ApiError(503, 'openrouter_key_missing'))
+  const user = userEvent.setup()
+  form({ ...word, transcription: null })
+  const button = screen.getByRole('button', { name })
+
+  await user.click(button)
+  const message = await screen.findByRole('alert')
+  expect(message).toHaveTextContent('ИИ-подсказки сейчас недоступны. Заполните поле вручную.')
+  expect(message).not.toHaveTextContent('OPENROUTER')
+
+  await user.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'задайте LEXICONA_OPENROUTER_API_KEY на сервере и пересоздайте контейнер приложения.',
+  )
+  expect(generate).toHaveBeenCalledTimes(2)
+  expect(screen.getByLabelText(/Переводы —/)).toHaveValue('ручной')
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled()
+})
+
 it('показывает полную часть речи, озвучку и добавляет пример DeepSeek', async () => {
   vi.spyOn(api, 'lookupDictionary').mockResolvedValue(result)
   vi.spyOn(api, 'generateExample').mockResolvedValue({

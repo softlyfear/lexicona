@@ -184,7 +184,7 @@ async def test_no_key_never_falls_back(
     monkeypatch.setattr(dictionary, "lookup", unexpected)
     result = await alice.post(URL, json={"headword": "phrase"})
     assert result.status_code == 503
-    assert result.json() == {"detail": "translations_unavailable"}
+    assert result.json() == {"detail": "ai_service_unavailable"}
 
 
 @pytest.mark.parametrize(

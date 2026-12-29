@@ -104,7 +104,7 @@ async def test_missing_key_is_safe_unavailable(
     monkeypatch.setattr(translation, "_post", unexpected)
     response = await alice.post(URL, json={"headword": "phrase"})
     assert response.status_code == 503
-    assert response.json() == {"detail": "transcription_unavailable"}
+    assert response.json() == {"detail": "ai_service_unavailable"}
     assert response.headers["cache-control"] == "no-store"
 
 

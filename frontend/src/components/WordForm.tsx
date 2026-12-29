@@ -844,7 +844,13 @@ function WordFields({
       if (handleAiDenial(error)) return
       if (
         error instanceof ApiError &&
-        ['examples_timeout', 'provider_rate_limited', 'ai_access_changed'].includes(error.message)
+        [
+          'examples_timeout',
+          'provider_rate_limited',
+          'ai_access_changed',
+          'ai_service_unavailable',
+          'openrouter_key_missing',
+        ].includes(error.message)
       )
         setExampleError(errorMessage(error))
       setExampleState('error')

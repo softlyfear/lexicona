@@ -36,7 +36,7 @@ class ProviderCalls:
     async def call[T](self, work: Callable[[], T]) -> T:
         return await self.limits.call(self.owner_id, self.deadline, work)
 
-    async def openrouter_epoch(self) -> GrantEpoch | None:
+    async def openrouter_grant(self) -> tuple[GrantEpoch, bool] | None:
         try:
             async with asyncio.timeout_at(self.deadline):
                 auth = await current_auth(self.request, self.db)
@@ -68,13 +68,20 @@ class ProviderCalls:
                             case(
                                 (User.ai_translation_override.is_(None), default_changes), else_=0
                             ),
+                            User.is_admin,
                         ).where(User.id == auth.user.id)
                     )
                 ).one_or_none()
-                return (row[1], row[2]) if row is not None and row[0] else None
+                if row is None or not row[0]:
+                    return None
+                return (row[1], row[2]), row[3]
         finally:
             # Do not keep a connection or a read transaction open across provider work.
             await self.db.rollback()
+
+    async def openrouter_epoch(self) -> GrantEpoch | None:
+        grant = await self.openrouter_grant()
+        return grant[0] if grant is not None else None
 
 
 async def _deadline() -> float:
@@ -119,11 +126,14 @@ async def _required_openrouter[T](
     calls: ProviderCalls, settings: AppSettings, resource: str, work: Callable[[], T]
 ) -> T:
     try:
-        epoch = await calls.openrouter_epoch()
-        if epoch is None:
+        grant = await calls.openrouter_grant()
+        if grant is None:
             raise HTTPException(403, "ai_translation_disabled")
-        if not _key(settings.openrouter_api_key):
-            raise HTTPException(503, f"{resource}_unavailable")
+        epoch, is_admin = grant
+        if not _key(settings.openrouter_api_key).strip():
+            raise HTTPException(
+                503, "openrouter_key_missing" if is_admin else "ai_service_unavailable"
+            )
         result = await _required_provider(calls, resource, work)
         latest = await calls.openrouter_epoch()
         if latest is None:

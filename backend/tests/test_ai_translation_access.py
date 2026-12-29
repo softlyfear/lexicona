@@ -11,10 +11,14 @@ import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from lexicona.infrastructure import dictionary, provider_limits, translation
 from lexicona.infrastructure.models import User
 from lexicona.infrastructure.provider_limits import ProviderLimits
+from lexicona.interfaces.http.deps import Auth, current_auth
+from lexicona.interfaces.http.routers import dictionary as dictionary_router
 from tests.conftest import Client
 from tests.test_admin_words import operator as operator
 
@@ -43,6 +47,57 @@ def local_result(*_: object, with_ipa: bool = True) -> dict[str, Any]:
 
 def response(content: dict[str, Any]) -> dict[str, Any]:
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(content)}}]}
+
+
+@pytest.mark.parametrize("endpoint", [EXAMPLE, IPA, DRAFTS])
+async def test_openrouter_configuration_diagnostic_requires_admin_and_ai_grant(
+    app: FastAPI,
+    operator: Client,
+    alice: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+) -> None:
+    app.state.settings.openrouter_api_key = SecretStr(" ")
+
+    def unexpected(*_: object) -> None:
+        pytest.fail("Missing key must not call the provider")
+
+    for name in ("generate_example", "transcribe", "generate_translations"):
+        monkeypatch.setattr(translation, name, unexpected)
+
+    for client in (alice, operator):
+        response = await client.post(endpoint, json=BODY)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "ai_translation_disabled"}
+
+    await set_grant(app, "alice", "operator")
+    for client, detail in ((alice, "ai_service_unavailable"), (operator, "openrouter_key_missing")):
+        response = await client.post(endpoint, json=BODY)
+        assert response.status_code == 503
+        assert response.json() == {"detail": detail}
+        assert response.headers["cache-control"] == "no-store"
+
+
+async def test_openrouter_diagnostic_uses_role_from_same_read_as_ai_grant(
+    app: FastAPI, operator: Client, alice: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def transfer_role_before_grant_read(request: Request, db: AsyncSession) -> Auth:
+        auth = await current_auth(request, db)
+        assert auth.user.is_admin
+        async with app.state.db.sessions() as writer:
+            await writer.execute(update(User).where(User.login == "alice").values(is_admin=True))
+            await writer.execute(
+                update(User)
+                .where(User.id == auth.user.id)
+                .values(is_admin=False, ai_translation_override=True)
+            )
+            await writer.commit()
+        return auth
+
+    monkeypatch.setattr(dictionary_router, "current_auth", transfer_role_before_grant_read)
+    response = await operator.post(DRAFTS, json=BODY)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "ai_service_unavailable"}
 
 
 @pytest.mark.parametrize("global_setting", [False, True])
