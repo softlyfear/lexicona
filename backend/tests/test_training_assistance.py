@@ -139,7 +139,7 @@ async def test_assistance_is_terminal_and_uses_snapshot(
 
 @pytest.mark.parametrize("mode", ["choice", "input", "cards"])
 @pytest.mark.parametrize("direction", ["en_ru", "ru_en"])
-async def test_skip_is_terminal_and_does_not_leak_or_change_progress(
+async def test_skip_is_terminal_and_keeps_progress_with_written_answer_only_in_review(
     app: FastAPI, alice: Client, mode: str, direction: str
 ) -> None:
     word = await seed(alice)
@@ -147,7 +147,9 @@ async def test_skip_is_terminal_and_does_not_leak_or_change_progress(
     item = await create_item(app, alice, mode, direction)
     url = f"/api/training/items/{item['id']}"
     response = await alice.post(f"{url}/skip")
-    result = {"outcome": "skipped", "delta": 0, "progress": 53}
+    result: dict[str, Any] = {"outcome": "skipped", "delta": 0, "progress": 53}
+    if mode == "input":
+        result["expected_answers"] = ["кот", "кошка"] if direction == "en_ru" else ["cat"]
     assert response.json() == result
     assert response.headers["cache-control"] == "no-store"
     payload = (

@@ -189,10 +189,7 @@ async def test_cloze_assistance_and_skip_are_terminal(
     body = response.json()
     assert body["outcome"] == ("assisted" if action == "reveal" else "skipped")
     assert body["delta"] == 0 and body["progress"] == 0
-    if action == "reveal":
-        assert body["expected_answers"] == ["cat"]
-    else:
-        assert "expected_answers" not in body
+    assert body["expected_answers"] == ["cat"]
     assert (await alice.post(f"{url}/answer", json={"text": "cat"})).json() == body
     assert (await alice.post(f"{url}/skip")).json() == body
 

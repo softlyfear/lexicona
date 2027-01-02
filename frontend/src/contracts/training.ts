@@ -151,6 +151,7 @@ export interface SkippedResult {
   delta: 0
   progress: number
   previous_answer?: AnswerResult | TextAnswerResult
+  expected_answers?: string[]
 }
 
 export interface UnavailableResult {

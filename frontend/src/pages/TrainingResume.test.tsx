@@ -72,7 +72,7 @@ it('восстанавливает неверную попытку без пра
   expect(screen.getByText(/Задание 2 \/ 2/)).toBeVisible()
   await user.click(resume)
   expect(screen.getByText('dog')).toBeInTheDocument()
-  expect(screen.getByRole('status')).toHaveTextContent('Неверно')
+  expect(screen.getByRole('status')).toHaveTextContent('Попробуйте ещё раз')
   expect(screen.queryByText(/Правильный ответ/)).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Завершить' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось завершить занятие')
@@ -113,7 +113,7 @@ it('восстанавливает частичную группу matching и �
   const english = within(screen.getByRole('group', { name: 'Английские слова' }))
   expect(english.getByRole('button', { name: 'cat' })).toBeDisabled()
   await userEvent.click(english.getByRole('button', { name: 'dog' }))
-  expect(screen.getByRole('status')).toHaveTextContent('Неверно')
+  expect(screen.getByRole('status')).toHaveTextContent('Выберите другой перевод')
   expect(screen.getByRole('status')).not.toHaveTextContent('null%')
 })
 
@@ -155,7 +155,7 @@ it('переходит к первой незавершённой группе �
   expect(screen.getByText('Группа 2 / 2')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'word 0' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'word 8' }))
-  expect(screen.getByRole('status')).toHaveTextContent('Неверно')
+  expect(screen.getByRole('status')).toHaveTextContent('Выберите другой перевод')
 })
 
 it('не предлагает продолжение завершённого последнего занятия', async () => {

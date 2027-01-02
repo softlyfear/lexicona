@@ -581,8 +581,12 @@ Matching запускается только EN→RU и использует с�
 для каждого EN-prompt. Совпадения normalized headword, текста варианта или любого смысла
 внутри группы исключаются.
 Ответ проходит тот же AnswerIn/CHOICE/CAS/version/replay/SRS write path, что и choice; reveal
-возвращает correct_option, skip не раскрывает ответ. Группы показываются последовательно
-в двух колонках, завершение группы не вызывает API и не начисляет дополнительный прогресс.
+возвращает correct_option. В matching и choice после ответа показывается только
+зелёная/красная подсветка вариантов без дублирующего текста ответа, дельты и процента
+прогресса; их skip не раскрывает ответ. В письменном input/cloze skip без ввода возвращает
+expected_answers снимка, чтобы история показывала правильный ответ вместо пустого поля.
+Группы matching показываются последовательно в двух колонках, завершение группы не вызывает API
+и не начисляет дополнительный прогресс.
 Клиент определяет границы группы по длине snapshot options, поддерживая прежние группы
 до четырёх пар и последние неполные группы без изменения схемы.
 
@@ -603,8 +607,10 @@ item, включая исправляемую первую ошибку. В choi
 дельту и SRS один раз; последующие ответы имеют delta=0, не меняют SRS, а правильный закрывает item.
 answered_at фиксирует первую попытку, CAS разделяет первую и повторные. При исправляемой
 ошибке UI показывает обратную связь без правильного ответа; переход «Далее» вторичен.
-Подтверждённый или явно раскрытый сервером ответ показывается текстом. Итог учитывает terminal
-outcomes; промежуточные ошибки не добавляются как отдельные завершённые задания.
+Подтверждённый или явно раскрытый сервером ответ в письменном режиме показывается текстом без
+строки прогресса. При возврате «Назад» поле показывает введённый ответ, а для пропущенного без
+ввода или раскрытого задания — правильный ответ. Итог учитывает terminal outcomes;
+промежуточные ошибки не добавляются как отдельные завершённые задания.
 
 `srs.py` и one-to-one `WordProgress` хранят отдельное от видимого процента расписание:
 stage 0..6, due_at, has_review, last_review_at, счётчики и progress_version. Миграция
@@ -672,11 +678,12 @@ Dictionary identity, search and semantic-change detection still use normalize.
 No fuzzy spelling or arbitrary whitespace removal is applied; negation letters
 remain significant.
 
-Choice answers use option highlighting rather than a duplicate answer panel.
-Authorized input answers are spoken automatically; reveal fills the input.
-Next sits after Skip and is hidden while auto-next is
-pending. After an error, manual Next closes the item through server skip before
-advancing, preserving the first error. The compact summary uses first-answer
+Choice and matching answers use only option highlighting rather than a duplicate answer panel,
+delta or progress text. Written feedback shows the answer without a progress suffix; progress
+percentages are not printed in exercise feedback. Authorized input answers are spoken
+automatically. Next sits after Skip and is hidden while auto-next is pending. After an error,
+manual Next closes the item through server skip before advancing, preserving the first error.
+The compact summary uses first-answer
 counts as a label/value list; assistance counts reveal before any objective
 attempt, not later repair.
 

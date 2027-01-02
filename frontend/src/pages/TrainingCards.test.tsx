@@ -89,7 +89,7 @@ describe('карточки', () => {
         progress: 4,
       }),
     )
-    expect(await screen.findByRole('status')).toHaveTextContent('Хорошо (+4) · прогресс 4%')
+    expect(await screen.findByRole('status')).toHaveTextContent('Хорошо (+4)')
     expect(screen.getByRole('button', { name: 'Хорошо' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
@@ -129,7 +129,7 @@ describe('карточки', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи с сервером')
     expect(screen.getByRole('button', { name: 'Трудно' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Трудно' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Трудно (0) · прогресс 3%')
+    expect(await screen.findByRole('status')).toHaveTextContent('Трудно (0)')
     expect(api.answerCard).toHaveBeenCalledTimes(2)
   })
 })

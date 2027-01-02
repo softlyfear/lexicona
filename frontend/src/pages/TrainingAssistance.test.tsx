@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type TerminalResult } from '../api'
+import css from './pages.module.css'
 import { Run, TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -91,7 +92,12 @@ describe('помощь и пропуск', () => {
       progress: 30,
       ...(mode === 'choice' ? { correct_option: 1 } : {}),
     })
-    vi.mocked(api.skipItem).mockResolvedValue({ outcome: 'skipped', delta: 0, progress: 50 })
+    vi.mocked(api.skipItem).mockResolvedValue({
+      outcome: 'skipped',
+      delta: 0,
+      progress: 50,
+      ...(mode === 'input' ? { expected_answers: ['b'] } : {}),
+    })
     const user = userEvent.setup()
     renderPage()
     await user.click(screen.getByLabelText(label))
@@ -99,16 +105,29 @@ describe('помощь и пропуск', () => {
     expect(await screen.findByText('first')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
     expect(api.revealAnswer).toHaveBeenCalledWith('i1')
-    expect(await screen.findByRole('status')).toHaveTextContent('С помощью (0) · прогресс 30%')
-    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: b')
-    if (mode === 'input') expect(screen.getByRole('textbox')).toHaveValue('')
+    if (mode === 'choice') {
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'b' }).parentElement).toHaveClass(css.right),
+      )
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    } else {
+      expect(await screen.findByRole('status')).toHaveTextContent('Ответ: b')
+      expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
+      expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: b')
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    }
     expect(screen.getByRole('button', { name: 'Пропустить' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     expect(await screen.findByText('second')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
     expect(api.skipItem).toHaveBeenCalledWith('i2')
-    expect(await screen.findByRole('status')).toHaveTextContent('Пропущено (0) · прогресс 50%')
-    expect(screen.getByRole('status')).not.toHaveTextContent('Ответ:')
+    if (mode === 'choice') {
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    } else {
+      expect(await screen.findByRole('status')).toHaveTextContent('Ответ: b')
+      expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
+    }
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('С помощью1')
@@ -148,7 +167,10 @@ describe('помощь и пропуск', () => {
         progress: 12,
       }),
     )
-    expect(await screen.findByRole('status')).toHaveTextContent('С помощью')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'one' }).parentElement).toHaveClass(css.right),
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     await user.keyboard('2')
     expect(api.answer).not.toHaveBeenCalled()
   })
@@ -177,7 +199,10 @@ describe('помощь и пропуск', () => {
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await screen.findByText('cat')
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (+4)')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'one' }).parentElement).toHaveClass(css.right),
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('Верно1')
@@ -212,7 +237,8 @@ describe('помощь и пропуск', () => {
     expect(input).toHaveValue('ca')
     expect(input).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('С помощью')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: cat')
+    expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
     expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: cat')
     expect(input).toHaveValue('ca')
   })
@@ -227,7 +253,12 @@ describe('помощь и пропуск', () => {
     })
     vi.mocked(api.skipItem)
       .mockRejectedValueOnce(new TypeError('offline'))
-      .mockResolvedValueOnce({ outcome: 'skipped', delta: 0, progress: 20 })
+      .mockResolvedValueOnce({
+        outcome: 'skipped',
+        delta: 0,
+        progress: 20,
+        expected_answers: ['cat'],
+      })
     const user = userEvent.setup()
     renderPage()
     await user.click(screen.getByLabelText('Написание слова: RU → EN'))
@@ -239,7 +270,8 @@ describe('помощь и пропуск', () => {
     expect(input).toHaveValue('ca')
     expect(input).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Пропущено (0)')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: cat')
+    expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
     expect(api.skipItem).toHaveBeenCalledTimes(2)
     expect(input).toHaveValue('ca')
   })
@@ -293,26 +325,31 @@ describe('помощь и пропуск', () => {
       delta: 0,
       progress: 20,
     })
-    vi.mocked(api.skipItem).mockResolvedValue({ outcome: 'skipped', delta: 0, progress: 30 })
+    vi.mocked(api.skipItem).mockResolvedValue({
+      outcome: 'skipped',
+      delta: 0,
+      progress: 30,
+      expected_answers: ['лиса'],
+    })
     const user = userEvent.setup()
     renderPage()
     await user.click(screen.getByLabelText('Написание перевода: EN → RU'))
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await user.type(await screen.findByRole('textbox', { name: 'Введите перевод' }), 'кот{Enter}')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: кот')
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     await user.type(screen.getByRole('textbox', { name: 'Введите перевод' }), 'кот{Enter}')
     expect(await screen.findByRole('status')).toHaveTextContent('Неверно')
     const retry = screen.getByRole('textbox', { name: 'Введите перевод' })
     await user.clear(retry)
     await user.type(retry, 'собака{Enter}')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: собака')
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('С помощью')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: корова')
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Пропущено')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: лиса')
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('Верно1')

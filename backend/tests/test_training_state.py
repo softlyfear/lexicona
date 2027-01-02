@@ -509,7 +509,7 @@ async def test_help_or_skip_racing_exclusion_has_one_terminal_result(
     result = terminal.json()
     assert result["outcome"] in ("assisted" if action == "reveal" else "skipped", "unavailable")
     assert result["delta"] == 0 and result["progress"] == 50
-    if result["outcome"] == "assisted":
+    if result["outcome"] == "assisted" or result["outcome"] == "skipped":
         assert result["expected_answers"] == ["кот"]
     else:
         assert "expected_answers" not in result

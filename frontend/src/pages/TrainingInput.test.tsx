@@ -113,7 +113,8 @@ describe('письменная тренировка', () => {
     await user.keyboard('{Enter}')
     expect(api.answerText).toHaveBeenCalledWith('i1', 'кот 1')
     const feedback = await screen.findByRole('status')
-    expect(feedback).toHaveTextContent('Верно (+8) · прогресс 8%')
+    expect(feedback).toHaveTextContent('Ответ: кот, кошка')
+    expect(feedback).not.toHaveTextContent('прогресс')
     expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот, кошка')
     expect(input).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Проверить' })).toBeDisabled()
@@ -121,7 +122,8 @@ describe('письменная тренировка', () => {
     expect(await screen.findByText('dog')).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Введите перевод' }), 'волк{Enter}')
     const retryFeedback = await screen.findByRole('status')
-    expect(retryFeedback).toHaveTextContent('Неверно (-4) · прогресс 0%')
+    expect(retryFeedback).toHaveTextContent('Неверно (-4)')
+    expect(retryFeedback).not.toHaveTextContent('прогресс')
     expect(screen.getByRole('button', { name: 'Далее' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Далее' })).toHaveClass(ui.button)
     expect(screen.getByRole('button', { name: 'Далее' })).not.toHaveClass(ui.primary)
@@ -134,7 +136,8 @@ describe('письменная тренировка', () => {
     expect(retry).toBeEnabled()
     await user.clear(retry)
     await user.type(retry, 'собака{Enter}')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (0) · прогресс 0%')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: собака')
+    expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
     await user.click(screen.getByRole('button', { name: 'Далее' }))
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('Точность50%')
@@ -373,7 +376,7 @@ describe('письменная тренировка', () => {
     await user.click(screen.getByRole('button', { name: 'Подсказка' }))
     expect(api.letterHint).toHaveBeenLastCalledWith('i1', 'к')
     expect(api.answerText).toHaveBeenCalledWith('i1', 'кот')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (0) · прогресс 0%')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: кот')
   })
 
   it('автоматически проверяет введённый ответ после паузы', async () => {
@@ -393,7 +396,8 @@ describe('письменная тренировка', () => {
     await user.type(input, 'кот')
     expect(api.answerText).not.toHaveBeenCalled()
     await waitFor(() => expect(api.answerText).toHaveBeenCalledWith('i1', 'кот'), { timeout: 4000 })
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (+8) · прогресс 8%')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: кот')
+    expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
   })
 
   it('проверяет каждую новую попытку с заданной паузой, не повторяя неизменённый ответ', async () => {
@@ -444,7 +448,7 @@ describe('письменная тренировка', () => {
       fireEvent.change(input, { target: { value: 'кот' } })
       await elapse(5010)
       expect(api.answerText).toHaveBeenNthCalledWith(3, 'i1', 'кот')
-      expect(screen.getByRole('status')).toHaveTextContent('Верно (0)')
+      expect(screen.getByRole('status')).toHaveTextContent('Ответ: кот')
       expect(input).toBeDisabled()
     } finally {
       vi.useRealTimers()
@@ -546,7 +550,7 @@ describe('письменная тренировка', () => {
     expect(input).toHaveValue('cat')
     expect(input).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно')
+    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: cat')
     expect(api.answerText).toHaveBeenCalledTimes(2)
   })
 

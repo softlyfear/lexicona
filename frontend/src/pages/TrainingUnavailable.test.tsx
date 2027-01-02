@@ -96,9 +96,8 @@ describe('недоступное задание', () => {
       expect(await screen.findByText('The ____')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Пропустить' }))
       const status = await screen.findByRole('status')
-      expect(status).toHaveTextContent(
-        'Задание недоступно: слово больше не в обучении (0) · прогресс 158%',
-      )
+      expect(status).toHaveTextContent('Задание недоступно: слово больше не в обучении (0)')
+      expect(status).not.toHaveTextContent('прогресс')
       expect(status).not.toHaveTextContent('Ответ:')
       expect(screen.getByRole('button', { name: 'Пропустить' })).toBeDisabled()
       await user.click(screen.getByRole('button', { name: 'Далее' }))

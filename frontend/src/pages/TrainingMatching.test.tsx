@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type TrainingSession } from '../api'
@@ -162,8 +162,9 @@ describe('сопоставление пар', () => {
     expect(translationGroup).toHaveAccessibleDescription(/^Выбрано:\s*cat$/)
     await user.click(translations.getByRole('button', { name: 'собака' }))
     expect(api.answer).toHaveBeenCalledWith('cat', 1)
-    expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4) · прогресс 46%')
-    expect(screen.getByRole('status')).toHaveTextContent('Повторного штрафа не будет')
+    const retry = await screen.findByRole('status')
+    expect(retry).toHaveTextContent('Повторного штрафа не будет')
+    expect(retry).not.toHaveTextContent('прогресс')
     expect(screen.queryByText('Ответ: кот')).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
     expect(speak).not.toHaveBeenCalled()
@@ -173,15 +174,14 @@ describe('сопоставление пар', () => {
     expect(translationGroup.parentElement?.previousElementSibling).toHaveTextContent('Выбрано: cat')
 
     await user.click(translations.getByRole('button', { name: 'кот' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (0) · прогресс 46%')
-    expect(screen.getByRole('button', { name: 'cat' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'cat' })).toBeDisabled())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'cat' })).toHaveClass(css.right)
     expect(screen.getByRole('button', { name: 'cat' })).not.toHaveClass(css.selected)
     expect(translations.getByRole('button', { name: 'кот' })).toBeDisabled()
-    const acceptedAnswer = screen.getByRole('group', { name: 'Ответ' })
-    expect(acceptedAnswer).toHaveClass(css.revealedAnswer)
-    await user.click(within(acceptedAnswer).getByRole('button', { name: 'Произнести RU «кот»' }))
-    expect(speak).toHaveBeenCalledExactlyOnceWith('кот', 'ru')
+    expect(screen.getByRole('button', { name: 'кот' })).toHaveClass(css.right)
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    expect(speak).not.toHaveBeenCalled()
     expect(api.answer).toHaveBeenCalledTimes(2)
 
     await user.click(screen.getByRole('button', { name: 'dog' }))
@@ -299,13 +299,11 @@ describe('сопоставление пар', () => {
     await user.click(screen.getByRole('button', { name: 'cat' }))
     await user.click(screen.getByRole('button', { name: 'Показать ответ' }))
     expect(api.revealAnswer).toHaveBeenCalledWith('cat')
-    expect(await screen.findByRole('status')).toHaveTextContent('Ответ: кот')
-    const revealedAnswer = screen.getByRole('group', { name: 'Ответ' })
-    expect(revealedAnswer).toHaveClass(css.revealedAnswer)
-    const playback = within(revealedAnswer).getByRole('button', { name: 'Произнести RU «кот»' })
-    playback.focus()
-    await user.keyboard('{Enter}')
-    expect(speak).toHaveBeenCalledExactlyOnceWith('кот', 'ru')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'кот' })).toHaveClass(css.right))
+    expect(screen.getByRole('button', { name: 'кот' })).toBeDisabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    expect(speak).not.toHaveBeenCalled()
     expect(api.revealAnswer).toHaveBeenCalledOnce()
     expect(api.answer).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'dog' }))
@@ -358,7 +356,8 @@ describe('сопоставление пар', () => {
     await act(async () => rejectAnswer(new Error('Сеть недоступна')))
     expect(await screen.findByRole('alert')).toHaveTextContent('Попробуйте ещё раз')
     await user.click(translations.getByRole('button', { name: 'кот' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'cat' })).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'cat' })).toHaveClass(css.right)
     expect(api.answer).toHaveBeenCalledTimes(2)
   })
 

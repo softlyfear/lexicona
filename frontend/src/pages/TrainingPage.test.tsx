@@ -7,6 +7,7 @@ import { ConfirmDialogHost } from '../components/ConfirmDialog'
 import ui from '../components/ui.module.css'
 import * as speech from '../speech'
 import { parseTranslations } from '../words'
+import css from './pages.module.css'
 import { Run, TrainingPage } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -227,7 +228,7 @@ describe('TrainingPage', () => {
     await user.keyboard('55')
     expect(api.answer).toHaveBeenCalledTimes(1)
     expect(api.answer).toHaveBeenCalledWith('i1', 4)
-    await screen.findByRole('status')
+    await waitFor(() => expect(screen.getByRole('button', { name: /пять/ })).toBeDisabled())
     await user.keyboard('6')
     expect(api.answer).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole('button', { name: 'Далее' }))
@@ -274,7 +275,8 @@ describe('TrainingPage', () => {
         progress: 0,
       }),
     )
-    expect(await screen.findByRole('status')).toHaveTextContent('Неверно')
+    expect(await screen.findByRole('status')).toHaveTextContent('Попробуйте ещё раз')
+    expect(option.parentElement).toHaveClass(css.wrong)
     expect(option).toBeEnabled()
     expect(option).toHaveFocus()
   })
@@ -335,10 +337,13 @@ describe('TrainingPage', () => {
     expect(await screen.findByText('cat')).toBeInTheDocument()
     expect(screen.getByText('1 / 2')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /кот/ }))
+    const correctOption = screen.getByRole('button', { name: /кот/ })
+    await user.click(correctOption)
     expect(api.answer).toHaveBeenCalledWith('i1', 1)
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (+4) · прогресс 4%')
-    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
+    await waitFor(() => expect(correctOption).toBeDisabled())
+    expect(correctOption.parentElement).toHaveClass(css.right)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /собака/ })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Далее' }))
@@ -347,8 +352,10 @@ describe('TrainingPage', () => {
     await user.keyboard('3')
     expect(api.answer).toHaveBeenLastCalledWith('i2', 2)
     const feedback = await screen.findByRole('status')
-    expect(feedback).toHaveTextContent('Неверно (-4)')
+    expect(feedback).toHaveTextContent('Попробуйте ещё раз')
+    expect(feedback).not.toHaveTextContent('прогресс')
     expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /лиса/ }).parentElement).toHaveClass(css.wrong)
     const next = screen.getByRole('button', { name: 'Далее' })
     expect(next).toBeEnabled()
     expect(next).toHaveClass(ui.button)
@@ -358,8 +365,11 @@ describe('TrainingPage', () => {
 
     expect(api.answer).toHaveBeenCalledTimes(2)
     await user.keyboard('1')
-    expect(await screen.findByRole('status')).toHaveTextContent('Верно (0)')
-    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: собака')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /собака/ }).parentElement).toHaveClass(css.right),
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
     await user.keyboard('{Enter}')
     const results = await screen.findByRole('region', { name: 'Первые ответы' })
     expect(results).toHaveTextContent('Верно1')

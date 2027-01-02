@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -14,6 +14,7 @@ import {
   speechGeneration,
   updateSpeechPreferences,
 } from '../speech'
+import css from './pages.module.css'
 import { TrainingPage } from './TrainingPage'
 
 vi.mock('../api', async (original) => {
@@ -112,14 +113,13 @@ it('в StrictMode читает только публичные RU prompts при
   expect(speak).toHaveBeenLastCalledWith('кот', 'ru')
   expect(api.answer).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: /cat/ }))
-  expect(await screen.findByText(/Верно/)).toBeInTheDocument()
-  expect(speak).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(speak).toHaveBeenCalledTimes(2))
   expect(speak).toHaveBeenLastCalledWith('cat', 'en')
-  await user.click(screen.getByRole('button', { name: 'Далее' }))
+  await user.click(await screen.findByRole('button', { name: 'Далее' }))
   expect(speak).toHaveBeenCalledTimes(3)
   expect(speak).toHaveBeenLastCalledWith('собака', 'ru')
   await user.click(screen.getByRole('button', { name: /cat/ }))
-  await screen.findByText(/Верно/)
+  await waitFor(() => expect(speak).toHaveBeenCalledTimes(4))
   await user.keyboard('{Enter}')
   expect(speak).toHaveBeenCalledTimes(4)
   expect(speak).toHaveBeenLastCalledWith('cat', 'en')
@@ -332,11 +332,12 @@ it.each(['en_ru', 'ru_en'] as const)(
     )
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await user.type(await screen.findByRole('textbox'), 'accepted spelling{Enter}')
-    expect(await screen.findByText(/Верно/)).toBeInTheDocument()
+    const answer = await screen.findByRole('group', { name: 'Ответ' })
+    expect(answer).toHaveTextContent('Ответ: server answer')
+    expect(answer.parentElement).not.toHaveTextContent('прогресс')
     expect(screen.getByRole('textbox')).toHaveValue('accepted spelling')
     expect(speak).toHaveBeenLastCalledWith('server answer', lang)
     expect(speak).not.toHaveBeenCalledWith('accepted spelling', lang)
-    expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: server answer')
     expect(api.answerText).toHaveBeenCalledOnce()
   },
 )
@@ -364,7 +365,9 @@ it.each(['en_ru', 'ru_en'] as const)(
     )
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await user.type(await screen.findByRole('textbox'), 'accepted spelling{Enter}')
-    expect(await screen.findByText(/Верно/)).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent(
+      'Ответ: server answer',
+    )
     expect(speak).not.toHaveBeenCalledWith('server answer', lang)
     expect(screen.getByRole('textbox')).toHaveValue('accepted spelling')
     expect(api.answerText).toHaveBeenCalledOnce()
@@ -393,7 +396,7 @@ it.each(['next', 'editor', 'finish', 'unmount', 'owner'] as const)(
     await user.click(screen.getByLabelText('Написание слова: RU → EN'))
     await user.click(screen.getByRole('button', { name: 'Начать' }))
     await user.type(await screen.findByRole('textbox'), 'Poach{Enter}')
-    expect(await screen.findByText(/Верно/)).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: Poach')
     expect(speak).toHaveBeenLastCalledWith('Poach', 'en')
     const generation = speechGeneration()
     if (action === 'next') await user.click(screen.getByRole('button', { name: 'Далее' }))
@@ -441,12 +444,13 @@ it('browser TTS failure leaves the authorized answer, Next and server progress u
   await user.click(screen.getByLabelText('Написание слова: RU → EN'))
   await user.click(screen.getByRole('button', { name: 'Начать' }))
   await user.click(await screen.findByRole('button', { name: 'Показать ответ' }))
-  expect(await screen.findByText(/прогресс 25%/)).toBeInTheDocument()
+  const answer = await screen.findByRole('group', { name: 'Ответ' })
+  expect(answer).toHaveTextContent('Ответ: Poach')
+  expect(answer.parentElement).not.toHaveTextContent('прогресс')
   expect(utterance.text).toBe('Poach')
   act(() => utterance.onerror?.({ error: 'synthesis-failed' } as SpeechSynthesisErrorEvent))
   expect(await screen.findByText(/Не удалось воспроизвести речь/)).toBeInTheDocument()
   expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: Poach')
-  expect(screen.getByText(/прогресс 25%/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Далее' })).toBeEnabled()
   expect(api.revealAnswer).toHaveBeenCalledOnce()
   expect(api.answerText).not.toHaveBeenCalled()
@@ -458,10 +462,10 @@ it('keeps choice answer playback keyboard activation separate from Next', async 
   renderPage()
   await user.click(screen.getByRole('button', { name: 'Начать' }))
   await user.click(await screen.findByRole('button', { name: 'cat' }))
-  await screen.findByText(/Верно/)
-  const answer = screen.getByRole('group', { name: 'Ответ' })
-  expect(answer).toHaveTextContent('Ответ: cat')
-  expect(answer.querySelector('button')).not.toBeInTheDocument()
+  await waitFor(() => expect(api.answer).toHaveBeenCalledOnce())
+  expect(screen.getByRole('button', { name: 'cat' }).parentElement).toHaveClass(css.right)
+  expect(screen.queryByRole('group', { name: 'Ответ' })).not.toBeInTheDocument()
+  expect(screen.queryByText(/Ответ:/)).not.toBeInTheDocument()
   const playback = screen.getByRole('button', { name: 'Произнести вариант 1' })
   playback.focus()
   await user.keyboard(' ')

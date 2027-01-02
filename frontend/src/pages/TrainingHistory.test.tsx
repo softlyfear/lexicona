@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type ResumedSession, type TextAnswerResult, type TrainingSession } from '../api'
+import css from './pages.module.css'
 import { Run } from './TrainingPage'
 import { summaryFixture } from './trainingSummaryFixture'
 
@@ -94,9 +95,10 @@ it('reviews answers read-only and restores the current wrong result and unsubmit
   back().focus()
   await user.keyboard('{Enter}')
   expect(screen.getByText('Просмотр · 1 / 2')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('Верно (+4)')
+  expect(screen.getByRole('status')).toHaveTextContent('Ответ: кот, кошка')
+  expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
   expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('кот, кошка')
-  expect(input()).toHaveValue('кот')
+  expect(screen.getByRole('textbox', { name: 'Ваш ответ' })).toHaveValue('кот')
   expect(input()).toBeDisabled()
   for (const name of ['Далее', 'Проверить', 'Подсказка', 'Пропустить', /Редактировать/])
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
@@ -136,11 +138,12 @@ it('reviews server snapshots in order and returns to a mounted summary without a
   expect(await screen.findByText('Точность')).toBeVisible()
   await user.click(back())
   expect(screen.getByText('Просмотр · 2 / 2')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('С помощью (0)')
+  expect(screen.getByRole('status')).toHaveTextContent('Ответ: пёс')
+  expect(screen.getByRole('textbox', { name: 'Ответ' })).toHaveValue('пёс')
   expect(screen.getByText('Точность')).not.toBeVisible()
   await user.click(back())
   expect(screen.getByText('Просмотр · 1 / 2')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('Верно (+4)')
+  expect(screen.getByRole('status')).toHaveTextContent('Ответ: кот, кошка')
   await user.click(forward())
   await user.click(forward())
   expect(screen.getByText('Точность')).toBeVisible()
@@ -190,10 +193,11 @@ it.each(['retryable', 'done'] as const)(
     if (state === 'retryable') await user.click(next())
     await screen.findByText('2 / 2')
     await user.click(back())
-    expect(screen.getByRole('status')).toHaveTextContent('Неверно (-4)')
-    expect(screen.getByRole('status')).toHaveTextContent('Пропущено')
+    expect(screen.getByRole('status')).toHaveTextContent('Ответ: кот, кошка')
+    expect(screen.getByRole('status')).not.toHaveTextContent('Пропущено')
+    expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
     expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('кот, кошка')
-    expect(input()).toHaveValue('пёс')
+    expect(screen.getByRole('textbox', { name: 'Ваш ответ' })).toHaveValue('пёс')
     expect(api.answerText).not.toHaveBeenCalled()
     expect(api.skipItem).toHaveBeenCalledTimes(state === 'retryable' ? 1 : 0)
   },
@@ -214,18 +218,16 @@ it.each([false, true])(
     vi.mocked(api.skipItem).mockResolvedValueOnce({ outcome: 'skipped', delta: 0, progress: 1 })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'пёс' }))
-    if (skip) {
-      await user.click(screen.getByRole('button', { name: 'Пропустить' }))
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Пропущено'))
-    }
+    if (skip) await user.click(screen.getByRole('button', { name: 'Пропустить' }))
     await user.click(await screen.findByRole('button', { name: 'Далее' }))
     await screen.findByText('2 / 2')
     await user.click(back())
     const options = within(screen.getByRole('group', { name: 'Варианты ответа' }))
     expect(options.getByRole('button', { name: 'пёс' })).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('Неверно (-4)')
-    expect(screen.getByRole('status')).toHaveTextContent('Пропущено')
-    expect(screen.getByRole('status')).toHaveTextContent('Ваш ответ: пёс')
+    expect(options.getByRole('button', { name: 'пёс' }).parentElement).toHaveClass(css.wrong)
+    expect(options.getByRole('button', { name: 'кот' }).parentElement).toHaveClass(css.right)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ваш ответ/)).not.toBeInTheDocument()
     fireEvent.keyDown(window, { key: '1' })
     fireEvent.keyDown(window, { key: 'Enter' })
     expect(api.answer).toHaveBeenCalledExactlyOnceWith('cat', 1)
@@ -233,6 +235,28 @@ it.each([false, true])(
     expect(screen.getByText('Просмотр · 1 / 2')).toBeVisible()
   },
 )
+
+it('shows the correct answer in review when a written item was skipped without input', async () => {
+  vi.mocked(api.skipItem).mockResolvedValueOnce({
+    outcome: 'skipped',
+    delta: 0,
+    progress: 1,
+    expected_answers: ['кот'],
+  })
+  run()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Пропустить' }))
+  expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
+  expect(screen.queryByText(/прогресс/)).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: 'Далее' }))
+  await screen.findByText('2 / 2')
+  await user.click(back())
+  expect(screen.getByText('Просмотр · 1 / 2')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Ответ' })).toHaveValue('кот')
+  expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
+  expect(screen.queryByText(/Пропущено/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/прогресс/)).not.toBeInTheDocument()
+})
 
 it('does not auto-check a preserved draft when going back and forward', async () => {
   vi.useFakeTimers()
@@ -276,7 +300,8 @@ it('cancels auto-advance when reviewing and restores the current accepted result
   fireEvent.click(forward())
   await tick(3000)
   expect(screen.getByText('2 / 2')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('Верно (+4)')
+  expect(screen.getByRole('status')).toHaveTextContent('Ответ: пёс')
+  expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
   expect(input()).toHaveValue('пёс')
   expect(next()).toBeEnabled()
   expect(api.trainingSummary).not.toHaveBeenCalled()

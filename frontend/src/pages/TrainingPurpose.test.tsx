@@ -144,8 +144,8 @@ describe('тип занятия', () => {
     expect(screen.getByRole('button', { name: 'Пропустить' })).toBeEnabled()
 
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Пропущено (0)')
-    await user.click(screen.getByRole('button', { name: 'Далее' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Далее' }))
     expect(await screen.findByText('dog')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Пропустить' }))
     await user.click(await screen.findByRole('button', { name: 'Далее' }))

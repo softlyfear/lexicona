@@ -1301,10 +1301,6 @@ export function Run({
   const incorrectForms = result && 'incorrect_forms' in result ? result.incorrect_forms : undefined
   const asksVerbForms = item.asks_verb_forms ?? false
   const [reviewText = '', reviewParticiple = ''] = writtenAnswer(result, asksVerbForms)
-  const reviewedOption =
-    browsing && result?.outcome === 'answered' && 'chosen_option' in result
-      ? item.options[result.chosen_option]
-      : undefined
   const promptLang = trainingPromptLanguage(session, item)
   const shownTranscription =
     item.id in transcriptions ? transcriptions[item.id] : item.transcription
@@ -1318,6 +1314,8 @@ export function Run({
   if (session.mode !== 'cards') {
     if (!result) objectiveAnswer = revealed
     else if (result.outcome === 'assisted') objectiveAnswer = result.expected_answers
+    else if (result.outcome === 'skipped' && result.expected_answers?.length)
+      objectiveAnswer = result.expected_answers
     else if (result.outcome === 'answered' && 'correct' in result && (result.correct || browsing)) {
       if ('expected_answers' in result) objectiveAnswer = result.expected_answers
       else if ('correct_option' in result) {
@@ -1339,6 +1337,28 @@ export function Run({
       label = CARD_GRADES.find((option) => option.value === result.grade)?.label ?? ''
     else label = result.correct ? 'Верно' : 'Неверно'
   }
+  const writtenExercise = session.mode === 'input' || session.mode === 'cloze'
+  const choiceExercise = session.mode === 'choice'
+  const visibleAnswer =
+    session.mode !== 'cards' && session.mode !== 'choice' ? objectiveAnswer : null
+  const answerOnlyWritten = writtenExercise && !!visibleAnswer?.length && (browsing || !canRetry)
+  const showResultStatus =
+    !!result &&
+    (session.mode === 'cards' ||
+      result.outcome === 'unavailable' ||
+      (writtenExercise && !answerOnlyWritten))
+  const showSkippedAfterFeedback =
+    browsing && !!reviewed?.skippedAfterFeedback && !choiceExercise && !answerOnlyWritten
+  const showIncorrectForms = !!incorrectForms?.length && !answerOnlyWritten
+  const showAnswer = !!visibleAnswer?.length
+  const feedbackVisible =
+    showResultStatus || showSkippedAfterFeedback || canRetry || showIncorrectForms || showAnswer
+  const reviewHasSubmitted = !!reviewText || (asksVerbForms && !!reviewParticiple)
+  const reviewShowsAnswer = browsing && !reviewHasSubmitted && showAnswer
+  const reviewAnswerText = asksVerbForms
+    ? (visibleAnswer?.[0] ?? '')
+    : (visibleAnswer?.join(', ') ?? '')
+  const reviewAnswerParticiple = asksVerbForms ? (visibleAnswer?.[1] ?? '') : ''
 
   return renderFrame(
     <>
@@ -1466,9 +1486,9 @@ export function Run({
             )}
           </div>
           {!browsing && editNote && <p className={ui.muted}>{editNote}</p>}
-          {(result || !!objectiveAnswer?.length) && (
+          {feedbackVisible && (
             <div className={`${css.stack} ${experience.exerciseFeedback}`} role="status">
-              {result && (
+              {result && showResultStatus && (
                 <div className={css.feedback}>
                   <span
                     className={
@@ -1480,36 +1500,30 @@ export function Run({
                     }
                   >
                     {label} ({result.delta > 0 ? '+' : ''}
-                    {result.delta}){result.progress !== null && <> · прогресс {result.progress}%</>}
+                    {result.delta})
                   </span>
                 </div>
               )}
-              {browsing && reviewed?.skippedAfterFeedback && <p>Пропущено</p>}
+              {showSkippedAfterFeedback && <p>Пропущено</p>}
               {!browsing && canRetry && <p>Попробуйте ещё раз. Повторного штрафа не будет.</p>}
-              {reviewedOption && (
-                <p className={css.answerText}>
-                  <span className={css.answerLabel}>Ваш ответ: </span>
-                  <span lang={answerLang}>{reviewedOption}</span>
-                </p>
-              )}
-              {!!incorrectForms?.length && (
+              {showIncorrectForms && (
                 <p>
                   Проверьте:{' '}
                   {incorrectForms
-                    .map((form) => (form === 'past_simple' ? 'Past Simple' : 'Past Participle'))
+                    ?.map((form) => (form === 'past_simple' ? 'Past Simple' : 'Past Participle'))
                     .join(', ')}
                 </p>
               )}
-              {!!objectiveAnswer?.length && (
+              {showAnswer && (
                 <p className={css.answerText} role="group" aria-label="Ответ">
                   <span className={css.answerLabel}>Ответ: </span>
                   {asksVerbForms ? (
                     <>
-                      Past Simple: <span lang="en">{objectiveAnswer[0]}</span> · Past Participle:{' '}
-                      <span lang="en">{objectiveAnswer[1]}</span>
+                      Past Simple: <span lang="en">{visibleAnswer?.[0]}</span> · Past Participle:{' '}
+                      <span lang="en">{visibleAnswer?.[1]}</span>
                     </>
                   ) : (
-                    <span lang={answerLang}>{objectiveAnswer.join(', ')}</span>
+                    <span lang={answerLang}>{visibleAnswer?.join(', ')}</span>
                   )}
                 </p>
               )}
@@ -1581,7 +1595,9 @@ export function Run({
                     : session.mode === 'cloze'
                       ? 'Введите пропущенное выражение'
                       : browsing
-                        ? 'Ваш ответ'
+                        ? reviewShowsAnswer
+                          ? 'Ответ'
+                          : 'Ваш ответ'
                         : session.direction === 'en_ru'
                           ? 'Введите перевод'
                           : 'Введите слово'}
@@ -1591,7 +1607,7 @@ export function Run({
                   className={ui.input}
                   type="text"
                   lang={answerLang}
-                  value={browsing ? reviewText : text}
+                  value={browsing ? (reviewShowsAnswer ? reviewAnswerText : reviewText) : text}
                   onChange={(event) => {
                     typedSinceHint.current = true
                     setHintError('')
@@ -1612,7 +1628,13 @@ export function Run({
                     className={ui.input}
                     type="text"
                     lang="en"
-                    value={browsing ? reviewParticiple : participle}
+                    value={
+                      browsing
+                        ? reviewShowsAnswer
+                          ? reviewAnswerParticiple
+                          : reviewParticiple
+                        : participle
+                    }
                     onChange={(event) => {
                       typedSinceHint.current = true
                       setHintError('')

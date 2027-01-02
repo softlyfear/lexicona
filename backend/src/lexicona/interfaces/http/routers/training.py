@@ -179,6 +179,10 @@ class SkippedOut(BaseModel):
     progress: int | None
 
 
+class SkippedWrittenOut(SkippedOut):
+    expected_answers: list[str]
+
+
 class SkippedAfterAnswerOut(SkippedOut):
     previous_answer: AnswerOut | VerbFormsAnswerOut | TextAnswerOut
 
@@ -198,6 +202,7 @@ TerminalOut = (
     | ChoiceAssistedOut
     | AssistedOut
     | SkippedAfterAnswerOut
+    | SkippedWrittenOut
     | SkippedOut
     | UnavailableOut
 )
@@ -450,6 +455,14 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
         ):
             return SkippedAfterAnswerOut(
                 previous_answer=_submitted_answer_out(item, word_progress), progress=word_progress
+            )
+        if (
+            item.session.mode in ("input", "cloze")
+            and item.expected_answers is not None
+            and item.is_correct is None
+        ):
+            return SkippedWrittenOut(
+                progress=word_progress, expected_answers=_display_answers(item)
             )
         return SkippedOut(progress=word_progress)
     if item.outcome == "assisted":

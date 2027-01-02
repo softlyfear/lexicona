@@ -11,7 +11,6 @@ import {
   type TrainingSize,
 } from '../api'
 import { EditWordButton, TrainingWordEditor } from '../components/TrainingWordEdit'
-import { SpeakButton } from '../components/ui'
 import { wordEditOutcome } from '../wordEdit'
 import ui from '../components/ui.module.css'
 import { cancelSpeech } from '../speech'
@@ -93,15 +92,18 @@ export function MatchingRun({
   const batch = batches[batchIndex] ?? []
   const selected = batch.find((item) => item.id === selectedId)
   const selectedResult = selected ? answers[selected.id] : undefined
-  const answerText =
-    selectedResult?.outcome === 'assisted'
-      ? selectedResult.expected_answers.join(', ')
-      : selectedResult?.outcome === 'answered' &&
-          'correct' in selectedResult &&
-          selectedResult.correct &&
-          'correct_option' in selectedResult
-        ? selected?.options[selectedResult.correct_option]
-        : undefined
+  const outcomeLabel =
+    selectedResult?.outcome === 'unavailable'
+      ? selectedResult.reason === 'word_deleted'
+        ? 'Задание недоступно: слово удалено'
+        : 'Задание недоступно: слово больше не в обучении'
+      : selectedResult?.outcome === 'skipped'
+        ? 'Пропущено'
+        : ''
+  const retryPrompt =
+    selectedResult?.outcome === 'answered' && 'correct' in selectedResult && !selectedResult.correct
+      ? 'Выберите другой перевод. Повторного штрафа не будет.'
+      : ''
   const batchDone = batch.every((item) => isTerminal(answers[item.id]))
   const batchKey = `${session.id}:${batchIndex}`
   const batchCorrect =
@@ -347,53 +349,11 @@ export function MatchingRun({
                 'Попробуйте ещё раз.'}
             </p>
           )}
-          {(notice || selectedResult) && (
+          {(notice || outcomeLabel || retryPrompt) && (
             <div className={css.stack} role="status">
               {notice && <p>{notice}</p>}
-              {selectedResult && (
-                <>
-                  <p
-                    className={
-                      selectedResult.outcome === 'answered' && 'correct' in selectedResult
-                        ? selectedResult.correct
-                          ? css.good
-                          : css.bad
-                        : undefined
-                    }
-                  >
-                    {selectedResult.outcome === 'unavailable'
-                      ? selectedResult.reason === 'word_deleted'
-                        ? 'Задание недоступно: слово удалено'
-                        : 'Задание недоступно: слово больше не в обучении'
-                      : selectedResult.outcome === 'skipped'
-                        ? 'Пропущено'
-                        : selectedResult.outcome === 'assisted'
-                          ? 'С помощью'
-                          : 'correct' in selectedResult && selectedResult.correct
-                            ? 'Верно'
-                            : 'Неверно'}{' '}
-                    ({selectedResult.delta > 0 ? '+' : ''}
-                    {selectedResult.delta})
-                    {selectedResult.progress !== null && (
-                      <> · прогресс {selectedResult.progress}%</>
-                    )}
-                  </p>
-                  {selectedResult.outcome === 'answered' &&
-                    'correct' in selectedResult &&
-                    !selectedResult.correct && (
-                      <p>Выберите другой перевод. Повторного штрафа не будет.</p>
-                    )}
-                  {answerText && (
-                    <div className={css.revealedAnswer} role="group" aria-label="Ответ">
-                      <p className={css.answerText} lang="ru">
-                        <span className={css.answerLabel}>Ответ: </span>
-                        {answerText}
-                      </p>
-                      <SpeakButton className={css.answerSpeak} text={answerText} lang="ru-RU" />
-                    </div>
-                  )}
-                </>
-              )}
+              {outcomeLabel && <p>{outcomeLabel}</p>}
+              {retryPrompt && <p>{retryPrompt}</p>}
             </div>
           )}
           {editNote && <p className={ui.muted}>{editNote}</p>}
