@@ -1171,32 +1171,43 @@ describe('api', () => {
     expect(errorMessage(new DOMException('late', 'TimeoutError'))).toContain('время ожидания')
   })
 
-  it('keeps the timeout when a caller signal is passed and AbortSignal.any is missing', async () => {
-    const originalAny = AbortSignal.any
-    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined })
-    const timeout = new AbortController()
-    const originalTimeout = AbortSignal.timeout
-    AbortSignal.timeout = () => timeout.signal
-    try {
-      const fetchMock = mockFetch(200, { voices: [], available: false })
+  it.each(['caller', 'timeout'])(
+    'forwards %s abort while reading the body without AbortSignal.any',
+    async (source) => {
       const caller = new AbortController()
-      await api.listSpeechVoices(caller.signal)
-      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-      expect(init.signal).toBeInstanceOf(AbortSignal)
-      expect(init.signal).not.toBe(caller.signal)
-      expect(init.signal?.aborted).toBe(false)
-      caller.abort()
-      expect(init.signal?.aborted).toBe(true)
+      const timeout = new AbortController()
+      vi.stubGlobal('AbortSignal', { timeout: () => timeout.signal })
+      const reason = new DOMException(
+        'cancelled',
+        source === 'caller' ? 'AbortError' : 'TimeoutError',
+      )
+      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json() {
+          const controller = source === 'caller' ? caller : timeout
+          controller.abort(reason)
+          init.signal?.throwIfAborted()
+          return []
+        },
+      }))
+      await expect(api.listAdminUsers(caller.signal)).rejects.toBe(reason)
+    },
+  )
 
-      const second = mockFetch(200, { voices: [], available: false })
-      const hanging = new AbortController()
-      await api.listSpeechVoices(hanging.signal)
-      const [, limited] = second.mock.calls[0] as unknown as [string, RequestInit]
-      timeout.abort()
-      expect(limited.signal?.aborted).toBe(true)
-    } finally {
-      AbortSignal.timeout = originalTimeout
-      Object.defineProperty(AbortSignal, 'any', { configurable: true, value: originalAny })
-    }
+  it('detaches fallback listeners after success and failure with a reused caller signal', async () => {
+    const caller = new AbortController()
+    const timeout = new AbortController()
+    vi.stubGlobal('AbortSignal', { timeout: () => timeout.signal })
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(api.listAdminUsers(caller.signal)).resolves.toEqual([])
+    await expect(api.listAdminUsers(caller.signal)).rejects.toThrow('offline')
+    caller.abort()
+    timeout.abort()
+    for (const [, init] of fetchMock.mock.calls) expect(init?.signal?.aborted).toBe(false)
   })
 })

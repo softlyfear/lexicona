@@ -3,13 +3,26 @@
 Источник продуктовых требований — приватная `.local/spec.md` и утверждённые требования
 в `.local/requirements/`. Этот файл содержит только инженерную карту.
 
-- Backend: FastAPI → routers/deps → доменные функции и SQLAlchemy async → SQLite WAL.
+## Границы модулей
+
+- `main.py` подключает HTTP-роутеры и управляет временем жизни БД и процесса озвучки.
+  `interfaces/http/` отвечает за авторизацию, HTTP-ошибки и представление результатов.
+  `application/training_creation.py` объединяет предпросмотр и создание занятия:
+  отбор слов и сборка заданий выполняются в транзакции вызывающего кода.
+  `routers/training_offline.py` обслуживает версии офлайн-пакетов и их вывод из использования.
+  Онлайн- и офлайн-ответы проходят общую проверку в `routers/training.py`.
+- `domain/` не зависит от HTTP, ORM и конфигурации. `application/` использует доменные
+  правила и модели `infrastructure/`. Обратные импорты проверяет `tests/test_layers.py`.
 - Миграции Alembic; одна БД, naive UTC. Авторизация cookie, CSRF на мутациях.
 - Изоляция по owner_id; чужой объект возвращает 404. API всегда no-store.
-- React SPA: TanStack Query, react-router, CSS Modules; сеть только через api.ts.
+- React SPA: TanStack Query, react-router, CSS Modules. `src/api.ts` выполняет запросы
+  и экспортирует типы из `src/contracts/`. Модули контрактов не зависят от транспорта.
+
+## Словарь и офлайн-режим
+
 - Словарь сортируется сервером по allowlist: дата добавления, normalized_headword или
   progress в обе стороны; равенства — id ASC. Поиск q и sort хранятся в URL,
-  фильтр training выбирает active/excluded/all; теги фильтруются по OR через повторяемые
+  фильтр training выбирает active/excluded/learned/all; теги фильтруются по OR через повторяемые
   tag_id в API/URL; query key ['words', userId, sessionGeneration, q, sort, training,
   tagIds] с sorted/unique ID
   разделяет выдачи, invalidation ['words'] обновляет все порядки и области.
@@ -79,6 +92,8 @@
   отмеченному слову и меняет его прогресс. Ответ не снимает отметку. Статистика «Выучено»
   по-прежнему считает прогресс не ниже 100.
 
+## Настройки и озвучка
+
 Один speech.ts controller с useSyncExternalStore использует voiceschanged/ожидание2с,
 language-only fallback, generation token отмены и length/rate watchdog (20с..10мин).
 Сложность остаётся колонкой users.difficulty. Режим тренировки, направление, тип,
@@ -126,8 +141,6 @@ cloze — masked EN. Ошибка/отказ не меняет обучение;
 изолированный new-редактор. В словаре EN-кнопка читает либо headword, либо
 базовую форму глагола и все сохранённые варианты Past Simple и Past Participle
 по порядку, без удаления повторов.
-Backend/схема прежние; voice localService и ограничения
-слышимости объясняются, fake/browser проверки отделяются от физических устройств.
 
 Вкладка `/sounds`: UK 12 гласных + 8 дифтонгов + 24 согласных, US 12 + 5 + 24.
 На телефоне четыре колонки квадратных карточек; от 720 px таблица занимает всю
@@ -143,9 +156,11 @@ voice for that accent. If no such voice is available, the page shows a message.
 Other playback uses the saved speech preferences. There are no phoneme recordings.
 service worker включает `/sounds`.
 
+## Словарные источники и переводы
+
 Подсказки RU/IPA используют отдельный read-only SQLite индекс pinned FreeDict+WikDict
-eng-rus2025.11.23 (CC-BY-SA3.0), вне пользовательской БД. CLI python -m lexicona.dictionary
-build проверяет SHA256, ограничивает archive/XML, отклоняет entities/чужие DTD и атомарно
+eng-rus2025.11.23 (CC-BY-SA3.0), вне пользовательской БД. `make dictionary`
+проверяет SHA256, ограничивает archive/XML, отклоняет entities/чужие DTD и атомарно
 заменяет индекс. Runtime проверяет source manifest/SHA и закрывает каждое соединение.
 POST /dictionary/lookup принимает слово в body с auth/CSRF и не записывает raw query в URL;
 exact case перед normalized/source ordinal. При matches=[] локально возвращаются до трёх
@@ -215,8 +230,9 @@ query key ['tags', userId, sessionGeneration] в словаре; сохране�
 инвалидирует words и tags. New-редактор сохраняет
 изолированный вид, включая поля тегов; нормализация Unicode согласована с backend.
 
-Открытая регистрация без приглашений и email согласована 2026-11-30 и заменяет
-прежнее решение о закрытом создании аккаунтов. `GET /api/auth/csrf` выдаёт отдельный
+## Аккаунты и администрирование
+
+Регистрация открыта без приглашений и email. `GET /api/auth/csrf` выдаёт отдельный
 предварительный токен, `POST /api/auth/register` с ним создаёт только обычного
 пользователя. Логин новых аккаунтов — 3–32 ASCII-буквы, цифры или `_`, регистр не
 важен; существующие логины не меняются. Имя и пароль — 1–80 и 12–128 символов
@@ -237,7 +253,7 @@ query key ['tags', userId, sessionGeneration] в словаре; сохране�
 
 `PATCH /api/admin/users/{id}/profile` updates the supplied display name and/or
 difficulty only. `GET /api/admin/users/{id}/password` returns the target regular
-account's recoverable encrypted password copy (or null when absent or
+account's decrypted password (or null when the encrypted copy is absent or
 undecryptable) from one admin read snapshot. `POST /api/admin/users/{id}/password`
 sets a new password for another regular account without an old-password
 confirmation and revokes that account's sessions. Both password routes keep the
@@ -300,12 +316,10 @@ commits with an audit event. It never rewrites submitted answers, progress,
 or historical results. Offline sessions are read-only to preserve queued
 attempts.
 
-## Business data console — architecture and roadmap
+### Business data console
 
-The updated user approval covers administrative access to supported business
-rows, not an unrestricted SQLite browser. The existing account-management
-routes remain as described above; each addition below needs its own accepted
-contract and implementation. Private owner routes remain owner-scoped even
+Admin access is limited to explicit operations on supported resources.
+Private owner routes remain owner-scoped even
 for an admin. An admin is the actor, never the target's impersonated session.
 
 - Use a **server-owned, deploy-reviewed allowlist** as the console's resource
@@ -331,34 +345,13 @@ for an admin. An admin is the actor, never the target's impersonated session.
   batch actions or background retries. Start with the admin authorization,
   transaction, conflict and content-free audit patterns below; later editors
   specify their own tokens and audit events, not a generic write interceptor.
-- Beyond the allowlist: no raw SQL, credential/hash/secret access, authentication
+- Beyond the dedicated password endpoint above, no credential/hash/secret access.
+  The console excludes raw SQL, authentication
   sessions, filesystem browsing, arbitrary table navigation, row ownership
   reassignment, or override of answer verification and historical invariants.
   Public training projections must not disclose unrevealed answer keys. The
   console cannot make updates to every physical row or column just because
   the administrator can see its corresponding business record.
-- Phases (roadmap, not an active-ticket list):
-  1. **ADMIN-002 — Words and word/tag links:** complete the owner-selected
-     CRUD slice below. Existing account metadata serves the selector; no
-     additional account actions, standalone tag editor or generic grid engine.
-  2. **Accounts/settings + standalone tags:** extend the existing account
-     metadata/blocking surface with reviewed fields such as display name and
-     known difficulty/preferences sections through typed settings validation
-     and revision checks. Name, difficulty, and replacement of another regular
-     account's password and admin-only viewing of the encrypted password copy
-     are implemented; no auth-session, role or raw preferences JSON editing.
-     Add owner-scoped tag actions only after specifying normalized uniqueness
-     and the effects on linked words/settings.
-  3. **Word progress:** project progress and SRS state. Allow explicit
-     score-only edits and a confirmed reset through the canonical SRS rules
-     with current state/version checks; no raw counter/stage/due-date overrides
-     or fabricated attempts.
-  4. **Training sessions/results:** owner-scoped bounded session and result
-     projections; allow only reviewed lifecycle actions such as finishing an
-     eligible active session via the existing finish rules. Verified outcomes
-     and first-attempt events remain immutable; any later correction feature
-     needs a separate explicit domain contract for statistics and progress,
-     not edits to correct options, verdicts, deltas or snapshots.
 - **CRUDAdmin decision: do not adopt.** The supplied finding of separate
   auth/docs is not evidence that it can reuse Lexicona's live SQLite auth
   boundaries, CSRF, projections, domain writes and atomic audit. Even if
@@ -372,9 +365,8 @@ for an admin. An admin is the actor, never the target's impersonated session.
 
 - The dedicated admin Words tab and API below work for one explicitly selected
   existing account (including blocked accounts and the admin's own account).
-  Actor and target owner are separate. No bulk, account/settings changes,
-  progress/status controls, training session/results or standalone tag edits
-  in this slice.
+  Actor and target owner are separate. Progress, state and tag changes use
+  dedicated actions with their own preconditions.
 - Reuse a small owner-parameterized dictionary service in `application/` for
   list/detail and create/replace/delete; share the existing `WordIn` rules,
   projection and tag helpers without importing router handlers into the
@@ -427,8 +419,8 @@ for an admin. An admin is the actor, never the target's impersonated session.
   `422 invalid_word_precondition`; mismatch on an owned word:
   `412 word_changed`. Check under the writer lock before effects. SPA uses
   the token of the snapshot the draft/confirmation was based on, never one
-  refreshed in the background. This protects admin operations from prior
-  edits, not later writes from the unchanged, unversioned personal API.
+  refreshed in the background. The personal editor also sends `If-Match`;
+  legacy personal API clients may omit it.
 - Preserve `WordIn` omitted/empty tag and source-ref semantics, transcription
   dialect, owner-scoped provenance/relations and existing deletion behavior.
   A normalized headword, translation-set, or verb-form change advances
@@ -471,7 +463,7 @@ for an admin. An admin is the actor, never the target's impersonated session.
 
 ### Current account and dictionary behavior
 
-Профиль и смена пароля находятся на /settings, login в шапке ведёт туда. Смена через
+Профиль и смена пароля находятся на /account, login в шапке ведёт туда. Смена через
 POST /auth/change-password требует current_password и CSRF; новый пароль — 12..128
 Unicode code points без trim/нормализации. Argon2 работает в thread pool, короткий CAS
 по старому hash и живой session атомарно отзывает прежние сессии и создаёт новую cookie/CSRF.
@@ -535,9 +527,7 @@ SQLite-миграции выполняются в одной BEGIN IMMEDIATE-т�
 строки при batch-пересоздании words. Downgrade отказывается терять новые состояния
 или progress>100; перед обновлением требуется согласованная backup-копия с учётом WAL.
 
-Не переносить слоистую архитектуру бота, Redis и очереди в этот небольшой сервис
-без отдельного обоснования. Структура и команды подробно описаны в AGENTS.md.
-
+## Тренировки и статистика
 
 Учебные режимы choice и input поддерживают EN→RU/RU→EN. Для input ожидаемые строки
 и prompt фиксируются при старте; клиент получает допустимые ответы после ответа или
@@ -568,13 +558,14 @@ Difficulty settings use one five-option native select and a gain/penalty table
 for the confirmed level, in two columns when space permits. Saving locks the
 selector; errors keep confirmed values. Only future sessions use a changed level.
 
-Targets отбираются по OR личных tag_ids и включительному progress_min/max>=0,
-без max100, затем случайно; least-known больше не применяется. Пустые границы
-не ограничивают отбор; Python int сравнивается с progress без SQL overflow.
-Choice distractors смешивают активные личные слова и до 120 случайных записей pinned dictionary,
-загружаемых через asyncio.to_thread; targets остаются строго личными и проходят фильтр. Builtins
-не создают Word/progress и не попадают в словарь. Общие смыслы/headword и нормализованные дубли
-исключаются, combining acute удаляется. При недоступном индексе остаётся personal-only fallback.
+Фильтрация использует OR личных tag_ids и включительные progress_min/max>=0.
+Пустые границы не ограничивают отбор; Python int сравнивается с progress без SQL overflow.
+`order` задаёт случайный порядок либо сортировку по дате повторения, создания
+или прогрессу. `shuffle` перемешивает выбранную часть списка после ограничения размера.
+В онлайне дополнительные варианты choice берутся из личной выборки до фильтрации
+по тегам и прогрессу и из `domain/distractors.py`, в офлайне — только из этого модуля.
+Целевые слова всегда личные. Встроенные варианты не создают Word/progress.
+Общие смыслы/headword и нормализованные дубли исключаются, combining acute удаляется.
 Фильтры действуют при создании snapshots и не проверяются
 повторно при ответе; прежние content/training versions и CAS сохраняются. Новая схема
 не нужна, all материализует весь пригодный набор в одной транзакции существующего процесса.
@@ -586,8 +577,9 @@ UI shortcuts ограничены фактической длиной snapshot, 
 
 Matching запускается только EN→RU и использует существующие TrainingItem без новой схемы.
 Каждые позиции 0–7, 8–15 и т.д. образуют группу до восьми пар с общим случайным списком
-уникальных primary RU-переводов; correct_option хранится отдельно для каждого EN-prompt.
-Совпадения normalized headword, primary translation или любого смысла внутри группы исключаются.
+уникальных RU-вариантов (все переводы слова через запятую); correct_option хранится отдельно
+для каждого EN-prompt. Совпадения normalized headword, текста варианта или любого смысла
+внутри группы исключаются.
 Ответ проходит тот же AnswerIn/CHOICE/CAS/version/replay/SRS write path, что и choice; reveal
 возвращает correct_option, skip не раскрывает ответ. Группы показываются последовательно
 в двух колонках, завершение группы не вызывает API и не начисляет дополнительный прогресс.
@@ -620,15 +612,17 @@ b7d42f0e9a61 создаёт начальные строки для сущест�
 TrainingItem.word_progress_version фиксируют назначение занятия и снимок версии SRS.
 
 POST /training/sessions принимает purpose=scheduled|free (default free) и include_new.
-Scheduled случайно берёт due, затем максимум 10 новых; пустая выдача — 409 no_scheduled_words.
-Free сохраняет прежние фильтры и случайный отбор, не меняя SRS. Только terminal answered
-в scheduled применяет grade и интервалы 10 минут либо 1/3/7/14/30/60 дней; assist, skip,
-unavailable, reveal и replay расписание не меняют. Смысловая правка сбрасывает SRS и повышает
-progress_version; stale межсессионный ответ получает 409 PROGRESS_CHANGED без записи результата.
+Scheduled берёт сначала due, затем максимум 10 новых при include_new. Порядок
+применяется внутри каждой группы. Пустая выдача — 409 no_scheduled_words.
+Free не меняет расписание. В scheduled первая учитываемая попытка, включая ошибку,
+применяет grade и интервалы 10 минут либо 1/3/7/14/30/60 дней. Исправление, assist, skip,
+unavailable, reveal и replay расписание не меняют. Смысловая правка повышает content_version
+и сохраняет балл и расписание. Конфликт progress_version при начислении даёт
+409 PROGRESS_CHANGED без записи результата.
 
-TRAIN-009 добавляет status/finished_at/requested_size занятия и nullable SET NULL word_id
+Сессия хранит status/finished_at/requested_size, задание — nullable SET NULL word_id
 для сохранения snapshots после удаления слова (миграция e65adf970121). Latest выбирает строго
-последнюю owner-сессию по created_at/id, не ищет более старую незавершённую. Это UI/read-модель,
+последнюю онлайн-сессию владельца по created_at/id, не ищет более старую незавершённую. Это UI/read-модель,
 не уникальность всех исполнимых старых сессий. Finish идемпотентен, SQL write guard запрещает
 новый эффект в finished. Resume возвращает все public items/state/results, не раскрывая
 correct_option/expected_answers неверного открытого ответа. Повреждённый matching latest
@@ -640,6 +634,8 @@ AnswerEvent сохраняет immutable первую актуальную об�
 User.statistics_started_at отмечает границу достоверности, legacy first attempts не бэкфиллятся.
 GET /statistics?period=30d|year|all считает московские дни (UTC+3), нулевые дни и all-time
 счётчики. Word.progress>=100 означает выученное в этих счётчиках, без исключения из занятий.
+
+## Server speech
 
 Server speech uses local Kokoro for US/UK and Piper (Denis) for RU.
 GET /speech/voices and POST /speech/synthesize preserve auth/CSRF/no-store,
@@ -660,6 +656,8 @@ cancel clears it. Settings shows full speech status; other pages show actionable
 errors. Automatic unsupported English variants outside US/UK require a browser
 voice of the same locale. Russian falls back to any Russian browser voice.
 Explicit unavailable server voices are not silently substituted.
+
+## Training results and preferences
 
 Owner-scoped GET /training/sessions/{id}/summary returns completion counts
 separately from first-submission accuracy. Immutable
@@ -722,15 +720,19 @@ empty input. One call can cross a space or an internal apostrophe and add two
 visible characters, so the fully-revealed check compares letter_hints with that
 step count, not with the raw answer length.
 
-Login lookup and the failed-attempt throttle use the same exact login string; the
+## Runtime and compatibility
+
+Login lookup tries exact spelling first. For case-insensitive accounts, the
+failed-attempt throttle uses the stored login across ASCII case variants. The
 throttle table is bounded and prunes expired keys. Argon2 verification and hashing
 run in worker threads with at most four concurrent 64 MiB operations. Validation
 errors omit the submitted input, so passwords never echo in 422 bodies. Expired
 sessions are deleted on login. The admin CLI validates login 1..64 and password
 12..128 and explains a missing schema.
 
-SpaFiles marks hashed /assets/* immutable and every other static response no-cache,
-so a new deploy cannot serve an old shell against removed bundles. /api/* stays
+SpaFiles marks hashed /assets/* immutable and other static files no-cache.
+Missing bundles, icons, legacy files, the manifest and the service worker return
+404 so an incomplete release cannot cache the SPA shell in their place. /api/* stays
 no-store. A missing dictionary index keeps the machine fallback; a present but
 corrupt index returns 503 dictionary_unavailable and never spends paid provider
 calls. Lookup and notices run off the event loop. The server speech replay cache
@@ -765,13 +767,12 @@ failed initial session load offers Retry. /statistics returns accuracy_percent n
 when there are no answers; the page keeps previous totals while a new period loads
 and labels its table.
 
-Choice distractors come from the builtin static pool in domain/distractors.py, not
-from the dictionary index; dictionary.choice_candidates is test-only.
-
 Accepted risks: /api/docs and /api/openapi.json are public; uvicorn/Caddy access
 logs include search query strings; alembic check does not compare CHECK constraints
 or server defaults; a hint racing an answer can still use the pre-race
 letter_hints count.
+
+## AI drafts and access
 
 POST /dictionary/transcription is an authenticated CSRF-protected IPA-only
 draft operation using the existing OpenRouter transcription provider. It performs

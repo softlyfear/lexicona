@@ -3,16 +3,19 @@ import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from lexicona.cli import main as admin
 from lexicona.config import Settings
+from lexicona.infrastructure import speech
 from lexicona.infrastructure.password_vault import PasswordVault
 from lexicona.main import create_app
 
@@ -248,6 +251,20 @@ async def test_health(anon: AsyncClient) -> None:
     assert response.json() == {"status": "ok"}
 
 
+async def test_failed_lifespan_still_closes_resources(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close_worker = Mock()
+    dispose = AsyncMock(wraps=app.state.db.dispose)
+    monkeypatch.setattr(speech, "close_worker", close_worker)
+    monkeypatch.setattr(app.state.db, "dispose", dispose)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        async with app.router.lifespan_context(app):
+            raise RuntimeError("interrupted")
+    close_worker.assert_called_once_with()
+    dispose.assert_awaited_once_with()
+
+
 async def test_spa_fallback(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("<!doctype html>app")
     (tmp_path / "app.js").write_text("js")
@@ -265,6 +282,13 @@ async def test_spa_fallback(tmp_path: Path) -> None:
         assert (await client.get("/app.js")).text == "js"
         assert (await client.get("/training")).text == "<!doctype html>app"
         assert (await client.get("/api/nope")).status_code == 404
+        for path in (
+            "/assets/old.js",
+            "/icons/missing.png",
+            "/service-worker.js",
+            "/manifest.webmanifest",
+        ):
+            assert (await client.get(path)).status_code == 404, path
         assert (await client.get("/")).headers["cache-control"] == "no-cache"
         assert (await client.get("/app.js")).headers["cache-control"] == "no-cache"
         assert (await client.get("/assets/index-abc.js")).headers[

@@ -6,10 +6,10 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from lexicona.application import training_creation as training
 from lexicona.application import words
 from lexicona.domain import distractors
 from lexicona.infrastructure.db import Database
-from lexicona.interfaces.http.routers import training
 from tests.conftest import Client, add_word
 
 

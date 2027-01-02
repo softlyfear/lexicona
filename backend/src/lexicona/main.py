@@ -1,7 +1,7 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request, Response
@@ -28,6 +28,7 @@ from lexicona.interfaces.http.routers import (
     statistics,
     tags,
     training,
+    training_offline,
     words,
 )
 
@@ -37,7 +38,12 @@ class SpaFiles(StaticFiles):
         try:
             response = await super().get_response(path, scope)
         except HTTPException as error:
-            if error.status_code != 404 or path.startswith("api/") or path == "api":
+            # Missing release files must fail cache.addAll during worker installation.
+            if (
+                error.status_code != 404
+                or path.partition("/")[0] in {"api", "assets", "icons", "legacy"}
+                or path in {"service-worker.js", "manifest.webmanifest"}
+            ):
                 raise
             shell = await super().get_response("index.html", scope)
             shell.headers["Cache-Control"] = "no-cache"
@@ -55,9 +61,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await asyncio.to_thread(local_speech.close_worker)
-        await database.dispose()
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(database.dispose)
+            cleanup.push_async_callback(asyncio.to_thread, local_speech.close_worker)
+            yield
 
     app = FastAPI(
         title="Lexicona", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json"
@@ -106,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(dictionary.router)
     api.include_router(tags.router)
     api.include_router(training.router)
+    api.include_router(training_offline.router)
     api.include_router(statistics.router)
     api.include_router(speech.router)
     app.include_router(api)

@@ -5,12 +5,12 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
 
+from lexicona.application import training_creation as training
 from lexicona.domain import distractors
+from lexicona.domain.choice import ChoiceEntry
 from lexicona.domain.normalize import normalize
-from lexicona.infrastructure import dictionary
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import TrainingItem, TrainingSession, Word
-from lexicona.interfaces.http.routers import training
 from tests.conftest import Client, add_word
 from tests.test_words import set_progress
 
@@ -114,7 +114,7 @@ async def test_same_visible_gloss_is_not_offered_twice(
         distractors,
         "choice_candidates",
         lambda: [
-            dictionary.ChoiceEntry(
+            ChoiceEntry(
                 entry_id=1,
                 headword="harm",
                 normalized_headword="harm",

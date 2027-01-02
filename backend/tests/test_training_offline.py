@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from fastapi import FastAPI
 from sqlalchemy import func, select, update
 
+from lexicona.application.training_creation import OPTION_COUNT
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import AnswerEvent, TrainingSession, User
-from lexicona.interfaces.http.routers.training import OPTION_COUNT
 from tests.conftest import Client, add_word
 from tests.test_auth import TRAINING
 from tests.test_words import set_progress

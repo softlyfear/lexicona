@@ -1,462 +1,95 @@
-export type Difficulty = 'very_easy' | 'easy' | 'medium' | 'hard' | 'very_hard'
-export type Direction = 'en_ru' | 'ru_en' | 'en_en'
-export type TrainingMode = 'choice' | 'input' | 'cards' | 'matching' | 'cloze'
-export type NewTrainingMode = Exclude<TrainingMode, 'cards' | 'cloze'>
-export type TrainingPurpose = 'scheduled' | 'free'
-export type CardGrade = 'again' | 'hard' | 'good' | 'easy'
-export type WordSort =
-  | 'created_desc'
-  | 'created_asc'
-  | 'headword_asc'
-  | 'headword_desc'
-  | 'progress_asc'
-  | 'progress_desc'
-export type WordTrainingFilter = 'active' | 'excluded' | 'learned' | 'all'
-export type BulkWordAction = 'delete' | 'exclude' | 'learned'
-export type TrainingSize = number | 'all'
-export type TrainingOrder =
-  | 'random'
-  | 'reviewed_desc'
-  | 'reviewed_asc'
-  | 'created_desc'
-  | 'created_asc'
-  | 'progress_asc'
-  | 'progress_desc'
-export interface TrainingFilters {
-  tag_ids?: string[]
-  progress_min?: number | null
-  progress_max?: number | null
-  order?: TrainingOrder
-  shuffle?: boolean
-  include_learned?: boolean
-}
+import type {
+  Difficulty,
+  RegistrationInput,
+  ServerVoice,
+  Session,
+  SettingsUpdate,
+  User,
+} from './contracts/account'
+import type {
+  AdminAiTranslationDefault,
+  AdminPreferencesSnapshot,
+  AdminPreferencesUpdate,
+  AdminProfileUpdate,
+  AdminTrainingDetail,
+  AdminTrainingPage,
+  AdminTrainingSession,
+  AdminUser,
+  AdminWord,
+  AdminWordPage,
+  AdminWordProgress,
+  AdminWordSchedule,
+  AdminWordState,
+} from './contracts/admin'
+import type {
+  BulkWordAction,
+  DictionaryLookup,
+  DictionaryNotices,
+  GeneratedTranslations,
+  Tag,
+  TranscriptionDialect,
+  VerbFormsLookup,
+  Word,
+  WordInput,
+  WordReviewOperation,
+  WordSort,
+  WordTrainingFilter,
+} from './contracts/dictionary'
+import type { OfflinePack, OfflinePackVersion, VersionedOfflinePack } from './contracts/offline'
+import type {
+  CardGrade,
+  Direction,
+  NewTrainingMode,
+  ResumedItem,
+  ResumedSession,
+  RevealResult,
+  Statistics,
+  StatisticsPeriod,
+  TerminalResult,
+  TrainingFilters,
+  TrainingPreview,
+  TrainingPurpose,
+  TrainingSession,
+  TrainingSize,
+  TrainingSummary,
+} from './contracts/training'
 
-export interface TrainingPreview {
-  count: number
-  selection_seed: string
-  unavailable_reason: 'no_matching_words' | 'no_scheduled_words' | 'not_enough_words' | null
-}
-
-export interface TrainingPreferences {
-  mode: NewTrainingMode
-  direction: 'en_ru' | 'ru_en'
-  purpose: TrainingPurpose
-  include_new: boolean
-  size: number | 'all'
-  tag_ids: string[]
-  progress_min: number | null
-  progress_max: number | null
-  order: TrainingOrder
-  shuffle: boolean
-  include_learned: boolean
-}
-
-export interface SpeechPreferencesDto {
-  en_locale: string
-  en_voice_uri: string | null
-  en_us_voice_uri?: string | null
-  en_gb_voice_uri?: string | null
-  ru_voice_uri: string | null
-  rate: 0.5 | 0.75 | 1 | 1.25 | 1.5
-  auto_prompt: boolean
-  speak_en: boolean
-  speak_ru: boolean
-  engine_en: 'auto' | 'server' | 'browser'
-  engine_en_us?: SpeechPreferencesDto['engine_en']
-  engine_en_gb?: SpeechPreferencesDto['engine_en']
-  engine_ru: 'auto' | 'server' | 'browser'
-  server_en_us: string | null
-  server_en_gb: string | null
-  server_ru: string | null
-}
-
-export interface AccountPreferences {
-  training_auto_advance?: boolean
-  training_auto_check?: boolean
-  training_auto_check_seconds?: number
-  training_auto_mark_learned?: boolean
-  word_review_mode?: boolean
-  training?: TrainingPreferences | null
-  speech?: SpeechPreferencesDto | null
-}
-
-export interface SettingsUpdate {
-  training_auto_advance?: boolean
-  training_auto_check?: boolean
-  training_auto_check_seconds?: number
-  training_auto_mark_learned?: boolean
-  word_review_mode?: boolean
-  difficulty?: Difficulty
-  training?: TrainingPreferences | null
-  speech?: SpeechPreferencesDto | null
-}
-
-export interface User {
-  id: string
-  login: string
-  is_admin: boolean
-  ai_translation_enabled: boolean
-  difficulty: Difficulty
-  preferences?: AccountPreferences | null
-}
-
-export interface AdminUser {
-  id: string
-  login: string
-  display_name: string | null
-  difficulty: Difficulty
-  is_admin: boolean
-  is_blocked: boolean
-  ai_translation_enabled: boolean
-  ai_translation_override: boolean | null
-}
-
-interface AdminAiTranslationDefault {
-  ai_translation_enabled: boolean
-}
-
-export type AdminProfileUpdate = Partial<Pick<AdminUser, 'display_name' | 'difficulty'>>
-
-export interface AdminPreferencesSnapshot {
-  revision: number
-  preferences: AccountPreferences
-}
-
-export type AdminPreferencesUpdate = Pick<AdminPreferencesSnapshot, 'revision'> & AccountPreferences
-
-export interface Session {
-  user: User
-  csrf_token: string
-}
-
-export interface RegistrationInput {
-  login: string
-  display_name: string
-  password: string
-}
-
-export interface SourceRef {
-  source_id: 'freedict-wikdict-eng-rus-2025.11.23'
-  entry_id: number
-  field: 'translation' | 'transcription'
-  value: string
-}
-
-export interface DictionarySource {
-  id: SourceRef['source_id']
-  title: string
-  edition: string
-  license: string
-  license_url: string
-  source_url: string
-  credits: string
-}
-
-export interface DictionaryMatch {
-  entry_id: number
-  headword: string
-  part_of_speech: string | null
-  translations: string[]
-  transcriptions: string[]
-  match: 'exact' | 'normalized'
-}
-
-export interface MachineTranslation {
-  provider: 'deepl' | 'openrouter'
-  text: string
-  alternatives?: string[]
-  transcription?: string | null
-}
-
-export interface GeneratedTranslations {
-  provider: 'openrouter'
-  translations: string[]
-}
-
-export interface DictionaryLookup {
-  source: DictionarySource
-  matches: DictionaryMatch[]
-  spelling_suggestions?: string[]
-  machine_translation?: MachineTranslation | null
-  machine_transcription?: string | null
-  verb_forms?: VerbForms | null
-}
-export interface DictionaryNotices {
-  source: DictionarySource
-  sha256: string
-  copying: string
-  tei_header: string
-  transformations: string[]
-}
-
-export type TranscriptionDialect = 'US' | 'UK'
-
-export interface VerbForms {
-  past_simple: string[]
-  past_participle: string[]
-}
-
-export interface VerbFormsLookup {
-  verb_forms: VerbForms | null
-  verb_base: string | null
-}
-
-export interface WordInput {
-  headword: string
-  translations: string[]
-  verb_forms?: VerbForms | null
-  transcription: string | null
-  transcription_dialect?: TranscriptionDialect | null
-  example_en: string | null
-  example_ru: string | null
-  note: string | null
-  tags?: string[]
-  source_refs?: SourceRef[]
-}
-
-export interface Tag {
-  id: string
-  name: string
-}
-
-export interface Word extends Omit<WordInput, 'tags'> {
-  id: string
-  verb_base?: string | null
-  edit_revision: number
-  progress: number
-  is_excluded: boolean
-  is_learned: boolean
-  is_reviewed?: boolean
-  review_token?: string | null
-  created_at: string
-  updated_at: string
-  tags: Tag[]
-}
-
-export type WordReviewSnapshot = Required<
-  Pick<Word, 'edit_revision' | 'is_learned' | 'is_excluded' | 'is_reviewed' | 'review_token'>
->
-
-interface WordReviewOperation {
-  expected: WordReviewSnapshot
-  review_token: string
-}
-
-export interface AdminWord extends Omit<Word, 'edit_revision'> {
-  edit_token: string
-}
-
-export type AdminWordState = Pick<AdminWord, 'is_learned' | 'is_excluded'>
-
-export interface AdminWordSchedule {
-  stage: number
-  has_review: boolean
-  due_at: string | null
-  last_review_at: string | null
-  success_streak: number
-  review_count: number
-  lapse_count: number
-}
-
-export interface AdminWordProgress {
-  progress: number
-  schedule: AdminWordSchedule | null
-  reset_token: string
-}
-
-export interface AdminWordPage {
-  items: AdminWord[]
-  next_offset: number | null
-}
-
-export interface TrainingItem {
-  id: string
-  prompt: string
-  options: string[]
-  transcription?: string | null
-  word_id?: string | null
-  asks_verb_forms?: boolean
-  snapshot_revision?: number
-}
-
-export interface TrainingSession {
-  id: string
-  mode: TrainingMode
-  direction: Direction
-  purpose: TrainingPurpose
-  items: TrainingItem[]
-}
-
-export interface OfflinePack {
-  version?: never
-  id: string
-  owner_id: string
-  expires_at: string
-  requested_size: TrainingSize
-  study: { headword: string; translations: string[] }[]
-  items: { id: string; prompt: string }[]
-}
-
-export interface OfflineExercise {
-  id: string
-  mode: 'input' | 'choice'
-  direction: 'en_ru' | 'ru_en'
-  items: Pick<TrainingItem, 'id' | 'prompt' | 'options'>[]
-}
-
-export type OfflinePackVersion = 2 | 3
-
-export interface VersionedOfflinePack extends Omit<OfflinePack, 'version' | 'items'> {
-  version: OfflinePackVersion
-  exercises: OfflineExercise[]
-}
-
-export interface TrainingSummary {
-  id: string
-  total: number
-  completion: {
-    answered: number
-    assisted: number
-    skipped: number
-    unavailable: number
-    pending: number
-  }
-  first_attempt: {
-    correct: number
-    incorrect: number
-    assisted: number
-    unknown: number
-    not_attempted: number
-    not_applicable: number
-    accuracy_percent: number | null
-  }
-}
-
-export interface AdminTrainingSession {
-  id: string
-  mode: string
-  direction: string
-  purpose: string
-  status: string
-  created_at: string
-  finished_at: string | null
-  is_offline: boolean
-  offline_retired?: boolean
-}
-
-export interface AdminTrainingPage {
-  items: AdminTrainingSession[]
-  next_offset: number | null
-}
-
-export interface AdminTrainingDetail {
-  session: AdminTrainingSession
-  summary: TrainingSummary
-}
-
-export interface RetryableResult {
-  outcome: 'retryable'
-  correct: false
-  chosen_option?: number
-  submitted_text?: string
-  incorrect_forms?: VerbFormKey[]
-  delta: number
-  progress: number
-}
-
-export interface ResumedItem extends TrainingItem {
-  state: 'open' | 'retryable' | 'revealed' | 'done'
-  result: RetryableResult | RevealResult | TerminalResult | null
-}
-
-export interface ResumedSession extends Omit<TrainingSession, 'items'> {
-  status: 'active' | 'finished'
-  created_at: string
-  finished_at: string | null
-  requested_size: TrainingSize | null
-  resume_error?: 'invalid_matching_snapshot'
-  items: ResumedItem[]
-}
-
-export type StatisticsPeriod = '30d' | 'year' | 'all'
-export interface Statistics {
-  period: StatisticsPeriod
-  history_started_at: string | null
-  total_words: number
-  learned_words: number
-  unlearned_words: number
-  total_answers: number
-  correct_answers: number
-  accuracy_percent: number | null
-  average_answers_per_day: number
-  active_days: number
-  days: { date: string; answers: number; correct: number }[]
-}
-
-export interface AnswerResult {
-  outcome: 'answered'
-  correct: boolean
-  correct_option: number
-  chosen_option: number
-  delta: number
-  progress: number
-}
-
-export interface TextAnswerResult {
-  outcome: 'answered'
-  correct: boolean
-  submitted_text: string
-  expected_answers: string[]
-  incorrect_forms?: VerbFormKey[]
-  delta: number
-  progress: number
-}
-
-type VerbFormKey = 'past_simple' | 'past_participle'
-
-export interface CardRevealResult {
-  outcome: 'revealed'
-  expected_answers: string[]
-}
-
-export interface CardAnswerResult {
-  outcome: 'answered'
-  expected_answers: string[]
-  grade: CardGrade
-  delta: number
-  progress: number
-}
-
-export interface AssistedResult {
-  outcome: 'assisted'
-  expected_answers: string[]
-  correct_option?: number
-  delta: 0
-  progress: number
-}
-
-export interface SkippedResult {
-  outcome: 'skipped'
-  delta: 0
-  progress: number
-  previous_answer?: AnswerResult | TextAnswerResult
-}
-
-export interface UnavailableResult {
-  outcome: 'unavailable'
-  reason: 'training_state_changed' | 'word_deleted'
-  delta: 0
-  progress: number | null
-}
-
-export type TerminalResult =
-  | AnswerResult
-  | TextAnswerResult
-  | CardAnswerResult
-  | AssistedResult
-  | SkippedResult
-  | UnavailableResult
-export type RevealResult = CardRevealResult | TerminalResult
+export type * from './contracts/account'
+export type {
+  AdminPreferencesSnapshot,
+  AdminPreferencesUpdate,
+  AdminProfileUpdate,
+  AdminTrainingDetail,
+  AdminTrainingPage,
+  AdminTrainingSession,
+  AdminUser,
+  AdminWord,
+  AdminWordPage,
+  AdminWordProgress,
+  AdminWordSchedule,
+  AdminWordState,
+} from './contracts/admin'
+export type {
+  BulkWordAction,
+  DictionaryLookup,
+  DictionaryMatch,
+  DictionaryNotices,
+  DictionarySource,
+  GeneratedTranslations,
+  MachineTranslation,
+  SourceRef,
+  Tag,
+  TranscriptionDialect,
+  VerbForms,
+  VerbFormsLookup,
+  Word,
+  WordInput,
+  WordReviewSnapshot,
+  WordSort,
+  WordTrainingFilter,
+} from './contracts/dictionary'
+export type * from './contracts/offline'
+export type * from './contracts/training'
 
 export class ApiError extends Error {
   readonly status: number
@@ -467,13 +100,6 @@ export class ApiError extends Error {
     this.status = status
     this.sessionGeneration = sessionGeneration
   }
-}
-
-export interface ServerVoice {
-  id: string
-  name: string
-  language: 'en-US' | 'en-GB' | 'ru-RU'
-  gender: 'female' | 'male' | 'nonbinary'
 }
 
 // Kept in memory only: never persisted to browser storage.
@@ -493,22 +119,30 @@ export function getApiSessionGeneration() {
   return sessionGeneration
 }
 
-function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal | undefined {
-  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return signal
+function withTimeout(signal: AbortSignal | undefined, timeoutMs: number) {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function')
+    return { signal }
   const timeout = AbortSignal.timeout(timeoutMs)
-  if (!signal) return timeout
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout])
+  if (!signal) return { signal: timeout }
+  if (typeof AbortSignal.any === 'function') return { signal: AbortSignal.any([signal, timeout]) }
   // Older browsers have a timeout signal but cannot combine it. Dropping the
   // timeout lets a caller-supplied signal hang for as long as the server does.
   const controller = new AbortController()
-  const abortFrom = (source: AbortSignal) => {
-    if (!controller.signal.aborted) controller.abort(source.reason)
+  const onCancel = () => controller.abort(signal.reason)
+  const onTimeout = () => controller.abort(timeout.reason)
+  if (signal.aborted) onCancel()
+  else if (timeout.aborted) onTimeout()
+  else {
+    signal.addEventListener('abort', onCancel, { once: true })
+    timeout.addEventListener('abort', onTimeout, { once: true })
   }
-  if (signal.aborted) abortFrom(signal)
-  else signal.addEventListener('abort', () => abortFrom(signal), { once: true })
-  if (timeout.aborted) abortFrom(timeout)
-  else timeout.addEventListener('abort', () => abortFrom(timeout), { once: true })
-  return controller.signal
+  return {
+    signal: controller.signal,
+    cleanup() {
+      signal.removeEventListener('abort', onCancel)
+      timeout.removeEventListener('abort', onTimeout)
+    },
+  }
 }
 
 async function request<T>(
@@ -536,69 +170,74 @@ async function request<T>(
   const headers: Record<string, string> = { ...requestHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfOverride ?? csrfToken
-  const response = await fetch(`/api${path}`, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    ...(responseType === 'training-finish' ||
-    responseType === 'word-state' ||
-    responseType === 'word-tag' ||
-    (responseType === 'word-progress' && method === 'PATCH')
-      ? { redirect: 'error' }
-      : {}),
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: withTimeout(signal, timeoutMs),
-  })
-  if (!response.ok) {
-    let detail = response.statusText
-    try {
-      const data: unknown = await response.json()
-      if (data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string')
-        detail = data.detail
-    } catch {}
-    throw new ApiError(response.status, detail, requestGeneration)
-  }
-  if (typeof responseType === 'object' && response.status !== responseType.tagStatus) {
-    throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
-  }
-  if (
-    (responseType === 'word-progress' ||
+  const timed = withTimeout(signal, timeoutMs)
+  try {
+    const response = await fetch(`/api${path}`, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      ...(responseType === 'training-finish' ||
       responseType === 'word-state' ||
       responseType === 'word-tag' ||
-      responseType === 'training-finish') &&
-    response.status !== 200
-  ) {
-    throw new ApiError(
-      response.status,
-      `${responseType.replaceAll('-', '_')}_unconfirmed`,
-      requestGeneration,
-    )
-  }
-  if (responseType === 'created') {
-    if (response.status !== 201) {
-      throw new ApiError(response.status, 'registration_unconfirmed', requestGeneration)
+      (responseType === 'word-progress' && method === 'PATCH')
+        ? { redirect: 'error' }
+        : {}),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timed.signal,
+    })
+    if (!response.ok) {
+      let detail = response.statusText
+      try {
+        const data: unknown = await response.json()
+        if (data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string')
+          detail = data.detail
+      } catch {}
+      throw new ApiError(response.status, detail, requestGeneration)
     }
-    return undefined as T
+    if (typeof responseType === 'object' && response.status !== responseType.tagStatus) {
+      throw new ApiError(response.status, 'tag_write_unconfirmed', requestGeneration)
+    }
+    if (
+      (responseType === 'word-progress' ||
+        responseType === 'word-state' ||
+        responseType === 'word-tag' ||
+        responseType === 'training-finish') &&
+      response.status !== 200
+    ) {
+      throw new ApiError(
+        response.status,
+        `${responseType.replaceAll('-', '_')}_unconfirmed`,
+        requestGeneration,
+      )
+    }
+    if (responseType === 'created') {
+      if (response.status !== 201) {
+        throw new ApiError(response.status, 'registration_unconfirmed', requestGeneration)
+      }
+      return undefined as T
+    }
+    if (
+      (responseType === 'bulk-words' ||
+        responseType === 'password-reset' ||
+        responseType === 'offline-retire') &&
+      response.status !== 204
+    ) {
+      throw new ApiError(
+        response.status,
+        `${responseType.replaceAll('-', '_')}_unconfirmed`,
+        requestGeneration,
+      )
+    }
+    return (
+      response.status === 204
+        ? undefined
+        : responseType === 'blob'
+          ? await response.blob()
+          : await response.json()
+    ) as T
+  } finally {
+    timed.cleanup?.()
   }
-  if (
-    (responseType === 'bulk-words' ||
-      responseType === 'password-reset' ||
-      responseType === 'offline-retire') &&
-    response.status !== 204
-  ) {
-    throw new ApiError(
-      response.status,
-      `${responseType.replaceAll('-', '_')}_unconfirmed`,
-      requestGeneration,
-    )
-  }
-  return (
-    response.status === 204
-      ? undefined
-      : responseType === 'blob'
-        ? await response.blob()
-        : await response.json()
-  ) as T
 }
 
 function validDifficulty(value: unknown): value is Difficulty {

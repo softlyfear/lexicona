@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
 
+from lexicona.application import training_creation
 from lexicona.domain import distractors
 from lexicona.infrastructure.db import Database
 from lexicona.infrastructure.models import (
@@ -205,7 +206,7 @@ async def test_cosmetic_word_edit_keeps_retry_and_updates_word_projection(
         def unexpected_rebuild(*args: object) -> None:
             pytest.fail("cosmetic edit rebuilt the choice options")
 
-        monkeypatch.setattr(training, "_build_item", unexpected_rebuild)
+        monkeypatch.setattr(training_creation, "build_item", unexpected_rebuild)
     else:
         hint = await alice.post(f"{path}/hint", json={"text": ""})
         assert hint.json() == {"text": "к", "complete": False}
