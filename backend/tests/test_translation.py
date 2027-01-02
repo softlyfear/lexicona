@@ -138,11 +138,45 @@ def test_openrouter_request_and_response(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "never invent senses to reach three" in instruction
     assert "Do not pad the list with synonyms, near-synonyms" in instruction
     assert "similar in sound, spelling, or meaning" in instruction
+    assert "different dictionary sense" in instruction
+    assert "without parentheses, explanations, examples" in instruction
     assert payload["reasoning"] == {"enabled": False}
     assert payload["temperature"] == 0
     schema = payload["response_format"]["json_schema"]["schema"]
     assert schema["properties"]["translations"]["maxItems"] == 3
     assert "transcription_us" in schema["required"]
+
+
+def test_openrouter_filters_duplicate_and_near_duplicate_translations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def post(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int) -> Any:
+        return {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "translations": [
+                                    "дневник",
+                                    "Дневник (личный журнал)",
+                                    "ежедневник",
+                                ],
+                                "transcription_us": "/ˈdaɪəɹi/",
+                            },
+                            ensure_ascii=False,
+                        )
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr(translation, "_post", post)
+    result = translation.translate_openrouter("test-secret", "test-model", "diary", "US")
+    assert result == translation.MachineTranslation(
+        "openrouter", "дневник", ("ежедневник",), "/ˈdaɪəɹi/"
+    )
 
 
 async def test_deepl_failure_falls_back_to_openrouter_only_for_granted_account(

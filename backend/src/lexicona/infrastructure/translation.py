@@ -1,4 +1,5 @@
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -13,6 +14,48 @@ TIMEOUT_SECONDS = 15
 LLM_TIMEOUT_SECONDS = 60
 Dialect = Literal["US", "UK"]
 _ACCENT = {"US": "US General American", "UK": "UK Standard British"}
+_NOTE = re.compile(r"\s*\([^()]*\)")
+_TRANSLATION_STOPWORDS = frozenset(
+    {
+        "а",
+        "без",
+        "бы",
+        "в",
+        "во",
+        "вот",
+        "для",
+        "до",
+        "же",
+        "за",
+        "и",
+        "из",
+        "или",
+        "как",
+        "к",
+        "ко",
+        "когда",
+        "ли",
+        "на",
+        "над",
+        "не",
+        "ни",
+        "но",
+        "о",
+        "об",
+        "от",
+        "перед",
+        "по",
+        "под",
+        "при",
+        "про",
+        "с",
+        "со",
+        "то",
+        "у",
+        "что",
+        "это",
+    }
+)
 
 
 class TranslationError(Exception):
@@ -107,6 +150,46 @@ def _transcription(value: Any) -> str | None:
     return transcription or None
 
 
+def _translation_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-zа-я0-9]+", normalize(text))
+        if len(token) >= 2 and token not in _TRANSLATION_STOPWORDS
+    }
+
+
+def _near_duplicate(left: str, right: str) -> bool:
+    left_tokens = _translation_tokens(left)
+    right_tokens = _translation_tokens(right)
+    if not left_tokens or not right_tokens:
+        return normalize(left) == normalize(right)
+    if left_tokens <= right_tokens or right_tokens <= left_tokens:
+        return True
+    return any(
+        len(first) >= 4 and len(second) >= 4 and first != second and first[:4] == second[:4]
+        for first in left_tokens
+        for second in right_tokens
+    )
+
+
+def _distinct_translations(values: list[str]) -> list[str]:
+    kept: list[str] = []
+    for value in values:
+        cleaned = _NOTE.sub("", value).strip()
+        if not cleaned:
+            continue
+        translation = _text(cleaned)
+        if any(
+            normalize(translation) == normalize(existing) or _near_duplicate(translation, existing)
+            for existing in kept
+        ):
+            continue
+        kept.append(translation)
+    if not kept:
+        raise TranslationError
+    return kept[:3]
+
+
 def _deepl(key: str, text: str) -> str:
     data = _post(
         "https://api-free.deepl.com/v2/translate",
@@ -181,9 +264,14 @@ def translate_openrouter(key: str, model: str, text: str, dialect: Dialect) -> M
         "three when there are three genuinely common distinct meanings, but return only one or "
         "two when that is all the input has; never invent senses to reach three. Do not pad the "
         "list with synonyms, near-synonyms, inflectional variants, related forms, or words that "
-        "are merely similar in sound, spelling, or meaning. Prefer common modern Russian "
-        f"equivalents. Also return {_ACCENT[dialect]} English IPA for the complete input in "
-        f"{field}. Use slashes; use an empty string only if IPA cannot be determined.",
+        "are merely similar in sound, spelling, or meaning. Each entry must represent a "
+        "different dictionary sense: if two entries can replace each other in the same sentence "
+        "without changing the meaning, keep only the more common one, and avoid same-root "
+        "derivatives of the same sense. Return only the translation equivalents themselves, "
+        "without parentheses, explanations, examples, or capitalization variants. Prefer common "
+        f"modern Russian equivalents. Also return {_ACCENT[dialect]} English IPA for the "
+        f"complete input in {field}. Use slashes; use an empty string only if IPA cannot be "
+        "determined.",
         {
             "type": "object",
             "properties": {
@@ -206,9 +294,7 @@ def translate_openrouter(key: str, model: str, text: str, dialect: Dialect) -> M
     values = translated["translations"]
     if not 1 <= len(values) <= 3:
         raise TranslationError
-    translations = [_text(value) for value in values]
-    if len({value.casefold() for value in translations}) != len(translations):
-        raise TranslationError
+    translations = _distinct_translations([_text(value) for value in values])
     return MachineTranslation(
         "openrouter",
         translations[0],

@@ -170,7 +170,8 @@ lookup. Внешний перевод вызывается в asyncio.to_thread:
 provider=openrouter выбирает его напрямую. Фиксированный HTTPS chat/completions endpoint,
 15с DeepL/60с LLM timeout, без redirects, ответ до64KiB и строгий JSON-разбор без duplicate keys.
 Модель по умолчанию ~deepseek/deepseek-flash-latest, JSON schema, reasoning отключён.
-DeepSeek возвращает 1..3 перевода и IPA запрошенного акцента. Lookups и IPA-only запросы
+DeepSeek возвращает до 3 разных популярных значений без добора синонимами и объяснениями;
+ответ очищается от скобочных пояснений и близких дублей. Lookups и IPA-only запросы
 принимают `dialect` US/UK, при отсутствии используется US.
 Если словарные совпадения есть, но ни у одного нет транскрипции, либо внешний перевод пришёл
 без IPA, отдельный запрос OpenRouter возвращает IPA нужного акцента целиком для фразы.
