@@ -450,7 +450,7 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
             and item.is_correct is False
             and (
                 (item.session.mode == "choice" and item.chosen_option is not None)
-                or (item.session.mode == "input" and item.submitted_text is not None)
+                or (item.session.mode in ("input", "cloze") and item.submitted_text is not None)
             )
         ):
             return SkippedAfterAnswerOut(
@@ -458,7 +458,7 @@ def _answer_out(item: TrainingItem, word_progress: int | None) -> TerminalOut:
             )
         if (
             item.session.mode in ("input", "cloze")
-            and item.expected_answers is not None
+            and (item.expected_answers is not None or item.expected_verb_forms is not None)
             and item.is_correct is None
         ):
             return SkippedWrittenOut(
@@ -806,7 +806,7 @@ async def skip_item(
                 ),
                 else_=0,
             )
-            if not item.session.is_offline and item.session.mode in ("choice", "input")
+            if not item.session.is_offline and item.session.mode in ("choice", "input", "cloze")
             else 0
         )
         await db.execute(

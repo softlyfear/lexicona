@@ -194,6 +194,35 @@ async def test_cloze_assistance_and_skip_are_terminal(
     assert (await alice.post(f"{url}/skip")).json() == body
 
 
+async def test_cloze_skip_after_wrong_answer_preserves_previous_attempt(
+    app: FastAPI, alice: Client
+) -> None:
+    word = await add_word(alice, "cat", "кот", example_en="a cat")
+    await set_progress(app, word["id"], 50)
+    item = await add_legacy_cloze_item(app, alice, word["id"])
+    url = f"/api/training/items/{item['id']}"
+    wrong = (await alice.post(f"{url}/answer", json={"text": "dog"})).json()
+    assert wrong == {
+        "outcome": "answered",
+        "correct": False,
+        "submitted_text": "dog",
+        "expected_answers": ["cat"],
+        "delta": -4,
+        "progress": 46,
+    }
+    skipped = await alice.post(f"{url}/skip")
+    assert skipped.status_code == 200
+    expected = {
+        "outcome": "skipped",
+        "delta": 0,
+        "progress": 46,
+        "previous_answer": wrong,
+    }
+    assert skipped.json() == expected
+    latest = (await alice.get("/api/training/sessions/latest")).json()
+    assert latest["items"][0]["result"] == expected
+
+
 async def test_cloze_races_use_one_terminal_result(app: FastAPI, alice: Client) -> None:
     word = await add_word(alice, "cat", "кот", example_en="a cat")
     await set_progress(app, word["id"], 50)

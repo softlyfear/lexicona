@@ -1296,7 +1296,9 @@ export function Run({
 
   const item = snapshots[visibleIndex]
   if (!item) return renderFrame(null)
-  const result = reviewed ? reviewed.result : (attempt ?? undefined)
+  const skippedWithPrevious =
+    !browsing && attempt?.outcome === 'skipped' ? attempt.previous_answer : undefined
+  const result = reviewed ? reviewed.result : (skippedWithPrevious ?? attempt ?? undefined)
   const revealed = reviewed ? reviewed.revealed : liveReveal
   const incorrectForms = result && 'incorrect_forms' in result ? result.incorrect_forms : undefined
   const asksVerbForms = item.asks_verb_forms ?? false
@@ -1316,7 +1318,11 @@ export function Run({
     else if (result.outcome === 'assisted') objectiveAnswer = result.expected_answers
     else if (result.outcome === 'skipped' && result.expected_answers?.length)
       objectiveAnswer = result.expected_answers
-    else if (result.outcome === 'answered' && 'correct' in result && (result.correct || browsing)) {
+    else if (
+      result.outcome === 'answered' &&
+      'correct' in result &&
+      (result.correct || browsing || !!skippedWithPrevious)
+    ) {
       if ('expected_answers' in result) objectiveAnswer = result.expected_answers
       else if ('correct_option' in result) {
         const option = item.options[result.correct_option]

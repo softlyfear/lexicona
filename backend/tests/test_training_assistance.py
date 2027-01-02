@@ -172,6 +172,38 @@ async def test_skip_is_terminal_and_keeps_progress_with_written_answer_only_in_r
         assert recorded.chosen_option is None and recorded.submitted_text is None
 
 
+async def test_skip_without_input_returns_verb_forms_for_written_review(alice: Client) -> None:
+    word = await add_word(
+        alice,
+        "forget",
+        "забывать",
+        verb_forms={"past_simple": ["forgot"], "past_participle": ["forgotten"]},
+    )
+    started = await alice.post(
+        "/api/training/sessions",
+        json={
+            "mode": "input",
+            "direction": "ru_en",
+            "include_verb_forms": True,
+            "size": 1,
+        },
+    )
+    assert started.status_code == 201, started.text
+    session = started.json()
+    (item,) = session["items"]
+    assert item["word_id"] == word["id"] and item["asks_verb_forms"] is True
+    path = f"/api/training/items/{item['id']}"
+    expected = {
+        "outcome": "skipped",
+        "delta": 0,
+        "progress": 0,
+        "expected_answers": ["forgot", "forgotten"],
+    }
+    assert (await alice.post(f"{path}/skip")).json() == expected
+    resumed = (await alice.get(f"/api/training/sessions/{session['id']}")).json()
+    assert resumed["items"][0]["result"] == expected
+
+
 @pytest.mark.parametrize("kind", ["choice", "input", "verb_forms"])
 async def test_skip_preserves_wrong_attempt_history(
     app: FastAPI, alice: Client, bob: Client, kind: str

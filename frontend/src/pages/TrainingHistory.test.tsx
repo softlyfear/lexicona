@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type ResumedSession, type TextAnswerResult, type TrainingSession } from '../api'
@@ -215,10 +215,29 @@ it.each([false, true])(
       delta: -4,
       progress: 1,
     })
-    vi.mocked(api.skipItem).mockResolvedValueOnce({ outcome: 'skipped', delta: 0, progress: 1 })
+    const wrong = {
+      outcome: 'answered' as const,
+      correct: false,
+      chosen_option: 1,
+      correct_option: 0,
+      delta: -4,
+      progress: 1,
+    }
+    vi.mocked(api.skipItem).mockResolvedValueOnce({
+      outcome: 'skipped',
+      delta: 0,
+      progress: 1,
+      previous_answer: wrong,
+    })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'пёс' }))
-    if (skip) await user.click(screen.getByRole('button', { name: 'Пропустить' }))
+    if (skip) {
+      await user.click(screen.getByRole('button', { name: 'Пропустить' }))
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      const liveOptions = within(screen.getByRole('group', { name: 'Варианты ответа' }))
+      expect(liveOptions.getByRole('button', { name: 'пёс' }).parentElement).toHaveClass(css.wrong)
+      expect(liveOptions.getByRole('button', { name: 'кот' }).parentElement).toHaveClass(css.right)
+    }
     await user.click(await screen.findByRole('button', { name: 'Далее' }))
     await screen.findByText('2 / 2')
     await user.click(back())
@@ -256,6 +275,73 @@ it('shows the correct answer in review when a written item was skipped without i
   expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
   expect(screen.queryByText(/Пропущено/)).not.toBeInTheDocument()
   expect(screen.queryByText(/прогресс/)).not.toBeInTheDocument()
+})
+
+it('shows the answer and submitted text after skipping a wrong written attempt', async () => {
+  const wrong: TextAnswerResult = {
+    ...right,
+    correct: false,
+    submitted_text: 'пёс',
+    expected_answers: ['кот'],
+    delta: -4,
+    progress: 1,
+  }
+  vi.mocked(api.answerText).mockResolvedValueOnce(wrong)
+  vi.mocked(api.skipItem).mockResolvedValueOnce({
+    outcome: 'skipped',
+    delta: 0,
+    progress: 1,
+    previous_answer: wrong,
+  })
+  run()
+  const user = userEvent.setup()
+  await user.type(input(), 'пёс{Enter}')
+  expect(await screen.findByRole('status')).toHaveTextContent('Неверно (-4)')
+  await user.click(screen.getByRole('button', { name: 'Пропустить' }))
+  expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
+  expect(screen.getByRole('status')).not.toHaveTextContent('Пропущено')
+  expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
+  expect(input()).toHaveValue('пёс')
+  expect(input()).toBeDisabled()
+  await user.click(await screen.findByRole('button', { name: 'Далее' }))
+  await screen.findByText('2 / 2')
+  await user.click(back())
+  expect(screen.getByRole('textbox', { name: 'Ваш ответ' })).toHaveValue('пёс')
+  expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent('Ответ: кот')
+})
+
+it('shows verb forms skipped without input in the review fields', async () => {
+  vi.mocked(api.skipItem).mockResolvedValueOnce({
+    outcome: 'skipped',
+    delta: 0,
+    progress: 1,
+    expected_answers: ['forgot', 'forgotten'],
+  })
+  run({
+    id: 's',
+    mode: 'input',
+    direction: 'ru_en',
+    purpose: 'free',
+    items: [
+      { id: 'i1', prompt: 'забывать', options: [], asks_verb_forms: true },
+      { id: 'i2', prompt: 'кот', options: [] },
+    ],
+  })
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Пропустить' }))
+  expect(await screen.findByRole('group', { name: 'Ответ' })).toHaveTextContent(
+    'Past Simple: forgot · Past Participle: forgotten',
+  )
+  await user.click(await screen.findByRole('button', { name: 'Далее' }))
+  await screen.findByText('2 / 2')
+  await user.click(back())
+  expect(screen.getByRole('textbox', { name: 'Past Simple' })).toHaveValue('forgot')
+  expect(screen.getByRole('textbox', { name: 'Past Participle' })).toHaveValue('forgotten')
+  expect(screen.getByRole('group', { name: 'Ответ' })).toHaveTextContent(
+    'Past Simple: forgot · Past Participle: forgotten',
+  )
+  expect(screen.getByRole('status')).not.toHaveTextContent('Пропущено')
+  expect(screen.getByRole('status')).not.toHaveTextContent('прогресс')
 })
 
 it('does not auto-check a preserved draft when going back and forward', async () => {
