@@ -133,6 +133,11 @@ def test_openrouter_request_and_response(monkeypatch: pytest.MonkeyPatch) -> Non
     assert timeout == 60
     assert payload["model"] == "~deepseek/deepseek-flash-latest"
     assert payload["messages"][1]["content"] == "phrase"
+    instruction = payload["messages"][0]["content"]
+    assert "up to three Russian translations" in instruction
+    assert "never invent senses to reach three" in instruction
+    assert "Do not pad the list with synonyms, near-synonyms" in instruction
+    assert "similar in sound, spelling, or meaning" in instruction
     assert payload["reasoning"] == {"enabled": False}
     assert payload["temperature"] == 0
     schema = payload["response_format"]["json_schema"]["schema"]
